@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyEdit, emptyDirectory, migrateLegacy, setFloorPlan, validate } from '../dist/model.js';
+import { applyEdit, emptyDirectory, migrateLegacy, setFloorPlan, setPlacement, validate } from '../dist/model.js';
 import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dist/plan-format.js';
+import { percentPosition, pointOnImage } from '../dist/placement.js';
 import { query } from '../dist/query.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
 import { bulkAssign, deleteBreaker, previewBulk, previewDeleteBreaker } from '../dist/operations.js';
@@ -229,7 +230,7 @@ test('partial export omits unknown records and refuses replacement of a workspac
   const { directory } = bulkFixture();
   const unrelated = { ...directory, planAssets: [{ data: 'never include this', id: 'asset' }] };
   const withPlacement = {
-    ...directory, points: directory.points.map(point => ({ ...point, placement: { x: 0.5, y: 0.3 } })),
+    ...directory, points: directory.points.map(point => ({ ...point, futureMarker: { x: 0.5, y: 0.3 } })),
   };
   for (const expanded of [unrelated, withPlacement]) {
     assert.equal(hasNonDirectoryData(expanded), true);
@@ -239,7 +240,7 @@ test('partial export omits unknown records and refuses replacement of a workspac
     assert.equal(backup.partial, true);
     assert.equal(exported.text.includes('planAssets'), false);
     assert.equal(exported.text.includes('never include this'), false);
-    assert.equal(exported.text.includes('placement'), false);
+    assert.equal(exported.text.includes('futureMarker'), false);
     assert.throws(() => replacementFromBackup(expanded, backup), /cannot replace/);
     assert.deepEqual(replacementFromBackup(directory, backup).points, directory.points);
   }
@@ -280,8 +281,6 @@ test('both explicitly accepted plan replacement policies preserve all non-placem
   assert.throws(() => setFloorPlan(withPlan, 'ground', next, null), /placement/);
   assert.throws(() => setFloorPlan(withPlan, 'missing', next, 'clear'), /existing floor/);
   assert.throws(() => setFloorPlan(withPlan, 'ground', { ...next, blob: new Blob([]) }, 'keep'), /Invalid/);
-  const forcedFutureData = { ...withPlan, points: withPlan.points.map(point => ({ ...point, placement: { x: 0.5, y: 0.5 } })) };
-  assert.throws(() => setFloorPlan(forcedFutureData, 'ground', next, 'clear'), /safely update/);
   for (const choice of ['keep', 'clear']) {
     const updated = setFloorPlan(withPlan, 'ground', next, choice);
     assert.equal(withPlan.floors[0].plan, plan);
@@ -295,4 +294,56 @@ test('both explicitly accepted plan replacement policies preserve all non-placem
   assert.equal(renamed.floors[0].plan, plan);
   assert.equal(exportBackup(renamed).partial, true);
   assert.throws(() => replacementFromBackup(renamed, decodeBackup(exportBackup(directory).text)), /cannot replace/);
+});
+
+
+test('normalized placement math is invariant to zoom, viewport scrolling and image resizing', () => {
+  assert.deepEqual(pointOnImage(110, 145, { left: 10, top: 20, width: 400, height: 250 }), { x: 0.25, y: 0.5 });
+  assert.deepEqual(pointOnImage(-40, 225, { left: -240, top: -25, width: 800, height: 500 }), { x: 0.25, y: 0.5 });
+  assert.deepEqual(pointOnImage(80, 70, { left: 20, top: 20, width: 60, height: 50 }), { x: 1, y: 1 });
+  assert.equal(pointOnImage(81, 70, { left: 20, top: 20, width: 60, height: 50 }), null);
+  assert.equal(pointOnImage(1, 1, { left: 0, top: 0, width: 0, height: 2 }), null);
+  assert.equal(pointOnImage(NaN, 1, { left: 0, top: 0, width: 2, height: 2 }), null);
+  assert.deepEqual(percentPosition(25, 99.5), { x: 0.25, y: 0.995 });
+  assert.equal(percentPosition(-1, 0), null);
+  assert.equal(percentPosition(0, 101), null);
+});
+
+test('valid placements survive same-floor edits, and moving floors never leaves a pin at wrong coordinates', () => {
+  const { directory, low, high, bulk } = bulkFixture();
+  const plan = { blob: new Blob(['test image'], { type: 'image/png' }), width: 40, height: 20 };
+  const location = { x: 0.125, y: 0.75 };
+  assert.throws(() => setPlacement(directory, low.id, location), /valid device location/);
+  const withPlan = setFloorPlan(directory, 'ground', plan, null);
+  assert.throws(() => setPlacement(withPlan, high.id, location), /valid device location/);
+  assert.throws(() => setPlacement(withPlan, low.id, { x: 1.1, y: 0.3 }), /valid device location/);
+  const placed = setPlacement(withPlan, low.id, location);
+  assert.deepEqual(placed.points[0].placement, location);
+  assert.notEqual(placed.revision, withPlan.revision);
+  const renamed = applyEdit(placed, { ...point, id: low.id, name: 'Renamed', breakerId: bulk.id });
+  assert.deepEqual(renamed.points[0].placement, location);
+  const moved = applyEdit(renamed, { ...point, id: low.id, name: 'Renamed', floorId: high.floorId, breakerId: bulk.id });
+  assert.equal(Object.hasOwn(moved.points[0], 'placement'), false);
+  assert.throws(() => validate({ ...directory, points: [{ ...low, placement: location }] }), /within its floor-plan/);
+});
+
+test('image replacement keeps or clears only that floor’s placements; partial export omits all pin data', () => {
+  const { directory, low, high } = bulkFixture();
+  const plan = { blob: new Blob(['test image'], { type: 'image/png' }), width: 40, height: 20 };
+  const next = { blob: new Blob(['replacement'], { type: 'image/png' }), width: 15, height: 25 };
+  let placed = setFloorPlan(directory, 'ground', plan, null);
+  placed = setFloorPlan(placed, high.floorId, plan, null);
+  placed = setPlacement(placed, low.id, { x: 0.15, y: 0.35 });
+  placed = setPlacement(placed, high.id, { x: 0.65, y: 1 });
+  const keep = setFloorPlan(placed, 'ground', next, 'keep');
+  const clear = setFloorPlan(placed, 'ground', next, 'clear');
+  assert.deepEqual(keep.points, placed.points);
+  assert.equal(Object.hasOwn(clear.points[0], 'placement'), false);
+  assert.deepEqual(clear.points[1], placed.points[1]);
+  assert.deepEqual(clear.points.map(p => [p.id, p.floorId, p.name, p.assignment]),
+    placed.points.map(p => [p.id, p.floorId, p.name, p.assignment]));
+  const exported = exportBackup(keep);
+  assert.equal(exported.partial, true);
+  assert.equal(exported.text.includes('placement'), false);
+  assert.throws(() => replacementFromBackup(keep, decodeBackup(exported.text)), /cannot replace/);
 });

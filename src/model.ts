@@ -1,3 +1,4 @@
+import { validPlacement, type Placement } from './placement.js';
 import { validateFloorPlan, type FloorPlan } from './plan-format.js';
 
 export const mainPanel = { id: 'main', name: 'Main panel' };
@@ -23,6 +24,7 @@ export type Point = {
   roomId: string | null;
   name: string;
   kind: DeviceKind;
+  placement?: Placement;
   assignment: { breakerId: string; confidence: Confidence; evidence: string | null } | null;
 };
 
@@ -64,6 +66,7 @@ export function validate(value: unknown): asserts value is Directory {
   }
   for (const floor of data.floors) if (Object.hasOwn(floor, 'plan')) validateFloorPlan(floor.plan);
   const floorIds = new Set(data.floors.map(floor => floor.id));
+  const plans = new Set(data.floors.filter(floor => floor.plan).map(floor => floor.id));
   const roomById = new Map(data.rooms.map(room => [room.id, room]));
   const breakerIds = new Set(data.breakers.map(breaker => breaker.id));
   const positions = new Set<string>();
@@ -93,6 +96,9 @@ export function validate(value: unknown): asserts value is Directory {
       throw new Error('Select a room on the same floor.');
     }
     if (!deviceKinds.includes(point.kind)) throw new Error('Unknown device type.');
+    if (Object.hasOwn(point, 'placement') && (!plans.has(point.floorId) || !validPlacement(point.placement))) {
+      throw new Error('Device placement must be within its floor-plan image.');
+    }
     if (point.assignment !== null) {
       if (!point.assignment || !breakerIds.has(point.assignment.breakerId)) throw new Error('Unknown breaker.');
       if (!['inferred', 'verified'].includes(point.assignment.confidence) ||
@@ -161,6 +167,7 @@ export function applyEdit(directory: Directory, edit: Edit): Directory {
       const unchanged = previous?.assignment?.breakerId === edit.breakerId;
       next.points = replace(directory.points, edit.id, {
         id, name, floorId: edit.floorId, roomId: edit.roomId, kind: edit.kind,
+        ...(previous?.floorId === edit.floorId && previous.placement ? { placement: previous.placement } : {}),
         assignment: edit.breakerId === null ? null : {
           breakerId: edit.breakerId,
           confidence: unchanged ? edit.confidence : 'inferred',
@@ -184,15 +191,28 @@ export function setFloorPlan(
   if (floor.plan && policy !== 'keep' && policy !== 'clear') {
     throw new Error('Choose how to handle placements for a replacement.');
   }
-  // This slice has no placement data. When adding placements, implement both
-  // choices here in the same saved snapshot, never by deleting device rows.
-  // Until then refuse to replace a workspace containing newer placement data.
-  if (directory.points.some(point => point.floorId === floorId && Object.hasOwn(point, 'placement'))) {
-    throw new Error('This app version cannot safely update existing placements.');
-  }
   const next: Directory = {
     ...directory, revision: crypto.randomUUID(),
     floors: replace(directory.floors, floorId, { ...floor, plan }),
+    points: policy === 'clear' ? directory.points.map(point => {
+      if (point.floorId !== floorId || !point.placement) return point;
+      const { placement: _removed, ...kept } = point;
+      return kept;
+    }) : directory.points,
+  };
+  validate(next);
+  return next;
+}
+
+export function setPlacement(directory: Directory, id: string, placement: Placement): Directory {
+  const point = directory.points.find(item => item.id === id);
+  if (!point || !directory.floors.some(item => item.id === point.floorId && item.plan) ||
+      !validPlacement(placement)) {
+    throw new Error('Choose a valid device location on a floor that has a plan.');
+  }
+  const next = {
+    ...directory, revision: crypto.randomUUID(),
+    points: replace(directory.points, id, { ...point, placement: { ...placement } }),
   };
   validate(next);
   return next;

@@ -1,3 +1,4 @@
+import { setupPins } from './pins-ui.js';
 import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
 import { applyEdit, deviceKinds, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
@@ -89,7 +90,7 @@ function syncAssignment() {
   element('#assignment-hint').hidden = unchanged || !assignment.value;
 }
 
-function edit(type: Edit['type'], id?: string) {
+function edit(type: Edit['type'], id?: string, initialFloor?: string) {
   editing = { type, id };
   form.reset();
   error.textContent = '';
@@ -97,6 +98,7 @@ function edit(type: Edit['type'], id?: string) {
   element('#breaker-fields').hidden = type !== 'breaker';
   element('#location-fields').hidden = type !== 'room' && type !== 'point';
   element('#point-fields').hidden = type !== 'point';
+  element('#moving-floor-note').hidden = true;
   positions.required = type === 'breaker';
   floor.disabled = false;
 
@@ -117,7 +119,8 @@ function edit(type: Edit['type'], id?: string) {
   } else {
     const item = currentPoint();
     nameInput.value = item?.name ?? '';
-    options(floor, names(directory.floors), item?.floorId ?? filterFloor.value);
+    options(floor, names(directory.floors), item?.floorId ?? initialFloor ?? filterFloor.value);
+    element('#moving-floor-note').hidden = !item?.placement;
     roomOptions(item?.roomId ?? '');
     options(kind, deviceKinds.map(k => [k, k]), item?.kind ?? 'Outlet');
     options(assignment, [['', 'Unassigned'], ...breakerOptions()], item?.assignment?.breakerId ?? '');
@@ -464,10 +467,15 @@ const syncBackup = setupBackup(() => directory, next => {
   render();
 }, () => !editor.open && !operation.open && !element<HTMLDialogElement>('#plan-preview').open);
 
+const syncPins = setupPins(() => directory, next => {
+  directory = next;
+  render();
+}, (id, floorId) => edit('point', id, floorId));
+
 const syncPlan = setupFloorPlans(() => directory, next => {
   directory = next;
   render();
-}, () => !editor.open && !operation.open && !element<HTMLDialogElement>('#restore-preview').open);
+}, () => !editor.open && !operation.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins);
 
 try {
   directory = await load();

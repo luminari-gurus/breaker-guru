@@ -77,7 +77,23 @@
         <div class="plan-content">
           <label>View floor plan <select id="plan-floor" disabled></select></label>
           <p id="plan-blank">No floor-plan image. You can still use the device directory above.</p>
-          <img id="saved-plan" hidden alt="">
+          <div class="map-explore" id="map-explore" hidden>
+            <div class="inline" aria-label="Floor-plan navigation">
+              <button type="button" id="zoom-out" class="secondary">Zoom out</button>
+              <button type="button" id="zoom-in" class="secondary">Zoom in</button>
+              <button type="button" id="zoom-reset" class="secondary">Reset view</button>
+              <span id="zoom-level" role="status">100%</span>
+            </div>
+            <p>Scroll to pan. Use the arrow keys with the map focused, or swipe on a touchscreen. Inspecting a pin does not move it.</p>
+            <p>Pin confidence: I = inferred, V = verified, U = unassigned. Full device names and types are listed below.</p>
+            <div id="map-viewport" role="region" tabindex="0" aria-label="Scrollable floor-plan map">
+              <div id="map-stage">
+                <img id="saved-plan" draggable="false" alt="">
+                <div id="map-pins" aria-label="Map pins"></div>
+                <span id="map-draft-pin" aria-hidden="true" hidden></span>
+              </div>
+            </div>
+          </div>
           <p id="saved-plan-size" hidden></p>
           <div class="inline">
             <button id="choose-plan" type="button" disabled>Choose floor-plan image</button>
@@ -85,6 +101,30 @@
           </div>
           <p>Use a fictional PNG or JPEG, up to 8 MiB and 8 megapixels. Images stay in this browser.</p>
           <p id="plan-status" role="status"></p>
+          <section id="map-directory" aria-labelledby="map-directory-title">
+            <div class="section-head">
+              <h3 id="map-directory-title">Devices on this floor</h3>
+              <button type="button" id="map-add-device" disabled>Add device on this floor</button>
+            </div>
+            <p id="map-selection" role="status">No device selected.</p>
+            <div id="map-device-lists"></div>
+          </section>
+          <form id="placement-editor" aria-labelledby="placement-title" hidden>
+            <fieldset id="placement-editor-fields">
+              <legend id="placement-title">Edit pin location</legend>
+              <p>Tap the plan to preview a location, or enter the position as percentages from the left and top. Nothing moves until you save.</p>
+              <div class="inline">
+                <label>From left (%) <input id="pin-x" type="number" min="0" max="100" step="any" required></label>
+                <label>From top (%) <input id="pin-y" type="number" min="0" max="100" step="any" required></label>
+              </div>
+            </fieldset>
+            <p id="placement-error" role="alert"></p>
+            <div class="inline">
+              <button type="submit" id="save-location">Save pin location</button>
+              <button type="button" id="cancel-location" class="secondary">Cancel pin edit</button>
+            </div>
+          </form>
+          <p id="map-status" role="status"></p>
         </div>
       </section>
       <section id="backup-tools" aria-labelledby="backup-title">
@@ -125,6 +165,7 @@
           <div id="point-fields">
             <label>Room (optional) <select id="room"></select></label>
             <label>Device type <select id="kind"></select></label>
+            <p id="moving-floor-note" hidden>Moving this device to a different floor clears its pin.</p>
             <label>Breaker <select id="assignment"></select></label>
             <p id="assignment-hint">New links start as inferred. Verify after saving.</p>
             <div id="evidence-fields" hidden>
@@ -185,7 +226,7 @@
         </div>
         <fieldset id="plan-policy" hidden>
           <legend>Placement handling</legend>
-          <p>Placement editing is not available yet. No placements are changed in this version.</p>
+          <p>Compare the images first. Keeping placements preserves the same relative positions, which may no longer line up if the image was cropped or rotated.</p>
           <label class="pick"><input name="placement-policy" type="radio" value="keep"> Keep placements at the same relative positions</label>
           <label class="pick"><input name="placement-policy" type="radio" value="clear"> Clear placements and keep all device rows</label>
         </fieldset>
