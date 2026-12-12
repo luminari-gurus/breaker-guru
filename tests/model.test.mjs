@@ -6,6 +6,7 @@ import { percentPosition, pointOnImage } from '../dist/placement.js';
 import { circuitView, resolveSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls } from '../dist/switches.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
+import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, replacementFromWorkspace } from '../dist/workspace-backup.js';
 import { query } from '../dist/query.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
 import { bulkAssign, deleteBreaker, previewBulk, previewDeleteBreaker } from '../dist/operations.js';
@@ -498,4 +499,97 @@ test('an empty print directory does not claim live electrical status or invent b
   assert.deepEqual(panelPrintProjection(emptyDirectory()), {
     panel: 'Main panel', breakers: [], unassigned: 0, inferred: 0,
   });
+});
+
+
+const fixtureImageDecoder = async blob => {
+  const { width, height } = inspectPlanHeader(new Uint8Array(await blob.arrayBuffer()));
+  return { blob, width, height };
+};
+
+async function backupFixture() {
+  const { directory, low, high, north } = switchFixture();
+  const image = { blob: new Blob([pngHeader(96, 60)], { type: 'image/png' }), width: 96, height: 60 };
+  let data = setFloorPlan(directory, 'ground', image, null);
+  data = setFloorPlan(data, high.floorId, image, null);
+  data = setPlacement(data, low.id, { x: 0.33, y: 0.85 });
+  data = setPlacement(data, high.id, { x: 0.5, y: 0 });
+  data = setSwitchControls(data, north.id, { role: '3-way', style: 'Dimmer', targets: [low.id, high.id] });
+  return data;
+}
+
+test('full workspace format transfers two image dimensions, pins, switches and links with new revisions', async () => {
+  const data = await backupFixture();
+  assert.equal(hasUnsupportedWorkspaceData(data), false);
+  const wire = await exportWorkspace(data);
+  const backup = await decodePortableBackup(wire, fixtureImageDecoder);
+  assert.equal(backup.kind, 'workspace');
+  const next = replacementFromWorkspace(emptyDirectory(), backup.directory);
+  assert.notEqual(next.revision, data.revision);
+  assert.deepEqual(next.points, data.points);
+  assert.deepEqual(next.rooms, data.rooms);
+  assert.deepEqual(next.breakers, data.breakers);
+  assert.deepEqual(next.floors.map(f => [f.id, f.plan.width, f.plan.height, f.plan.blob.type]),
+    data.floors.map(f => [f.id, 96, 60, 'image/png']));
+  assert.deepEqual(new Uint8Array(await next.floors[0].plan.blob.arrayBuffer()), new Uint8Array(pngHeader(96, 60)));
+  assert.equal(wire.includes('revision'), false);
+  const legacy = await decodePortableBackup(exportBackup(data).text, fixtureImageDecoder);
+  assert.equal(legacy.kind, 'directory');
+  assert.equal(legacy.backup.partial, true);
+});
+
+test('full workspace restore rejects invalid formats, image bytes, dims and links before replacement', async () => {
+  const data = await backupFixture();
+  const wire = JSON.parse(await exportWorkspace(data));
+  const floors = wire.records.floors;
+  const corruptImage = plan => ({ ...wire, records: {
+    ...wire.records, floors: [{ ...floors[0], plan: { ...floors[0].plan, ...plan } }, floors[1]],
+  } });
+  for (const invalid of [
+    { ...wire, version: 2 },
+    { ...wire, records: { ...wire.records, workspaceSecret: 'unknown' } },
+    corruptImage({ width: 0 }),
+    corruptImage({ width: 90 }),
+    corruptImage({ type: 'image/svg+xml' }),
+    corruptImage({ type: 'image/jpeg' }),
+    corruptImage({ bytes: 1 }),
+    corruptImage({ bytes: 16 * 1024 * 1024 + 1 }),
+    corruptImage({ data: '!' + floors[0].plan.data.slice(1) }),
+    { ...wire, records: { ...wire.records, points: [{ ...wire.records.points[0], floorId: 'missing' }] } },
+  ]) await assert.rejects(() => decodePortableBackup(JSON.stringify(invalid), fixtureImageDecoder));
+  await assert.rejects(() => decodePortableBackup(JSON.stringify(wire), async () => { throw new Error('bad pixels'); }), /decoded/);
+  await assert.rejects(() => decodePortableBackup(' '.repeat(maxWorkspaceBackupBytes + 1), fixtureImageDecoder), /32 MiB/);
+});
+
+test('unrecognized metadata in records, placements, images or switch links cannot be dropped by full backups', async () => {
+  const data = await backupFixture();
+  for (const mutated of [
+    { ...data, workspaceSecret: 'unknown' },
+    { ...data, floors: [{ ...data.floors[0], plan: { ...data.floors[0].plan, other: 3 } }, data.floors[1]] },
+    { ...data, points: data.points.map(p => p.placement ? { ...p, placement: { ...p.placement, zone: 3 } } : p) },
+    { ...data, points: data.points.map(p => p.switchDetails ? { ...p, switchDetails: { ...p.switchDetails, kind: 'future' } } : p) },
+  ]) {
+    assert.equal(hasUnsupportedWorkspaceData(mutated), true);
+    await assert.rejects(() => exportWorkspace(mutated), /cannot safely handle/);
+    assert.throws(() => replacementFromWorkspace(mutated, data), /cannot safely handle/);
+  }
+});
+
+
+test('nested array metadata survives structured cloning but is never treated as a complete directory backup', async () => {
+  const { directory } = bulkFixture();
+  const undiscovered = structuredClone(directory);
+  undiscovered.breakers[0].positions.futureSettings = { placementHint: 'not in this file format' };
+  const persisted = structuredClone(undiscovered);
+  assert.deepEqual(persisted.breakers[0].positions.futureSettings,
+    { placementHint: 'not in this file format' });
+  const projected = exportBackup(persisted);
+  assert.equal(projected.partial, true);
+  assert.equal(projected.text.includes('futureSettings'), false);
+  assert.throws(() => replacementFromBackup(persisted, decodeBackup(exportBackup(directory).text)), /cannot replace/);
+  assert.equal(hasUnsupportedWorkspaceData(persisted), true);
+  await assert.rejects(() => exportWorkspace(persisted), /cannot safely handle/);
+  const old = await decodePortableBackup(exportBackup(directory).text, fixtureImageDecoder);
+  assert.equal(old.kind, 'directory');
+  assert.deepEqual(old.backup.records.breakers[0].positions, directory.breakers[0].positions);
 });

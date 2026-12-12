@@ -1,20 +1,26 @@
 import { emptyDirectory, migrateLegacy, validate, type Directory } from './model.js';
 
-import { replacementFromBackup, type Backup } from './backup.js';
+import { replacementFromBackup } from './backup.js';
+import { replacementFromWorkspace, requireFullSupport, UnsupportedWorkspaceData, type PortableBackup } from './workspace-backup.js';
 
 const storeName = 'workspaces';
 const key = 'sample';
+const resetKey = 'workspace-reset-revision';
 
 export class StaleEdit extends Error {}
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('breaker-guru', 2);
+    const request = indexedDB.open('breaker-guru', 3);
     request.onupgradeneeded = event => {
       if (event.oldVersion === 0) {
         request.result.createObjectStore(storeName);
         return;
       }
+      // Version 2 already stores the current snapshot shape. Bumping the DB
+      // version keeps older tabs that do not understand the reset marker from
+      // writing after a workspace is erased.
+      if (event.oldVersion !== 1) return;
       const tx = request.transaction!;
       const store = tx.objectStore(storeName);
       const read = store.get(key);
@@ -42,33 +48,58 @@ function open(): Promise<IDBDatabase> {
 
 // One atomic snapshot keeps outlet and breaker references together. Compare
 // revisions inside the write transaction so stale tabs cannot erase newer edits.
-type Write = { expected: string | null } & ({ next: Directory } | { backup: Backup });
+type Write = { expected: string | null } &
+  ({ kind: 'save'; next: Directory } | { kind: 'restore'; backup: PortableBackup } | { kind: 'delete' });
+
 async function transact(write?: Write): Promise<Directory> {
   const db = await open();
   try {
+    if (db.objectStoreNames.length !== 1 || !db.objectStoreNames.contains(storeName)) {
+      throw new UnsupportedWorkspaceData();
+    }
     return await new Promise<Directory>((resolve, reject) => {
       const tx = db.transaction(storeName, write ? 'readwrite' : 'readonly');
       const store = tx.objectStore(storeName);
-      const request = store.get(key);
+      const keys = store.getAllKeys();
       let result: Directory;
       tx.onabort = () => reject(tx.error);
       tx.oncomplete = () => resolve(result);
-      request.onsuccess = () => {
-        try {
-          const current: unknown = request.result === undefined ? emptyDirectory() : request.result;
-          validate(current);
-          result = current;
-          if (write) {
+      const abort = (error: unknown) => { tx.abort(); reject(error); };
+      keys.onsuccess = () => {
+        if (keys.result.length > 1 || keys.result.some(keyValue => keyValue !== key && keyValue !== resetKey)) {
+          abort(new UnsupportedWorkspaceData());
+          return;
+        }
+        const erased = keys.result[0] === resetKey;
+        const request = store.get(erased ? resetKey : key);
+        request.onsuccess = () => {
+          try {
+            const current: unknown = erased
+              ? { ...emptyDirectory(), revision: request.result }
+              : request.result === undefined ? emptyDirectory() : request.result;
+            validate(current);
+            result = current;
+            if (!write) return;
             if (current.revision !== write.expected) throw new StaleEdit();
-            const next = 'backup' in write ? replacementFromBackup(current, write.backup) : write.next;
+            if (write.kind === 'delete') {
+              requireFullSupport(current);
+              // This opaque revision is the only value retained after delete.
+              // It makes a pre-delete draft stale even across empty snapshots.
+              const revision = crypto.randomUUID();
+              store.delete(key);
+              store.put(revision, resetKey);
+              result = { ...emptyDirectory(), revision };
+              return;
+            }
+            const next = write.kind === 'save' ? write.next
+              : write.backup.kind === 'directory' ? replacementFromBackup(current, write.backup.backup)
+                : replacementFromWorkspace(current, write.backup.directory);
             validate(next);
             store.put(next, key);
+            store.delete(resetKey);
             result = next;
-          }
-        } catch (error) {
-          tx.abort();
-          reject(error);
-        }
+          } catch (error) { abort(error); }
+        };
       };
     });
   } finally {
@@ -78,7 +109,10 @@ async function transact(write?: Write): Promise<Directory> {
 
 export const load = () => transact();
 export const save = (previous: Directory, next: Directory) =>
-  transact({ expected: previous.revision, next });
+  transact({ expected: previous.revision, kind: 'save', next });
 
-export const restore = (previous: Directory, backup: Backup) =>
-  transact({ expected: previous.revision, backup });
+export const restore = (previous: Directory, backup: PortableBackup) =>
+  transact({ expected: previous.revision, kind: 'restore', backup });
+
+export const clearWorkspace = (previous: Directory) =>
+  transact({ expected: previous.revision, kind: 'delete' });

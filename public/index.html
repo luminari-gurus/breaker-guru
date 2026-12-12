@@ -145,15 +145,18 @@
         </div>
       </section>
       <section id="backup-tools" aria-labelledby="backup-title">
-        <div class="section-head"><h2 id="backup-title">Directory backup</h2></div>
+        <div class="section-head"><h2 id="backup-title">Workspace backups</h2></div>
         <div class="backup-content">
-          <p>Save or move your directory records as a JSON file. It can contain private labels and notes. Keep it private; this app never uploads it.</p>
-          <p>Browser profiles and devices do not share records automatically. This backup does not include floor plans or photos.</p>
+          <p>A full backup includes private floor plans, pins, switch controls, labels, and evidence notes. Store it somewhere private. This app never uploads it.</p>
+          <p>Browser profiles and devices do not share records automatically. Directory-only backups omit floor plans, pins, and switch controls.</p>
+          <p id="workspace-backup-guard" hidden>This workspace contains data this version does not understand. Full export and local deletion are unavailable; open a version that supports the data.</p>
           <div class="inline">
-            <button id="download-backup" type="button" disabled>Download directory backup</button>
+            <button id="download-full-backup" type="button" disabled>Download full workspace backup</button>
+            <button id="download-backup" type="button" class="secondary" disabled>Download directory backup</button>
             <button id="choose-backup" type="button" class="secondary" disabled>Choose backup file</button>
             <input id="backup-file" type="file" accept=".json,application/json" hidden>
           </div>
+          <div><button id="open-erase-preview" type="button" class="danger" disabled>Delete local workspace</button></div>
           <p id="backup-status" role="status"></p>
         </div>
       </section>
@@ -284,5 +287,17 @@
       </div>
     </dialog>
     <div id="panel-print-output" class="panel-sheet" hidden></div>
+    <dialog id="erase-preview" aria-labelledby="erase-title" aria-describedby="erase-description">
+      <form>
+        <h2 id="erase-title" tabindex="-1" autofocus>Delete local workspace?</h2>
+        <p id="erase-description">This removes all local directory records, images, pins, and switch controls for this browser. It cannot be undone except from a separate backup. Downloaded files and other browser profiles are not changed.</p>
+        <label>Type DELETE to confirm <input id="erase-phrase" autocomplete="off" spellcheck="false" required></label>
+        <p id="erase-error" role="alert"></p>
+        <div class="actions">
+          <button type="button" class="secondary" id="erase-cancel">Cancel</button>
+          <button type="submit" class="danger" id="erase-confirm" disabled>Delete workspace permanently</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

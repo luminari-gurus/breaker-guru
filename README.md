@@ -68,8 +68,8 @@ share selection while keeping the map floor and table filters you set;
 opening a filtered-out device's details does not clear those filters.
 
 A directory backup omits the image and is marked partial; the app blocks a
-directory restore that would replace a workspace with a stored plan. Keep
-examples fictional until an image-inclusive backup is available.
+directory restore that would replace a workspace with a stored plan. Use
+the full workspace backup to transfer plans. Keep test data fictional.
 
 ## Switch controls
 
@@ -83,8 +83,8 @@ only that switch and its links, not the devices it controlled.
 
 The portable directory format does not yet carry switch roles, styles,
 or links. If any are recorded, export is marked partial and directory-only
-restore cannot replace that workspace. Use fictional examples until full
-backup is available.
+restore cannot replace that workspace. Use the full format to preserve
+switch records.
 
 ## Print a panel directory
 
@@ -98,22 +98,25 @@ Avoid putting private details in the labels you intend to print. Printing
 the ordinary app without an open preview does not print any workspace
 records. The sheet is not an indication of live power or electrical safety.
 
-## Directory backup
+## Workspace backups and local deletion
 
-**Download directory backup** saves a local JSON file with the directory
-records and their IDs and links. It may contain private labels and evidence
-notes. Share it only deliberately; the app does not upload it. Browser profiles
-and devices have separate workspaces: transfer the file and choose
-**Choose backup file** on the destination. Review the counts and confirm to
-replace the contents, not merge them. Keep a copy of the destination's backup
-first if you want to retain it.
+**Download full workspace backup** saves a local JSON file with directory
+records and IDs, floor plans, placements, switch controls, and evidence.
+It is not a panel printout and can contain sensitive details. Keep it
+private; the app does not upload it. Move it to another browser by choosing
+**Choose backup file**, reviewing the counts, and confirming replacement.
+Restore does not merge. Imported image pixels are re-encoded locally to
+discard incoming metadata, while preserving normalized dimensions.
+The full format limits files to 32 MiB and images to 24 MiB total.
+For smaller record-only exports, the independently versioned legacy format
+is still readable and limited to 1 MB. It omits floor plans, pins and switch
+controls; replacement is refused if those or unrecognized data would be lost.
 
-The portable format has its own version, independent of the IndexedDB schema.
-It carries directory rows only, not floor plans, photos, or switch controls, and accepts files up
-to 1 MB. Records outside that format are flagged as incomplete on download;
-replacement is refused if it could discard non-directory data. Any future
-feature adding data outside the directory needs to preserve this guard and
-cover its own backup behavior before real household use.
+**Delete local workspace** requires typing DELETE in a confirmation. It
+removes the directory and its images in one local transaction, without
+deleting files you previously downloaded. Keep a backup if you may want
+to restore later. This version refuses full export, replacement or deletion
+when it cannot account for data from an unsupported workspace version.
 
 ## Verify
 

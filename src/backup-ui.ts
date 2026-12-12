@@ -1,11 +1,34 @@
-import {
-  decodeBackup, exportBackup, hasNonDirectoryData, LossyRestoreError, maxBackupBytes, type Backup,
-} from './backup.js';
+import { exportBackup, hasNonDirectoryData, LossyRestoreError } from './backup.js';
 import { type Directory } from './model.js';
-import { restore, StaleEdit } from './storage.js';
+import { normalizeBackupPlan } from './plan-image.js';
+import { clearWorkspace, restore, StaleEdit } from './storage.js';
+import {
+  decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes,
+  UnsupportedWorkspaceData, type PortableBackup,
+} from './workspace-backup.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
+
+function requestDownload(text: string, filename: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+function countsFor(directory: Pick<Directory, 'floors' | 'rooms' | 'breakers' | 'points'>) {
+  return [
+    directory.floors.length, directory.rooms.length, directory.breakers.length, directory.points.length,
+    directory.floors.filter(floor => floor.plan).length,
+    directory.points.filter(point => point.placement).length,
+    directory.points.filter(point => point.switchDetails).length,
+  ];
+}
 
 export function setupBackup(
   current: () => Directory,
@@ -13,6 +36,7 @@ export function setupBackup(
   mayOpenPreview: () => boolean,
 ) {
   const download = get<HTMLButtonElement>('download-backup');
+  const full = get<HTMLButtonElement>('download-full-backup');
   const choose = get<HTMLButtonElement>('choose-backup');
   const file = get<HTMLInputElement>('backup-file');
   const status = get('backup-status');
@@ -20,28 +44,33 @@ export function setupBackup(
   const error = get('restore-error');
   const confirm = get<HTMLButtonElement>('restore-confirm');
   const cancel = get<HTMLButtonElement>('restore-cancel');
-  let pending: { backup: Backup; before: Directory } | null = null;
+  const erase = get<HTMLDialogElement>('erase-preview');
+  const launchErase = get<HTMLButtonElement>('open-erase-preview');
+  const eraseConfirm = get<HTMLButtonElement>('erase-confirm');
+  const eraseCancel = get<HTMLButtonElement>('erase-cancel');
+  const eraseInput = get<HTMLInputElement>('erase-phrase');
+  const eraseError = get('erase-error');
+  let pending: { backup: PortableBackup; before: Directory } | null = null;
+  let pendingErase: Directory | null = null;
   let saving = false;
   let reading = false;
+  let exporting = false;
 
   const sync = () => {
     const partial = hasNonDirectoryData(current());
+    const unsupported = hasUnsupportedWorkspaceData(current());
     download.disabled = false;
-    choose.disabled = reading || preview.open;
+    full.disabled = exporting || unsupported;
+    launchErase.disabled = unsupported;
+    get('workspace-backup-guard').hidden = !unsupported;
+    choose.disabled = reading || exporting || preview.open;
     download.textContent = partial ? 'Download partial directory backup' : 'Download directory backup';
   };
 
   download.onclick = () => {
     try {
       const { text, partial } = exportBackup(current());
-      const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = partial ? 'breaker-guru-directory-partial.json' : 'breaker-guru-directory.json';
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      requestDownload(text, partial ? 'breaker-guru-directory-partial.json' : 'breaker-guru-directory.json');
       status.textContent = partial
         ? 'This partial backup excludes data that is not in the directory format.'
         : 'Backup download requested. Keep this file private.';
@@ -50,43 +79,63 @@ export function setupBackup(
     }
   };
 
+  full.onclick = async () => {
+    if (exporting || reading) return;
+    const before = current();
+    exporting = true;
+    sync();
+    status.textContent = 'Preparing the full workspace backup locally…';
+    try {
+      const text = await exportWorkspace(before);
+      if (before.revision !== current().revision) throw new Error('The workspace changed. Download again.');
+      requestDownload(text, 'breaker-guru-workspace.json');
+      status.textContent = 'Full backup download requested. It contains private plans and notes.';
+    } catch (reason) {
+      status.textContent = 'Cannot export. ' + (reason instanceof Error ? reason.message : 'Try again.');
+    } finally {
+      exporting = false;
+      sync();
+    }
+  };
+
   choose.onclick = () => { file.value = ''; file.click(); };
   file.onchange = async () => {
     const selected = file.files?.[0];
     file.value = '';
-    if (!selected || reading || preview.open) return;
+    if (!selected || reading || exporting || preview.open || erase.open) return;
+    const before = current();
     reading = choose.disabled = true;
     status.textContent = 'Reading the backup file…';
     try {
-      if (selected.size > maxBackupBytes) throw new Error('Directory backups must be 1 MB or smaller.');
+      if (selected.size > maxWorkspaceBackupBytes) throw new Error('Workspace backups must be 32 MiB or smaller.');
       const bytes = await selected.arrayBuffer();
       let content: string;
       try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
       catch { throw new Error('The file is not valid UTF-8.'); }
-      const backup = decodeBackup(content);
-      // A file read yields to UI events. Do not place this preview over an
-      // open edit or operation: its pre-restore draft could otherwise remain
-      // live after replacing the directory, even for a record with the same ID.
-      if (!mayOpenPreview()) {
+      const backup = await decodePortableBackup(content, normalizeBackupPlan);
+      if (!mayOpenPreview() || erase.open) {
         throw new Error('Finish or cancel the open editor or confirmation, then choose the backup file again.');
       }
-      const before = current();
+      if (before.revision !== current().revision) throw new Error('The workspace changed. Choose the backup file again.');
+      const incoming = backup.kind === 'directory' ? backup.backup.records : backup.directory;
+      const currentCounts = countsFor(before);
+      const incomingCounts = countsFor(incoming);
+      const names = ['Floors', 'Rooms', 'Breakers', 'Devices', 'Floor plans', 'Placed pins', 'Switch records with settings or links'];
+      get('restore-title').textContent = backup.kind === 'directory' ? 'Replace this directory?' : 'Replace this workspace?';
+      get('restore-description').textContent = backup.kind === 'directory'
+        ? 'Restoring replaces all current directory records in this browser. This does not merge records.'
+        : 'Restoring replaces the current workspace in this browser, including its floor plans, pins and switch controls. This does not merge records.';
       const counts = get('restore-counts');
-      const entries = [
-        ['Floors', before.floors.length, backup.records.floors.length],
-        ['Rooms', before.rooms.length, backup.records.rooms.length],
-        ['Breakers', before.breakers.length, backup.records.breakers.length],
-        ['Devices', before.points.length, backup.records.points.length],
-      ] as const;
-      counts.replaceChildren(...entries.map(([name, oldCount, newCount]) => {
+      counts.replaceChildren(...names.map((name, index) => {
         const item = document.createElement('li');
-        item.textContent = name + ': ' + oldCount + ' now → ' + newCount + ' after restore';
+        item.textContent = name + ': ' + currentCounts[index] + ' now → ' + incomingCounts[index] + ' after restore';
         return item;
       }));
-      get('restore-partial').hidden = !backup.partial;
-      const blocked = hasNonDirectoryData(before);
+      get('restore-partial').hidden = backup.kind !== 'directory' || !backup.backup.partial;
+      const blocked = backup.kind === 'directory' ? hasNonDirectoryData(before) : hasUnsupportedWorkspaceData(before);
+      confirm.textContent = backup.kind === 'directory' ? 'Replace directory' : 'Replace workspace';
       confirm.disabled = blocked;
-      error.textContent = blocked ? new LossyRestoreError().message : '';
+      error.textContent = !blocked ? '' : backup.kind === 'directory' ? new LossyRestoreError().message : new UnsupportedWorkspaceData().message;
       pending = { backup, before };
       status.textContent = '';
       preview.showModal();
@@ -95,10 +144,8 @@ export function setupBackup(
     } catch (reason) {
       status.textContent = 'Nothing was imported. ' + (reason instanceof Error ? reason.message : 'Cannot read this file.');
     } finally {
-      // Keep the launcher unavailable until the preview is closed, so a
-      // second file cannot replace the pending snapshot.
       reading = false;
-      choose.disabled = preview.open;
+      sync();
     }
   };
 
@@ -106,7 +153,7 @@ export function setupBackup(
   preview.oncancel = event => { if (saving) event.preventDefault(); };
   preview.onclose = () => {
     pending = null;
-    choose.disabled = false;
+    sync();
     choose.focus();
   };
 
@@ -115,20 +162,65 @@ export function setupBackup(
     if (saving || !pending || confirm.disabled) return;
     saving = confirm.disabled = cancel.disabled = true;
     error.textContent = '';
+    const command = pending;
+    let next: Directory;
     try {
-      const next = await restore(pending.before, pending.backup);
-      restored(next);
-      status.textContent = 'Directory restored in this browser.';
-      preview.close();
+      next = await restore(command.before, command.backup);
     } catch (reason) {
+      const refused = reason instanceof LossyRestoreError || reason instanceof UnsupportedWorkspaceData;
       error.textContent = reason instanceof StaleEdit
         ? 'Not restored. The directory changed in another tab. Cancel, reload and choose the file again.'
-        : reason instanceof LossyRestoreError ? reason.message
+        : refused ? reason.message
           : 'Not restored. No changes were applied. Check browser storage and try again.';
-      confirm.disabled = reason instanceof StaleEdit || reason instanceof LossyRestoreError;
+      confirm.disabled = reason instanceof StaleEdit || refused;
+      return;
     } finally {
       saving = cancel.disabled = false;
     }
+    restored(next);
+    status.textContent = command.backup.kind === 'workspace' ? 'Workspace restored in this browser.' : 'Directory restored in this browser.';
+    preview.close();
   };
+
+  let staleErase = false;
+  launchErase.onclick = () => {
+    if (hasUnsupportedWorkspaceData(current())) return;
+    pendingErase = current();
+    staleErase = false;
+    eraseInput.value = '';
+    eraseConfirm.disabled = true;
+    eraseError.textContent = '';
+    erase.showModal();
+    get('erase-title').focus({ preventScroll: true });
+    erase.scrollTop = 0;
+  };
+  eraseInput.oninput = () => { eraseConfirm.disabled = staleErase || eraseInput.value !== 'DELETE'; };
+  eraseCancel.onclick = () => erase.close();
+  erase.oncancel = event => { if (saving) event.preventDefault(); };
+  erase.onclose = () => { pendingErase = null; launchErase.focus(); };
+  erase.querySelector('form')!.onsubmit = async event => {
+    event.preventDefault();
+    if (saving || !pendingErase || eraseConfirm.disabled || eraseInput.value !== 'DELETE') return;
+    saving = eraseConfirm.disabled = eraseCancel.disabled = eraseInput.disabled = true;
+    eraseError.textContent = '';
+    let next: Directory;
+    try {
+      next = await clearWorkspace(pendingErase);
+    } catch (reason) {
+      staleErase = reason instanceof StaleEdit || reason instanceof UnsupportedWorkspaceData;
+      eraseError.textContent = reason instanceof StaleEdit
+        ? 'Not deleted. The workspace changed in another tab. Cancel and reload first.'
+        : reason instanceof UnsupportedWorkspaceData ? reason.message
+          : 'Not deleted. Records and images are unchanged. Check browser storage and try again.';
+      eraseConfirm.disabled = staleErase;
+      return;
+    } finally {
+      saving = eraseCancel.disabled = eraseInput.disabled = false;
+    }
+    restored(next);
+    status.textContent = 'Local workspace deleted. Downloaded files were not changed.';
+    erase.close();
+  };
+
   return sync;
 }
