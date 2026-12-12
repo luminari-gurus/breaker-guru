@@ -3,6 +3,7 @@ import test from 'node:test';
 import { applyEdit, emptyDirectory, migrateLegacy, setFloorPlan, setPlacement, validate } from '../dist/model.js';
 import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dist/plan-format.js';
 import { percentPosition, pointOnImage } from '../dist/placement.js';
+import { circuitView, resolveSelection } from '../dist/circuits.js';
 import { query } from '../dist/query.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
 import { bulkAssign, deleteBreaker, previewBulk, previewDeleteBreaker } from '../dist/operations.js';
@@ -346,4 +347,29 @@ test('image replacement keeps or clears only that floor’s placements; partial 
   assert.equal(exported.partial, true);
   assert.equal(exported.text.includes('placement'), false);
   assert.throws(() => replacementFromBackup(keep, decodeBackup(exported.text)), /cannot replace/);
+});
+
+
+test('shared coverage distinguishes matching pins from total links, including off-floor and unplaced devices', () => {
+  const { directory, low, high, existingId, bulk } = bulkFixture();
+  const plan = { blob: new Blob(['image'], { type: 'image/png' }), width: 20, height: 20 };
+  let next = setFloorPlan(directory, 'ground', plan, null);
+  next = setFloorPlan(next, high.floorId, plan, null);
+  next = bulkAssign(next, [low.id, high.id], bulk.id);
+  next = setPlacement(next, low.id, { x: 0.2, y: 0.4 });
+  const filters = { text: 'upper', floor: '', room: '', kind: '', confidence: '', circuit: '', sort: 'name' };
+  const view = circuitView(next, { kind: 'device', id: low.id }, filters, 'ground');
+  assert.equal(view.point.id, low.id);
+  assert.equal(view.breaker.id, bulk.id);
+  assert.equal(view.linked.length, 2);
+  assert.deepEqual(view.floor, { id: 'ground', name: 'Ground floor', placed: 1, unplaced: 0, shown: 0 });
+  assert.deepEqual(view.floors.find(f => f.id === high.floorId),
+    { id: high.floorId, name: 'Upstairs', placed: 0, unplaced: 1, shown: 0 });
+  assert.deepEqual([...view.visible], [high.id]);
+  assert.equal(view.linked.some(p => p.id === existingId), false);
+  assert.equal(circuitView(next, { kind: 'breaker', id: bulk.id }, { ...filters, text: '' }, 'ground').floor.shown, 1);
+  next = applyEdit(next, { ...point, id: low.id, name: low.name, breakerId: null });
+  assert.equal(resolveSelection(next, { kind: 'device', id: low.id }).breaker, undefined);
+  assert.equal(circuitView(next, { kind: 'breaker', id: bulk.id }, filters, 'ground').floor.placed, 0);
+  assert.equal(resolveSelection(next, { kind: 'breaker', id: 'missing' }).breaker, undefined);
 });

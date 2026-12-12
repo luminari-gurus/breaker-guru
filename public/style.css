@@ -217,3 +217,15 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #placement-editor .inline { margin-top: .7rem; }
 #placement-editor input { width: 8rem; max-width: 100%; }
 #placement-error { color: #a12c16; font-weight: 600; }
+
+.view-links { margin-block: .65rem; }
+.view-links a { padding: .5rem .65rem; border-radius: .4rem; color: #005e77; }
+.selected-record { box-shadow: inset 3px 0 #0b7483; }
+.device-detail { margin: .75rem; padding: .8rem; background: #eaf5fb; overflow-wrap: anywhere; }
+.device-detail[hidden] { display: none; }
+.device-detail .inline { margin-top: .45rem; }
+#circuit-floors { margin: 0; padding-inline-start: 1.45rem; }
+#circuit-floors li { margin-block: .2rem; overflow-wrap: anywhere; }
+#circuit-floors button { margin-inline-start: .5rem; }
+#map-filter-note:not(:empty) { font-weight: 650; }
+.map-pin.circuit-pin { box-shadow: 0 0 0 3px #0b526b, 0 0 0 5px #7dedf5; }

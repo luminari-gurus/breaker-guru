@@ -18,6 +18,9 @@
     <main>
       <h1>Circuit directory</h1>
       <p>Look up a breaker or find the devices linked to it.</p>
+      <nav class="inline view-links" aria-label="Directory views">
+        <a href="#panel-view">Panel</a><a href="#device-view">Device table</a><a href="#floor-plans">Map</a>
+      </nav>
       <p id="status" role="status">Opening local directory…</p>
       <noscript>Enable JavaScript to use the local directory.</noscript>
       <section id="locations" aria-labelledby="location-title">
@@ -31,14 +34,14 @@
         <div id="location-list"></div>
       </section>
       <div class="columns">
-        <section aria-labelledby="breaker-title">
+        <section id="panel-view" aria-labelledby="breaker-title">
           <div class="section-head">
             <div><small>Main panel</small><h2 id="breaker-title">Breakers</h2></div>
             <button id="add-breaker" disabled>Add breaker</button>
           </div>
           <div id="breakers"></div>
         </section>
-        <section aria-labelledby="outlet-title">
+        <section id="device-view" aria-labelledby="outlet-title">
           <div class="section-head">
             <h2 id="outlet-title">Devices</h2>
             <button id="add-point" disabled>Add device</button>
@@ -70,12 +73,22 @@
             <p id="bulk-help">Filter by unassigned confidence, then select the devices to link.</p>
           </div>
           <div id="points"></div>
+          <section id="device-detail" class="device-detail" aria-labelledby="device-detail-title" tabindex="-1" hidden>
+            <h3 id="device-detail-title">Device details</h3>
+            <div id="device-detail-content"></div>
+          </section>
         </section>
       </div>
       <section id="floor-plans" aria-labelledby="plan-title">
         <div class="section-head"><h2 id="plan-title">Floor plans</h2></div>
         <div class="plan-content">
           <label>View floor plan <select id="plan-floor" disabled></select></label>
+          <div class="inline">
+            <p id="map-circuit" role="status">No circuit selected.</p>
+            <button type="button" id="clear-active-record" class="secondary" hidden>Clear map selection</button>
+          </div>
+          <ul id="circuit-floors" aria-label="Selected circuit by floor" hidden></ul>
+          <p id="map-filter-note" role="status"></p>
           <p id="plan-blank">No floor-plan image. You can still use the device directory above.</p>
           <div class="map-explore" id="map-explore" hidden>
             <div class="inline" aria-label="Floor-plan navigation">

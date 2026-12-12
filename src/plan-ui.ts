@@ -158,5 +158,14 @@ export function setupFloorPlans(
     status.textContent = 'Floor plan saved in this browser.';
     preview.close();
   };
-  return sync;
+  return {
+    sync,
+    showFloor(id: string) {
+      if (floors.value !== id && current().floors.some(floor => floor.id === id)) {
+        floors.value = id;
+        refreshFloor();
+        syncPins();
+      }
+    },
+  };
 }

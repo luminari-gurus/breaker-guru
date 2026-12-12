@@ -1,6 +1,7 @@
 import { setPlacement, type DeviceKind, type Directory, type Point } from './model.js';
 import { percentPosition, pointOnImage, type Placement } from './placement.js';
-import { byName, confidenceOf } from './query.js';
+import { type circuitView } from './circuits.js';
+import { breakerName, byName, confidenceOf } from './query.js';
 import { save, StaleEdit } from './storage.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -18,6 +19,11 @@ export function setupPins(
   current: () => Directory,
   committed: (next: Directory) => void,
   openRecord: (id: string | undefined, floorId: string) => void,
+  view: (floorId: string) => ReturnType<typeof circuitView>,
+  selectPoint: (id: string, focusDetail: boolean) => void,
+  highlightedPoint: () => string | null,
+  showFloor: (id: string) => void,
+  clearActive: () => void,
 ) {
   const floor = get<HTMLSelectElement>('plan-floor');
   const viewport = get('map-viewport');
@@ -40,7 +46,6 @@ export function setupPins(
   const status = get('map-status');
   let lastFloor = '';
   let lastImage: Blob | null = null;
-  let selected: string | null = null;
   let level = 0;
   let editing: { before: Directory; id: string } | null = null;
   let committing = false;
@@ -73,7 +78,6 @@ export function setupPins(
     if (committing || point.floorId !== floor.value ||
         !before.floors.some(record => record.id === point.floorId && record.plan)) return;
     editing = { before, id: point.id };
-    selected = point.id;
     get('placement-title').textContent = 'Edit pin location: ' + point.name;
     x.value = point.placement ? String(point.placement.x * 100) : '';
     y.value = point.placement ? String(point.placement.y * 100) : '';
@@ -82,7 +86,7 @@ export function setupPins(
     form.hidden = false;
     stage.classList.add('placing');
     submit.disabled = false;
-    renderLocations();
+    selectPoint(point.id, false);
     updateDraft();
     x.focus();
   }
@@ -97,8 +101,7 @@ export function setupPins(
   }
 
   function showSelection(point: Point, buttonKind: 'marker' | 'inspect') {
-    selected = point.id;
-    renderLocations();
+    selectPoint(point.id, false);
     const activated = (buttonKind === 'marker' ? pins : list).querySelectorAll<HTMLButtonElement>('button');
     Array.from(activated).find(button =>
       button.dataset.point === point.id && button.dataset.kind === buttonKind)?.focus();
@@ -115,13 +118,52 @@ export function setupPins(
 
   function renderLocations() {
     const directory = current();
-    const points = directory.points.filter(point => point.floorId === floor.value).sort(byName);
-    const selectedPoint = points.find(point => point.id === selected);
-    if (!selectedPoint) selected = null;
+    const coverage = view(floor.value);
+    const { point: selectedPoint, breaker, visible, floor: counts } = coverage;
+    const explicit = highlightedPoint();
+    const extra = coverage.currentPoints.find(point => point.id === explicit &&
+      point.placement && !visible.has(point.id));
+    const points = coverage.currentPoints.filter(point =>
+      visible.has(point.id) || point.id === extra?.id || point.id === editing?.id).sort(byName);
+    const onCurrentFloor = selectedPoint?.floorId === floor.value;
+    const otherFloor = directory.floors.find(item => item.id === selectedPoint?.floorId);
     selection.textContent = selectedPoint
       ? 'Selected: ' + selectedPoint.name + ' · ' + selectedPoint.kind + ' · ' +
-        stateText[confidenceOf(selectedPoint)] + (selectedPoint.placement ? ' · Placed' : ' · Not on plan')
+        stateText[confidenceOf(selectedPoint)] +
+        (onCurrentFloor ? (selectedPoint.placement ? ' · Placed' : ' · Not on plan') :
+          ' · On ' + (otherFloor?.name ?? 'another floor'))
       : 'No device selected.';
+    get('map-circuit').textContent = breaker
+      ? 'Selected circuit: ' + breakerName(breaker) + ' · ' + coverage.linked.length +
+        (coverage.linked.length === 1 ? ' linked device' : ' linked devices')
+      : selectedPoint ? 'This device is unassigned. No circuit selected.' : 'No circuit selected.';
+    get('clear-active-record').hidden = !selectedPoint && !breaker;
+    const floors = get('circuit-floors');
+    floors.hidden = !breaker;
+    floors.replaceChildren();
+    if (breaker) for (const entry of coverage.floors) {
+      const row = document.createElement('li');
+      const onFloor = entry.id === floor.value;
+      const name = onFloor ? entry.name + ' (current floor)' : entry.name;
+      row.textContent = name + ' · ' + entry.placed + ' placed · ' + entry.unplaced + ' unplaced';
+      if (entry.shown !== entry.placed) row.append(' · ' + entry.shown + ' placed match current filters');
+      if (!onFloor) row.append(action('View floor: ' + entry.name, () => showFloor(entry.id)));
+      floors.append(row);
+    }
+    const note = get('map-filter-note');
+    const hasVisiblePins = coverage.currentPoints.some(point => point.placement && visible.has(point.id));
+    const hasAnyPins = coverage.currentPoints.some(point => point.placement);
+    let explanation = '';
+    if (breaker && counts?.placed && !counts.shown) {
+      explanation = 'No placed devices on the selected circuit match the current filters on this floor.';
+    } else if (breaker && !counts?.placed) {
+      explanation = 'No placed devices on the selected circuit on this floor. See unplaced devices and other floors.';
+    } else if (hasAnyPins && !hasVisiblePins) {
+      explanation = 'No placed devices match the current filters on this floor.';
+    }
+    if (extra) explanation += (explanation ? ' ' : '') +
+      'The device requested with Show on map is visible for context even though it does not match the filters.';
+    note.textContent = explanation;
     pins.replaceChildren();
     list.replaceChildren();
     const floorHasPlan = directory.floors.some(record => record.id === floor.value && record.plan);
@@ -129,26 +171,34 @@ export function setupPins(
       const heading = document.createElement('h4');
       heading.textContent = type === 'placed' ? 'Placed on plan' : 'Not on plan';
       const group = document.createElement('ul');
+      list.append(heading);
+      if (type === 'unplaced' && breaker && counts) {
+        const summary = document.createElement('p');
+        summary.textContent = 'Selected circuit: ' + counts.unplaced + ' unplaced on this floor.';
+        list.append(summary);
+      }
       const visible = points.filter(point => Boolean(point.placement) === (type === 'placed'));
       if (!visible.length) {
         const none = document.createElement('li');
-        none.textContent = 'None';
+        const hasUnderlying = coverage.currentPoints.some(point => Boolean(point.placement) === (type === 'placed'));
+        none.textContent = hasUnderlying ? 'None match the current filters.' : 'None';
         group.append(none);
       }
       for (const point of visible) {
         const state = stateText[confidenceOf(point)];
+        const onCircuit = Boolean(breaker && point.assignment?.breakerId === breaker.id);
         const row = document.createElement('li');
         const summary = document.createElement('p');
-        summary.textContent = point.name + ' · ' + point.kind + ' · ' + state;
+        summary.textContent = point.name + ' · ' + point.kind + ' · ' + state + (onCircuit ? ' · On selected circuit' : '');
         const actions = document.createElement('div');
         actions.className = 'inline';
         const inspect = action('Inspect ' + point.name, () => showSelection(point, 'inspect'));
         inspect.dataset.point = point.id;
         inspect.dataset.kind = 'inspect';
-        inspect.setAttribute('aria-pressed', String(selected === point.id));
+        inspect.setAttribute('aria-pressed', String(selectedPoint?.id === point.id));
         inspect.disabled = Boolean(editing);
         const details = action('Edit record: ' + point.name, () => openRecord(point.id, point.floorId));
-        actions.append(inspect, details);
+        actions.append(inspect, action('Device details: ' + point.name, () => selectPoint(point.id, true)), details);
         if (floorHasPlan) {
           const place = action((point.placement ? 'Move pin: ' : 'Place pin: ') + point.name, () => begin(point));
           place.disabled = committing || Boolean(editing);
@@ -160,15 +210,20 @@ export function setupPins(
         if (!point.placement) continue;
         const pin = action(symbols[point.kind] + stateMark[confidenceOf(point)], () => showSelection(point, 'marker'));
         pin.className = 'map-pin';
+        if (onCircuit) {
+          pin.classList.add('circuit-pin');
+          pin.append(' •');
+          pin.setAttribute('aria-description', 'On selected circuit');
+        }
         pin.dataset.point = point.id;
         pin.dataset.kind = 'marker';
         pin.disabled = Boolean(editing);
         pin.setAttribute('aria-label', point.name + ' pin · ' + point.kind + ' · ' + state);
-        pin.setAttribute('aria-pressed', String(selected === point.id));
+        pin.setAttribute('aria-pressed', String(selectedPoint?.id === point.id));
         position(pin, point.placement);
         pins.append(pin);
       }
-      list.append(heading, group);
+      list.append(group);
     }
   }
 
@@ -183,7 +238,6 @@ export function setupPins(
     const blob = plan?.blob ?? null;
     if (lastFloor !== floor.value) {
       if (editing) status.textContent = 'Pin edit canceled when the floor changed.';
-      selected = null;
       stopEditing();
     }
     if (lastFloor !== floor.value || lastImage !== blob) updateZoom(0, false);
@@ -236,6 +290,7 @@ export function setupPins(
   };
   x.oninput = y.oninput = updateDraft;
   add.onclick = () => openRecord(undefined, floor.value);
+  get('clear-active-record').onclick = () => { clearActive(); floor.focus(); };
   zoomIn.onclick = () => updateZoom(level + 1);
   zoomOut.onclick = () => updateZoom(level - 1);
   reset.onclick = () => updateZoom(0, false);
