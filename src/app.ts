@@ -1,13 +1,14 @@
 import { applyEdit, deviceKinds, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
 import { breakerName, byName, confidenceOf, orderedPositions, query, textOrder, type Sort } from './query.js';
 import { load, save, StaleEdit } from './storage.js';
+import { bulkAssign, deleteBreaker, previewBulk, previewDeleteBreaker } from './operations.js';
 
 const element = <T extends HTMLElement = HTMLElement>(selector: string) =>
   document.querySelector<T>(selector)!;
 
 const status = element('#status');
-const editor = element<HTMLDialogElement>('dialog');
-const form = element<HTMLFormElement>('form');
+const editor = element<HTMLDialogElement>('#editor');
+const form = element<HTMLFormElement>('#editor form');
 const fields = form.querySelector('fieldset')!;
 const nameInput = element<HTMLInputElement>('#name');
 const positions = element<HTMLTextAreaElement>('#positions');
@@ -33,6 +34,18 @@ const filterConfidence = element<HTMLSelectElement>('#filter-confidence');
 const sort = element<HTMLSelectElement>('#sort');
 const editButtons = ['floor', 'room', 'breaker', 'point'].map(type =>
   element<HTMLButtonElement>('#add-' + type));
+const reviewBulk = element<HTMLButtonElement>('#review-bulk');
+const clearSelection = element<HTMLButtonElement>('#clear-selection');
+const operation = element<HTMLDialogElement>('#operation');
+const operationForm = element<HTMLFormElement>('#operation form');
+const confirm = element<HTMLButtonElement>('#operation-confirm');
+const stop = element<HTMLButtonElement>('#operation-cancel');
+const destination = element<HTMLSelectElement>('#destination');
+const operationError = element('#operation-error');
+const selected = new Set<string>();
+let pending: { type: 'bulk'; ids: string[] } | { type: 'delete'; breakerId: string } | null = null;
+let operating = false;
+let operationStale = false;
 const editNames = { floor: 'floor', room: 'room', breaker: 'breaker', point: 'device' };
 const confidenceOptions = [['inferred', 'Inferred'], ['verified', 'Verified']] as const;
 
@@ -124,7 +137,15 @@ function row(type: Edit['type'], id: string, name: string) {
   header.className = 'row-head';
   const change = button('Edit', 'secondary', () => edit(type, id));
   change.setAttribute('aria-label', 'Edit ' + editNames[type] + ': ' + name);
-  header.append(text('h3', name), change);
+  const actions = document.createElement('div');
+  actions.className = 'breaker-actions';
+  actions.append(change);
+  if (type === 'breaker') {
+    const remove = button('Delete', 'secondary', () => reviewDelete(id));
+    remove.setAttribute('aria-label', 'Delete breaker: ' + name);
+    actions.append(remove);
+  }
+  header.append(text('h3', name), actions);
   article.append(header);
   return article;
 }
@@ -209,6 +230,7 @@ function renderPoints() {
     circuit: filterCircuit.value, confidence: filterConfidence.value, sort: sort.value as Sort,
   });
   element('#device-count').textContent = rows.length + ' of ' + directory.points.length + ' devices';
+  syncSelection(rows.map(item => item.id));
   if (!rows.length) points.append(text('p', directory.points.length ? 'No devices match these filters.' : 'No devices recorded.'));
   for (const item of rows) {
     const card = row('point', item.id, item.name);
@@ -219,9 +241,139 @@ function renderPoints() {
     card.append(text('p', confidenceLabel(confidenceOf(item))));
     if (b) card.append(link(b.id, breakerName(b)));
     if (item.assignment?.evidence) card.append(text('p', 'Evidence: ' + item.assignment.evidence));
+    const label = document.createElement('label');
+    label.className = 'pick';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = selected.has(item.id);
+    checkbox.onchange = () => {
+      if (checkbox.checked) selected.add(item.id);
+      else selected.delete(item.id);
+      syncSelection(rows.map(row => row.id));
+    };
+    label.append(checkbox, 'Select ' + item.name + ' on ' + floorName + ' for bulk assignment');
+    card.append(label);
     points.append(card);
   }
 }
+
+function syncSelection(visibleIds: readonly string[]) {
+  const visible = new Set(visibleIds);
+  const hidden = [...selected].filter(id => !visible.has(id)).length;
+  element('#selection-count').textContent = selected.size
+    ? selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by filters' : '')
+    : 'No devices selected';
+  reviewBulk.disabled = !selected.size || !directory.breakers.length;
+  clearSelection.disabled = !selected.size;
+  element('#bulk-help').textContent = directory.breakers.length
+    ? 'Filter by unassigned confidence, then select the devices to link.'
+    : 'Add a breaker before assigning selected devices.';
+}
+
+function locationFor(point: Directory['points'][number]) {
+  const floorName = directory.floors.find(f => f.id === point.floorId)?.name ?? '';
+  const roomName = directory.rooms.find(r => r.id === point.roomId)?.name;
+  return [point.name, floorName, roomName].filter(Boolean).join(' · ');
+}
+
+function reviewOperation() {
+  if (!pending || operationStale) return;
+  const list = element('#operation-preview');
+  const explanation = element('#operation-explanation');
+  list.replaceChildren();
+  operationError.textContent = '';
+  element('#destination-field').hidden = pending.type === 'delete';
+  destination.disabled = pending.type === 'delete';
+  destination.required = pending.type === 'bulk';
+  confirm.classList.toggle('danger', pending.type === 'delete');
+
+  if (pending.type === 'bulk') {
+    const { points, conflicts } = previewBulk(directory, pending.ids);
+    const breaker = directory.breakers.find(b => b.id === destination.value);
+    element('#operation-title').textContent = 'Review bulk assignment';
+    confirm.textContent = 'Assign devices';
+    confirm.disabled = !breaker || Boolean(conflicts.length);
+    explanation.textContent = conflicts.length
+      ? 'Already assigned devices are marked below. Cancel and deselect them to continue. Nothing will be changed.'
+      : points.length + ' devices will be linked as inferred' + (breaker ? ' to ' + breakerName(breaker) : '') + '.';
+    for (const point of points) {
+      const existing = directory.breakers.find(b => b.id === point.assignment?.breakerId);
+      const line = text('li', locationFor(point) + (existing
+        ? ' — Already assigned to ' + breakerName(existing) + ' (' + confidenceLabel(confidenceOf(point)) + ')' : ''));
+      if (existing) line.className = 'conflict';
+      list.append(line);
+    }
+  } else {
+    const { breaker, points } = previewDeleteBreaker(directory, pending.breakerId);
+    element('#operation-title').textContent = 'Delete breaker?';
+    explanation.textContent = 'Delete ' + breakerName(breaker) + '? ' + (points.length
+      ? points.length + ' linked devices will be unassigned and kept. Their confidence and evidence on this circuit will be cleared.'
+      : 'No devices are assigned to this breaker.');
+    for (const point of points) list.append(text('li', locationFor(point) + ' · ' + confidenceLabel(confidenceOf(point))));
+    confirm.textContent = 'Delete breaker';
+    confirm.disabled = false;
+  }
+}
+
+function openOperation() {
+  operation.showModal();
+  // Opening from a previous, scrolled preview must expose the new decision
+  // title and first affected records, not put a confirmation front and center.
+  element('#operation-title').focus({ preventScroll: true });
+  operation.scrollTop = 0;
+}
+
+function reviewDelete(breakerId: string) {
+  operationStale = false;
+  pending = { type: 'delete', breakerId };
+  reviewOperation();
+  openOperation();
+}
+
+reviewBulk.onclick = () => {
+  operationStale = false;
+  pending = { type: 'bulk', ids: [...selected] };
+  options(destination, [['', 'Choose a breaker'], ...breakerOptions()], '');
+  reviewOperation();
+  openOperation();
+};
+clearSelection.onclick = () => { selected.clear(); renderPoints(); filterConfidence.focus(); };
+destination.onchange = reviewOperation;
+stop.onclick = () => operation.close();
+operation.oncancel = event => { if (operating) event.preventDefault(); };
+operation.onclose = () => { pending = null; };
+
+operationForm.onsubmit = async event => {
+  event.preventDefault();
+  if (!pending || confirm.disabled || operating) return;
+  const command = pending;
+  try {
+    const proposed = command.type === 'bulk'
+      ? bulkAssign(directory, command.ids, destination.value)
+      : deleteBreaker(directory, command.breakerId);
+    operating = stop.disabled = confirm.disabled = destination.disabled = true;
+    operationError.textContent = '';
+    status.textContent = '';
+    directory = await save(directory, proposed);
+  } catch (reason) {
+    operationError.textContent = reason instanceof StaleEdit
+      ? 'Not saved. The directory changed in another tab. Cancel and reload before trying again.'
+      : 'Not saved. No changes were applied. Check browser storage and try again.';
+    operationStale = reason instanceof StaleEdit;
+    confirm.disabled = operationStale;
+    return;
+  } finally {
+    operating = stop.disabled = false;
+    destination.disabled = operationStale || command.type === 'delete';
+  }
+  if (command.type === 'bulk') selected.clear();
+  operation.close();
+  render();
+  status.textContent = command.type === 'bulk'
+    ? command.ids.length + ' devices assigned as inferred.'
+    : 'Breaker deleted. Its former devices are still in the directory.';
+  element(command.type === 'bulk' ? '#filter-confidence' : '#add-breaker').focus();
+};
 
 function populateFilterRooms() {
   const visible = directory.rooms.filter(r => !filterFloor.value || r.floorId === filterFloor.value);

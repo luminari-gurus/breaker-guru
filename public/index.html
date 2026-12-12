@@ -61,6 +61,14 @@
             <button id="clear-filters" class="secondary wide">Clear filters</button>
           </fieldset>
           <p id="device-count" role="status"></p>
+          <div class="bulk-actions" aria-label="Bulk assignment">
+            <p id="selection-count" role="status">No devices selected</p>
+            <div class="inline">
+              <button type="button" id="review-bulk" disabled>Review bulk assignment</button>
+              <button type="button" id="clear-selection" class="secondary" disabled>Clear selection</button>
+            </div>
+            <p id="bulk-help">Filter by unassigned confidence, then select the devices to link.</p>
+          </div>
           <div id="points"></div>
         </section>
       </div>
@@ -70,7 +78,7 @@
       </footer>
     </main>
 
-    <dialog aria-labelledby="editor-title">
+    <dialog id="editor" aria-labelledby="editor-title">
       <form>
         <h2 id="editor-title"></h2>
         <fieldset>
@@ -101,6 +109,22 @@
         <div class="actions">
           <button type="button" id="cancel" class="secondary">Cancel</button>
           <button type="submit" id="save">Save</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="operation" aria-labelledby="operation-title" aria-describedby="operation-explanation">
+      <form>
+        <h2 id="operation-title" tabindex="-1" autofocus></h2>
+        <p id="operation-explanation"></p>
+        <div id="destination-field">
+          <label>Destination breaker <select id="destination"></select></label>
+        </div>
+        <ul id="operation-preview"></ul>
+        <p id="operation-error" role="alert"></p>
+        <div class="actions">
+          <button type="button" id="operation-cancel" class="secondary">Cancel</button>
+          <button type="submit" id="operation-confirm"></button>
         </div>
       </form>
     </dialog>
