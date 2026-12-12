@@ -1,0 +1,32 @@
+{
+  "$schema": "https://t3.codes/schema/t3.json",
+  "iconPath": "assets/breaker-guru-logo.png",
+  "scripts": [
+    {
+      "name": "Install dependencies (Node.js 24+)",
+      "command": "npm ci",
+      "icon": "configure"
+    },
+    {
+      "name": "Build and serve locally (Python 3)",
+      "command": "npm run build && python3 -m http.server 4173 --bind 127.0.0.1 --directory dist",
+      "icon": "play",
+      "previewUrl": "http://127.0.0.1:4173"
+    },
+    {
+      "name": "Build app",
+      "command": "npm run build",
+      "icon": "build"
+    },
+    {
+      "name": "Run model tests",
+      "command": "npm test",
+      "icon": "test"
+    },
+    {
+      "name": "Run browser smoke test (Chrome required)",
+      "command": "npm run test:browser",
+      "icon": "test"
+    }
+  ]
+}
