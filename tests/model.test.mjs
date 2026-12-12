@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyEdit, emptyDirectory, migrateLegacy, validate } from '../dist/model.js';
+import { applyEdit, emptyDirectory, migrateLegacy, setFloorPlan, validate } from '../dist/model.js';
+import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dist/plan-format.js';
 import { query } from '../dist/query.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
 import { bulkAssign, deleteBreaker, previewBulk, previewDeleteBreaker } from '../dist/operations.js';
@@ -243,4 +244,55 @@ test('partial export omits unknown records and refuses replacement of a workspac
     assert.deepEqual(replacementFromBackup(directory, backup).points, directory.points);
   }
   assert.equal(hasNonDirectoryData(directory), false);
+});
+
+
+function pngHeader(width, height) {
+  const bytes = Buffer.alloc(33);
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(bytes);
+  bytes.writeUInt32BE(13, 8);
+  bytes.write('IHDR', 12);
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return bytes;
+}
+
+test('floor-plan header checks sniff format and bound bytes, decoded dimensions and frame reads', () => {
+  assert.deepEqual(inspectPlanHeader(pngHeader(96, 60)), { type: 'image/png', width: 96, height: 60 });
+  const jpegFrame = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 60, 0, 96, 1, 1, 0x11, 0]);
+  assert.deepEqual(inspectPlanHeader(jpegFrame), { type: 'image/jpeg', width: 96, height: 60 });
+  assert.throws(() => inspectPlanHeader(jpegFrame.subarray(0, 11)), /JPEG header/);
+  assert.throws(() => inspectPlanHeader(pngHeader(0, 10)), /4,096/);
+  assert.throws(() => inspectPlanHeader(pngHeader(4096, 4096)), /8 megapixels/);
+  assert.throws(() => inspectPlanHeader(pngHeader(5000, 10)), /4,096/);
+  assert.throws(() => inspectPlanHeader(Buffer.from('<svg></svg>')), /SVG and PDF/);
+  assert.throws(() => inspectPlanHeader(Buffer.alloc(maxPlanFileBytes + 1)), /8 MiB/);
+  assert.throws(() => checkPlanDimensions(2.5, 31), /4,096/);
+});
+
+test('both explicitly accepted plan replacement policies preserve all non-placement records', () => {
+  const { directory } = bulkFixture();
+  const plan = { blob: new Blob(['one'], { type: 'image/png' }), width: 40, height: 20 };
+  const next = { blob: new Blob(['two'], { type: 'image/jpeg' }), width: 50, height: 30 };
+  const withPlan = setFloorPlan(directory, 'ground', plan, null);
+  assert.equal(directory.floors[0].plan, undefined);
+  assert.equal(withPlan.floors[0].plan, plan);
+  assert.throws(() => setFloorPlan(withPlan, 'ground', next, null), /placement/);
+  assert.throws(() => setFloorPlan(withPlan, 'missing', next, 'clear'), /existing floor/);
+  assert.throws(() => setFloorPlan(withPlan, 'ground', { ...next, blob: new Blob([]) }, 'keep'), /Invalid/);
+  const forcedFutureData = { ...withPlan, points: withPlan.points.map(point => ({ ...point, placement: { x: 0.5, y: 0.5 } })) };
+  assert.throws(() => setFloorPlan(forcedFutureData, 'ground', next, 'clear'), /safely update/);
+  for (const choice of ['keep', 'clear']) {
+    const updated = setFloorPlan(withPlan, 'ground', next, choice);
+    assert.equal(withPlan.floors[0].plan, plan);
+    assert.equal(updated.floors[0].plan, next);
+    assert.notEqual(updated.revision, withPlan.revision);
+    assert.deepEqual(updated.points, withPlan.points);
+    assert.deepEqual(updated.rooms, withPlan.rooms);
+    assert.deepEqual(updated.breakers, withPlan.breakers);
+  }
+  const renamed = applyEdit(withPlan, { type: 'floor', id: 'ground', name: 'Renamed' });
+  assert.equal(renamed.floors[0].plan, plan);
+  assert.equal(exportBackup(renamed).partial, true);
+  assert.throws(() => replacementFromBackup(renamed, decodeBackup(exportBackup(directory).text)), /cannot replace/);
 });

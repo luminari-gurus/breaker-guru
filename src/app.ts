@@ -1,3 +1,4 @@
+import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
 import { applyEdit, deviceKinds, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
 import { breakerName, byName, confidenceOf, orderedPositions, query, textOrder, type Sort } from './query.js';
@@ -390,6 +391,7 @@ function render() {
   renderBreakers();
   renderPoints();
   syncBackup();
+  syncPlan();
 }
 
 function busy(value: boolean) {
@@ -460,7 +462,12 @@ const syncBackup = setupBackup(() => directory, next => {
   resetFilters();
   status.textContent = '';
   render();
-}, () => !editor.open && !operation.open);
+}, () => !editor.open && !operation.open && !element<HTMLDialogElement>('#plan-preview').open);
+
+const syncPlan = setupFloorPlans(() => directory, next => {
+  directory = next;
+  render();
+}, () => !editor.open && !operation.open && !element<HTMLDialogElement>('#restore-preview').open);
 
 try {
   directory = await load();

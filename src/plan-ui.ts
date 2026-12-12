@@ -1,0 +1,160 @@
+import { type Directory, type ReplacementPolicy, setFloorPlan } from './model.js';
+import { type FloorPlan } from './plan-format.js';
+import { normalizePlan } from './plan-image.js';
+import { byName } from './query.js';
+import { save, StaleEdit } from './storage.js';
+
+const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const dimensions = (plan: FloorPlan) => plan.width + ' × ' + plan.height + ' px';
+
+function imageSlot(id: string) {
+  const element = get<HTMLImageElement>(id);
+  let source: Blob | null = null;
+  let url: string | null = null;
+  return (blob: Blob | null) => {
+    if (source === blob) return;
+    if (url) URL.revokeObjectURL(url);
+    source = blob;
+    url = blob ? URL.createObjectURL(blob) : null;
+    if (url) element.src = url;
+    else element.removeAttribute('src');
+  };
+}
+
+export function setupFloorPlans(
+  current: () => Directory,
+  committed: (next: Directory) => void,
+  mayOpenPreview: () => boolean,
+) {
+  const floors = get<HTMLSelectElement>('plan-floor');
+  const choose = get<HTMLButtonElement>('choose-plan');
+  const file = get<HTMLInputElement>('plan-file');
+  const preview = get<HTMLDialogElement>('plan-preview');
+  const confirm = get<HTMLButtonElement>('plan-confirm');
+  const cancel = get<HTMLButtonElement>('plan-cancel');
+  const policy = get<HTMLFieldSetElement>('plan-policy');
+  const status = get('plan-status');
+  const error = get('plan-error');
+  const savedImage = get<HTMLImageElement>('saved-plan');
+  const setSavedImage = imageSlot('saved-plan');
+  const setOldImage = imageSlot('old-plan-image');
+  const setNewImage = imageSlot('new-plan-image');
+  let reading = false;
+  let saving = false;
+  let stale = false;
+  let pending: { before: Directory; floorId: string; plan: FloorPlan } | null = null;
+
+  function refreshFloor() {
+    const selected = current().floors.find(floor => floor.id === floors.value);
+    const plan = selected?.plan;
+    setSavedImage(plan?.blob ?? null);
+    savedImage.hidden = !plan;
+    savedImage.alt = plan && selected ? 'Floor plan for ' + selected.name : '';
+    get('plan-blank').hidden = Boolean(plan);
+    const size = get('saved-plan-size');
+    size.hidden = !plan;
+    size.textContent = plan ? dimensions(plan) : '';
+    choose.disabled = !selected || reading || preview.open;
+    choose.textContent = plan ? 'Choose replacement image' : 'Choose floor-plan image';
+  }
+
+  function sync() {
+    const selected = floors.value;
+    floors.replaceChildren(...[...current().floors].sort(byName).map(floor => new Option(floor.name, floor.id)));
+    if (current().floors.some(floor => floor.id === selected)) floors.value = selected;
+    floors.disabled = false;
+    refreshFloor();
+  }
+
+  function choice(): ReplacementPolicy | null {
+    const value = policy.querySelector<HTMLInputElement>('input:checked')?.value;
+    return value === 'clear' || value === 'keep' ? value : null;
+  }
+
+  function refreshConfirm() {
+    confirm.disabled = stale || saving || (!policy.hidden && choice() === null);
+  }
+
+  floors.onchange = () => { status.textContent = ''; refreshFloor(); };
+  choose.onclick = () => { file.value = ''; file.click(); };
+  file.onchange = async () => {
+    const selected = file.files?.[0];
+    file.value = '';
+    if (!selected || reading || preview.open) return;
+    const before = current();
+    const floor = before.floors.find(item => item.id === floors.value);
+    if (!floor) return;
+    reading = choose.disabled = true;
+    status.textContent = 'Processing the floor-plan image locally…';
+    try {
+      const plan = await normalizePlan(selected);
+      if (!mayOpenPreview()) {
+        throw new Error('Finish or cancel the open editor or confirmation, then choose the image again.');
+      }
+      if (current().revision !== before.revision || floors.value !== floor.id) {
+        throw new Error('The directory or selected floor changed. Choose the image again.');
+      }
+      pending = { before, floorId: floor.id, plan };
+      stale = false;
+      error.textContent = '';
+      status.textContent = '';
+      get('plan-preview-title').textContent = (floor.plan ? 'Replace floor plan: ' : 'Add floor plan: ') + floor.name;
+      get('old-plan').hidden = !floor.plan;
+      get('old-plan-caption').textContent = floor.plan ? 'Current · ' + dimensions(floor.plan) : '';
+      get('new-plan-caption').textContent = 'New · ' + dimensions(plan);
+      setOldImage(floor.plan?.blob ?? null);
+      setNewImage(plan.blob);
+      policy.hidden = !floor.plan;
+      policy.disabled = false;
+      policy.querySelectorAll<HTMLInputElement>('input').forEach(input => { input.checked = false; });
+      confirm.textContent = floor.plan ? 'Replace floor plan' : 'Save floor plan';
+      refreshConfirm();
+      preview.showModal();
+      get('plan-preview-title').focus({ preventScroll: true });
+      preview.scrollTop = 0;
+    } catch (reason) {
+      status.textContent = 'Not saved. ' + (reason instanceof Error ? reason.message : 'Could not read this image.');
+      if (!preview.open) { setOldImage(null); setNewImage(null); pending = null; }
+    } finally {
+      reading = false;
+      choose.disabled = preview.open;
+    }
+  };
+
+  policy.onchange = refreshConfirm;
+  cancel.onclick = () => preview.close();
+  preview.oncancel = event => { if (saving) event.preventDefault(); };
+  preview.onclose = () => {
+    pending = null;
+    setOldImage(null);
+    setNewImage(null);
+    choose.disabled = false;
+    choose.focus();
+  };
+  preview.querySelector('form')!.onsubmit = async event => {
+    event.preventDefault();
+    if (saving || !pending || confirm.disabled) return;
+    const { before, floorId, plan } = pending;
+    const selectedPolicy = choice();
+    saving = confirm.disabled = cancel.disabled = policy.disabled = true;
+    error.textContent = '';
+    let next: Directory;
+    try {
+      const proposed = setFloorPlan(before, floorId, plan, selectedPolicy);
+      next = await save(before, proposed);
+    } catch (reason) {
+      stale = reason instanceof StaleEdit;
+      error.textContent = stale
+        ? 'Not saved. The directory changed in another tab. Cancel, reload, and choose the image again.'
+        : 'Not saved. The current floor plan and directory are unchanged. Check available storage and try again.';
+      return;
+    } finally {
+      saving = cancel.disabled = policy.disabled = false;
+      refreshConfirm();
+    }
+    committed(next);
+    status.textContent = 'Floor plan saved in this browser.';
+    preview.close();
+  };
+  return sync;
+}

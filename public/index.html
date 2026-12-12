@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
     <title>Circuit directory · Breaker Guru</title>
     <link rel="icon" href="./breaker-guru-logo.png">
     <link rel="stylesheet" href="./style.css">
@@ -72,6 +72,21 @@
           <div id="points"></div>
         </section>
       </div>
+      <section id="floor-plans" aria-labelledby="plan-title">
+        <div class="section-head"><h2 id="plan-title">Floor plans</h2></div>
+        <div class="plan-content">
+          <label>View floor plan <select id="plan-floor" disabled></select></label>
+          <p id="plan-blank">No floor-plan image. You can still use the device directory above.</p>
+          <img id="saved-plan" hidden alt="">
+          <p id="saved-plan-size" hidden></p>
+          <div class="inline">
+            <button id="choose-plan" type="button" disabled>Choose floor-plan image</button>
+            <input id="plan-file" type="file" accept="image/png,image/jpeg" hidden>
+          </div>
+          <p>Use a fictional PNG or JPEG, up to 8 MiB and 8 megapixels. Images stay in this browser.</p>
+          <p id="plan-status" role="status"></p>
+        </div>
+      </section>
       <section id="backup-tools" aria-labelledby="backup-title">
         <div class="section-head"><h2 id="backup-title">Directory backup</h2></div>
         <div class="backup-content">
@@ -151,6 +166,33 @@
         <div class="actions">
           <button type="button" class="secondary" id="restore-cancel">Cancel</button>
           <button type="submit" class="danger" id="restore-confirm">Replace directory</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="plan-preview" aria-labelledby="plan-preview-title" aria-describedby="plan-preview-note">
+      <form>
+        <h2 id="plan-preview-title" tabindex="-1" autofocus></h2>
+        <p id="plan-preview-note">Review the image before saving. This does not change directory records.</p>
+        <div class="plan-comparison">
+          <figure id="old-plan" hidden>
+            <figcaption id="old-plan-caption"></figcaption>
+            <img id="old-plan-image" alt="Current floor-plan image">
+          </figure>
+          <figure>
+            <figcaption id="new-plan-caption"></figcaption>
+            <img id="new-plan-image" alt="Candidate floor-plan image">
+          </figure>
+        </div>
+        <fieldset id="plan-policy" hidden>
+          <legend>Placement handling</legend>
+          <p>Placement editing is not available yet. No placements are changed in this version.</p>
+          <label class="pick"><input name="placement-policy" type="radio" value="keep"> Keep placements at the same relative positions</label>
+          <label class="pick"><input name="placement-policy" type="radio" value="clear"> Clear placements and keep all device rows</label>
+        </fieldset>
+        <p id="plan-error" role="alert"></p>
+        <div class="actions">
+          <button type="button" class="secondary" id="plan-cancel">Cancel</button>
+          <button type="submit" id="plan-confirm">Save floor plan</button>
         </div>
       </form>
     </dialog>
