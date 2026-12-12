@@ -1,24 +1,43 @@
-import { applyEdit, type Directory, type Edit } from './model.js';
+import { applyEdit, deviceKinds, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
+import { breakerName, byName, confidenceOf, orderedPositions, query, textOrder, type Sort } from './query.js';
 import { load, save, StaleEdit } from './storage.js';
 
 const element = <T extends HTMLElement = HTMLElement>(selector: string) =>
   document.querySelector<T>(selector)!;
 
 const status = element('#status');
-const addBreaker = element<HTMLButtonElement>('#add-breaker');
-const addOutlet = element<HTMLButtonElement>('#add-outlet');
 const editor = element<HTMLDialogElement>('dialog');
 const form = element<HTMLFormElement>('form');
-const fields = element<HTMLFieldSetElement>('fieldset');
+const fields = form.querySelector('fieldset')!;
 const nameInput = element<HTMLInputElement>('#name');
-const position = element<HTMLInputElement>('#position');
+const positions = element<HTMLTextAreaElement>('#positions');
+const panelLabel = element<HTMLInputElement>('#panel-label');
 const amps = element<HTMLInputElement>('#amps');
+const poles = element<HTMLInputElement>('#poles');
+const floor = element<HTMLSelectElement>('#floor');
+const room = element<HTMLSelectElement>('#room');
+const kind = element<HTMLSelectElement>('#kind');
 const assignment = element<HTMLSelectElement>('#assignment');
+const confidence = element<HTMLSelectElement>('#confidence');
+const evidence = element<HTMLInputElement>('#evidence');
 const error = element('#error');
 const cancel = element<HTMLButtonElement>('#cancel');
 const submit = element<HTMLButtonElement>('#save');
+const filters = element<HTMLFieldSetElement>('#filters');
+const search = element<HTMLInputElement>('#search');
+const filterFloor = element<HTMLSelectElement>('#filter-floor');
+const filterRoom = element<HTMLSelectElement>('#filter-room');
+const filterKind = element<HTMLSelectElement>('#filter-kind');
+const filterCircuit = element<HTMLSelectElement>('#filter-circuit');
+const filterConfidence = element<HTMLSelectElement>('#filter-confidence');
+const sort = element<HTMLSelectElement>('#sort');
+const editButtons = ['floor', 'room', 'breaker', 'point'].map(type =>
+  element<HTMLButtonElement>('#add-' + type));
+const editNames = { floor: 'floor', room: 'room', breaker: 'breaker', point: 'device' };
+const confidenceOptions = [['inferred', 'Inferred'], ['verified', 'Verified']] as const;
+
 let directory: Directory;
-let editing: { kind: Edit['kind']; id?: string };
+let editing: { type: Edit['type']; id?: string };
 
 function text(tag: string, value: string) {
   const node = document.createElement(tag);
@@ -28,85 +47,195 @@ function text(tag: string, value: string) {
 
 function button(label: string, style: string, action: () => void) {
   const node = document.createElement('button');
+  node.type = 'button';
   node.textContent = label;
   node.className = style;
   node.onclick = action;
   return node;
 }
 
-const breakerName = (b: Directory['breakers'][number]) => b.position + ' · ' + b.name;
+function options(select: HTMLSelectElement, values: ReadonlyArray<readonly [string, string]>, value = select.value) {
+  select.replaceChildren(...values.map(([id, label]) => new Option(label, id)));
+  if (values.some(([id]) => id === value)) select.value = value;
+}
+const names = <T extends { id: string; name: string }>(items: T[]) =>
+  [...items].sort(byName).map(item => [item.id, item.name] as const);
+const breakerOptions = () => directory.breakers.map(b => [b.id, breakerName(b)] as const);
+const currentPoint = () => directory.points.find(point => point.id === editing.id);
 
-function edit(kind: Edit['kind'], id?: string) {
-  editing = { kind, id };
+function roomOptions(value: string) {
+  options(room, [['', 'No room'], ...names(directory.rooms.filter(r => r.floorId === floor.value))], value);
+}
+
+function syncAssignment() {
+  const previous = currentPoint()?.assignment;
+  const unchanged = Boolean(previous && previous.breakerId === assignment.value);
+  element('#evidence-fields').hidden = !unchanged;
+  element('#assignment-hint').hidden = unchanged || !assignment.value;
+}
+
+function edit(type: Edit['type'], id?: string) {
+  editing = { type, id };
   form.reset();
   error.textContent = '';
-  const isBreaker = kind === 'breaker';
-  element('#editor-title').textContent = (id ? 'Edit ' : 'Add ') + kind;
-  element('#breaker-fields').hidden = !isBreaker;
-  position.required = isBreaker;
-  element('#outlet-fields').hidden = isBreaker;
-  if (isBreaker) {
-    const row = directory.breakers.find(item => item.id === id);
-    nameInput.value = row?.name ?? '';
-    position.value = row?.position ?? '';
-    amps.value = row?.amps?.toString() ?? '';
+  element('#editor-title').textContent = (id ? 'Edit ' : 'Add ') + editNames[type];
+  element('#breaker-fields').hidden = type !== 'breaker';
+  element('#location-fields').hidden = type !== 'room' && type !== 'point';
+  element('#point-fields').hidden = type !== 'point';
+  positions.required = type === 'breaker';
+  floor.disabled = false;
+
+  if (type === 'breaker') {
+    const item = directory.breakers.find(b => b.id === id);
+    nameInput.value = item?.name ?? '';
+    positions.value = item?.positions.join('\n') ?? '';
+    panelLabel.value = item?.panelLabel ?? '';
+    amps.value = item?.amps?.toString() ?? '';
+    poles.value = item?.poles?.toString() ?? '';
+  } else if (type === 'floor') {
+    nameInput.value = directory.floors.find(f => f.id === id)?.name ?? '';
+  } else if (type === 'room') {
+    const item = directory.rooms.find(r => r.id === id);
+    nameInput.value = item?.name ?? '';
+    options(floor, names(directory.floors), item?.floorId ?? filterFloor.value);
+    floor.disabled = Boolean(item);
   } else {
-    const row = directory.outlets.find(item => item.id === id);
-    nameInput.value = row?.name ?? '';
-    assignment.replaceChildren(new Option('Unassigned', ''));
-    for (const b of directory.breakers) assignment.add(new Option(breakerName(b), b.id));
-    assignment.value = row?.breakerId ?? '';
+    const item = currentPoint();
+    nameInput.value = item?.name ?? '';
+    options(floor, names(directory.floors), item?.floorId ?? filterFloor.value);
+    roomOptions(item?.roomId ?? '');
+    options(kind, deviceKinds.map(k => [k, k]), item?.kind ?? 'Outlet');
+    options(assignment, [['', 'Unassigned'], ...breakerOptions()], item?.assignment?.breakerId ?? '');
+    options(confidence, confidenceOptions, item?.assignment?.confidence ?? 'inferred');
+    evidence.value = item?.assignment?.evidence ?? '';
+    syncAssignment();
   }
   editor.showModal();
 }
 
-function row(kind: Edit['kind'], id: string, name: string) {
+floor.onchange = () => { if (editing.type === 'point') roomOptions(''); };
+assignment.onchange = syncAssignment;
+
+function row(type: Edit['type'], id: string, name: string) {
   const article = document.createElement('article');
   article.tabIndex = -1;
-  article.id = id;
+  article.id = 'record-' + id;
   const header = document.createElement('div');
   header.className = 'row-head';
-  const change = button('Edit', 'secondary', () => edit(kind, id));
-  change.setAttribute('aria-label', 'Edit ' + kind + ': ' + name);
+  const change = button('Edit', 'secondary', () => edit(type, id));
+  change.setAttribute('aria-label', 'Edit ' + editNames[type] + ': ' + name);
   header.append(text('h3', name), change);
   article.append(header);
   return article;
 }
 
-function link(id: string, name: string) {
-  return button(name, 'link', () => document.getElementById(id)?.focus());
+const focusRecord = (id: string) => {
+  const target = document.getElementById('record-' + id);
+  target?.focus();
+  return Boolean(target);
+};
+
+function resetFilters() {
+  search.value = '';
+  for (const select of [filterFloor, filterRoom, filterKind, filterCircuit, filterConfidence]) select.value = '';
+  populateFilterRooms();
 }
 
-function render() {
+function link(id: string, name: string) {
+  return button(name, 'link', () => {
+    if (focusRecord(id)) return;
+    resetFilters();
+    renderPoints();
+    focusRecord(id);
+    status.textContent = 'Filters cleared to show the linked device.';
+  });
+}
+
+function renderLocations() {
+  const list = element('#location-list');
+  list.replaceChildren();
+  for (const item of [...directory.floors].sort(byName)) {
+    const group = row('floor', item.id, item.name);
+    group.classList.add('location-group');
+    const rooms = directory.rooms.filter(r => r.floorId === item.id).sort(byName);
+    if (!rooms.length) group.append(text('p', 'No rooms recorded'));
+    else {
+      const ul = document.createElement('ul');
+      for (const r of rooms) {
+        const li = text('li', r.name);
+        li.id = 'record-' + r.id;
+        li.tabIndex = -1;
+        const change = button('Edit room', 'secondary', () => edit('room', r.id));
+        change.setAttribute('aria-label', 'Edit room: ' + r.name + ' on ' + item.name);
+        li.append(change);
+        ul.append(li);
+      }
+      group.append(ul);
+    }
+    list.append(group);
+  }
+}
+
+function renderBreakers() {
   const breakers = element('#breakers');
-  const outlets = element('#outlets');
   breakers.replaceChildren();
-  outlets.replaceChildren();
-  for (const b of directory.breakers) {
+  const order = [...directory.breakers].sort((a, b) =>
+    textOrder.compare(orderedPositions(a)[0]!, orderedPositions(b)[0]!) || byName(a, b));
+  for (const b of order) {
     const card = row('breaker', b.id, breakerName(b));
-    card.append(text('p', b.amps === null ? 'Rating unknown' : b.amps + ' A'));
-    const linked = directory.outlets.filter(outlet => outlet.breakerId === b.id);
-    card.append(text('p', linked.length ? 'Linked outlets · Inferred' : 'No linked outlets'));
-    for (const outlet of linked) card.append(link(outlet.id, outlet.name));
+    card.append(text('p', (b.amps === null ? 'Rating unknown' : b.amps + ' A') +
+      ' · ' + (b.poles === null ? 'Pole count unknown' : b.poles + (b.poles === 1 ? ' pole' : ' poles'))));
+    if (b.panelLabel) card.append(text('p', 'Panel label: ' + b.panelLabel));
+    const linked = directory.points.filter(point => point.assignment?.breakerId === b.id).sort(byName);
+    card.append(text('p', linked.length ? 'Linked devices: ' + linked.length : 'No linked devices'));
+    for (const point of linked) {
+      const floorName = directory.floors.find(f => f.id === point.floorId)?.name ?? '';
+      card.append(link(point.id, point.name + ' · ' + floorName + ' · ' + confidenceLabel(confidenceOf(point))));
+    }
     breakers.append(card);
   }
-  for (const outlet of directory.outlets) {
-    const card = row('outlet', outlet.id, outlet.name);
-    const b = directory.breakers.find(item => item.id === outlet.breakerId);
-    card.append(text('p', b ? 'Linked breaker · Inferred' : 'Unassigned'));
+  if (!breakers.childElementCount) breakers.append(text('p', 'Add a breaker to start the panel directory.'));
+}
+
+function confidenceLabel(value: string) {
+  return value !== 'unassigned' ? value === 'verified' ? 'Verified' : 'Inferred' : 'Unassigned';
+}
+
+function renderPoints() {
+  const points = element('#points');
+  points.replaceChildren();
+  const rows = query(directory, {
+    text: search.value, floor: filterFloor.value, room: filterRoom.value, kind: filterKind.value,
+    circuit: filterCircuit.value, confidence: filterConfidence.value, sort: sort.value as Sort,
+  });
+  element('#device-count').textContent = rows.length + ' of ' + directory.points.length + ' devices';
+  if (!rows.length) points.append(text('p', directory.points.length ? 'No devices match these filters.' : 'No devices recorded.'));
+  for (const item of rows) {
+    const card = row('point', item.id, item.name);
+    const floorName = directory.floors.find(f => f.id === item.floorId)?.name ?? '';
+    const roomName = directory.rooms.find(r => r.id === item.roomId)?.name ?? 'No room';
+    const b = directory.breakers.find(b => b.id === item.assignment?.breakerId);
+    card.append(text('p', [item.kind, floorName, roomName].join(' · ')));
+    card.append(text('p', confidenceLabel(confidenceOf(item))));
     if (b) card.append(link(b.id, breakerName(b)));
-    outlets.append(card);
+    if (item.assignment?.evidence) card.append(text('p', 'Evidence: ' + item.assignment.evidence));
+    points.append(card);
   }
-  if (!breakers.childElementCount) {
-    const hint = text('p', 'Add a panel position and label. The amp rating can wait.');
-    hint.className = 'empty';
-    breakers.append(hint);
-  }
-  if (!outlets.childElementCount) {
-    const hint = text('p', 'Name an outlet now. You can link it to a breaker later.');
-    hint.className = 'empty';
-    outlets.append(hint);
-  }
+}
+
+function populateFilterRooms() {
+  const visible = directory.rooms.filter(r => !filterFloor.value || r.floorId === filterFloor.value);
+  options(filterRoom, [['', 'Any room'], ['none', 'No room'],
+    ...[...visible].sort(byName).map(r => [r.id,
+      r.name + ' · ' + directory.floors.find(f => f.id === r.floorId)?.name] as const)]);
+}
+function render() {
+  options(filterFloor, [['', 'Any floor'], ...names(directory.floors)]);
+  populateFilterRooms();
+  options(filterCircuit, [['', 'Any circuit'], ['none', 'Unassigned'], ...breakerOptions()]);
+  renderLocations();
+  renderBreakers();
+  renderPoints();
 }
 
 function busy(value: boolean) {
@@ -114,21 +243,40 @@ function busy(value: boolean) {
   submit.textContent = value ? 'Saving…' : 'Save';
 }
 
-addBreaker.onclick = () => edit('breaker');
-addOutlet.onclick = () => edit('outlet');
+const editTypes = ['floor', 'room', 'breaker', 'point'] as const;
+editTypes.forEach((type, index) => { editButtons[index]!.onclick = () => edit(type); });
 cancel.onclick = () => editor.close();
 editor.oncancel = event => { if (submit.disabled) event.preventDefault(); };
+search.oninput = renderPoints;
+for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filterConfidence, sort]) {
+  target.onchange = () => {
+    if (target === filterFloor) populateFilterRooms();
+    renderPoints();
+  };
+}
+element('#clear-filters').onclick = () => { resetFilters(); renderPoints(); };
 
 form.onsubmit = async event => {
   event.preventDefault();
   if (submit.disabled) return;
-  const { kind, id } = editing;
+  const { type, id } = editing;
   const name = nameInput.value;
   let next: Directory;
   try {
-    next = applyEdit(directory, kind === 'breaker'
-      ? { kind, id, name, position: position.value, amps: amps.value ? amps.valueAsNumber : null }
-      : { kind, id, name, breakerId: assignment.value || null });
+    let command: Edit;
+    switch (type) {
+      case 'floor': command = { type, id, name }; break;
+      case 'room': command = { type, id, name, floorId: floor.value }; break;
+      case 'breaker': command = {
+        type, id, name, positions: positions.value.split('\n').map(value => value.trim()).filter(Boolean),
+        amps: amps.value ? amps.valueAsNumber : null, poles: poles.value ? poles.valueAsNumber : null,
+        panelLabel: panelLabel.value,
+      }; break;
+      case 'point': command = { type, id, name, floorId: floor.value, roomId: room.value || null,
+        kind: kind.value as DeviceKind, breakerId: assignment.value || null,
+        confidence: confidence.value as Confidence, evidence: evidence.value }; break;
+    }
+    next = applyEdit(directory, command);
   } catch (reason) {
     error.textContent = reason instanceof Error ? reason.message : 'Check your entries.';
     return;
@@ -149,15 +297,17 @@ form.onsubmit = async event => {
   editor.close();
   render();
   status.textContent = 'Saved in this browser.';
-  if (id) document.getElementById(id)?.focus();
+  if (id && !focusRecord(id)) element('#add-' + type).focus();
 };
 
 try {
   directory = await load();
+  options(filterKind, [['', 'Any type'], ...deviceKinds.map(k => [k, k] as const)]);
+  options(filterConfidence, [['', 'Any confidence'], ...confidenceOptions, ['unassigned', 'Unassigned']]);
   render();
   status.textContent = '';
-  addBreaker.disabled = addOutlet.disabled = false;
+  for (const control of [...editButtons, filters]) control.disabled = false;
 } catch {
   status.className = 'failure';
-  status.textContent = 'Cannot open local data. Check browser storage and reload. Editing is disabled.';
+  status.textContent = 'Cannot open local data. Close any other directory tabs, check browser storage and reload. Editing is disabled.';
 }

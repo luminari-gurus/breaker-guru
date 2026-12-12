@@ -1,4 +1,4 @@
-import { emptyDirectory, validate, type Directory } from './model.js';
+import { emptyDirectory, migrateLegacy, validate, type Directory } from './model.js';
 
 const storeName = 'workspaces';
 const key = 'sample';
@@ -7,10 +7,34 @@ export class StaleEdit extends Error {}
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('breaker-guru', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(storeName);
+    const request = indexedDB.open('breaker-guru', 2);
+    request.onupgradeneeded = event => {
+      if (event.oldVersion === 0) {
+        request.result.createObjectStore(storeName);
+        return;
+      }
+      const tx = request.transaction!;
+      const store = tx.objectStore(storeName);
+      const read = store.get(key);
+      read.onsuccess = () => {
+        if (read.result === undefined) return;
+        try {
+          store.put(migrateLegacy(read.result), key);
+        } catch {
+          tx.abort();
+        }
+      };
+    };
+    let blocked = false;
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error('Close the other directory tabs and reload.'));
+    };
     request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      if (blocked) request.result.close();
+      else resolve(request.result);
+    };
   });
 }
 

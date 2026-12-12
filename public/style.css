@@ -105,3 +105,21 @@ input, select {
 .actions { justify-content: flex-end; margin-top: 1.4rem; }
 #error, #status.failure { color: #a12c16; font-weight: 600; }
 #error:not(:empty) { margin-top: 1rem; }
+
+#locations { margin-block: 0 1.25rem; }
+.inline { display: flex; gap: .5rem; flex-wrap: wrap; }
+.location-group { padding: .7rem 1.25rem; border-top: 1px solid #dce6ee; }
+.location-group li { margin-block: .4rem; overflow-wrap: anywhere; }
+.location-group .secondary { margin-inline-start: .6rem; }
+.filters {
+  margin: 1.1rem 1.25rem .5rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  gap: .7rem .85rem;
+}
+.filters legend { font-weight: 700; }
+.filters label { margin: 0; font-size: .9rem; }
+.filters > * { min-width: 0; }
+.filters .wide { grid-column: 1 / -1; }
+#device-count { margin: .6rem 1.25rem; font-size: .9rem; }
+textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; resize: vertical; }

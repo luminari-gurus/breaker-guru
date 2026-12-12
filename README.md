@@ -6,7 +6,7 @@ A home circuit directory that answers **“Which breaker serves this?”** and
 **“What else is on that circuit?”**
 
 **Status:** Local directory prototype. Use fictional data only. There is no
-backup, sync or hosted service. Floor-plan views and searchable tables are
+backup, sync or hosted service. Floor-plan views are
 planned in the [MVP roadmap](docs/mvp-plan.md).
 
 ## Try it locally
@@ -19,15 +19,22 @@ npm run build
 python3 -m http.server 4173 --bind 127.0.0.1 --directory dist
 ```
 
-Visit **http://127.0.0.1:4173**. Add a sample breaker and an outlet,
-select the breaker when saving the outlet, then follow the link on either
-card to find the other. Edit the outlet to clear its assignment. The sample
-home has a fixed ground floor and main panel. All links are inferred.
+Visit **http://127.0.0.1:4173**. Add a sample floor, room, breaker, and
+devices. In the breaker editor, enter one position per line (for example
+`2` on one line and `4` on the next). A reading's amperage and pole count
+can stay unknown. Add a device with or without an assigned room or breaker.
+Follow links in either direction and use the search and filters on
+the device directory. A new or different breaker link starts as inferred.
+Edit the saved device again to mark the same link verified and add an
+optional evidence note.
 
 Data stays in this browser's IndexedDB for this origin; switching the host,
 port or profile gives a separate workspace. Storage can be cleared or
-evicted. If another tab saves first, reload before editing to avoid
-overwriting newer changes. Unsaved drafts do not survive reload.
+evicted. The directory automatically upgrades older local-only records;
+existing positions and links remain intact. If you have older directory
+tabs open, close them and reload. If another tab saves first, reload
+before editing again to avoid overwriting newer changes. Unsaved drafts
+do not survive reload.
 
 ## Verify
 
