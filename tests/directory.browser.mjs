@@ -527,9 +527,12 @@ test('local directory persists, protects edits, and hands off records between is
   await page.getByText('150%', { exact: true }).waitFor();
   await map.evaluate(el => { el.scrollLeft = 0; });
   await map.focus();
+  assert.equal(await map.evaluate(element => document.activeElement === element), true);
+  assert.ok(await map.evaluate(element => element.scrollWidth > element.clientWidth));
   await page.keyboard.press('ArrowRight');
-  await page.waitForFunction(() => document.querySelector('#map-viewport').scrollLeft > 0,
-    undefined, { timeout: 3000 });
+  assert.ok(await map.evaluate(element => element.scrollLeft > 0));
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await map.evaluate(element => element.scrollLeft), 0);
   assert.deepEqual(await actualPlacement(), [30, 24]);
   await page.setViewportSize({ width: 520, height: 740 });
   assert.deepEqual(await actualPlacement(), [30, 24]);

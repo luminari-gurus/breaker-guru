@@ -166,9 +166,11 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #plan-error { color: #a12c16; font-weight: 600; }
 #plan-policy legend { font-weight: 700; }
 
-.map-explore { display: grid; gap: .5rem; }
+.map-explore { display: grid; gap: .5rem; min-width: 0; }
 #map-explore[hidden], #map-draft-pin[hidden], #placement-editor[hidden] { display: none; }
 #map-viewport {
+  width: 100%;
+  min-width: 0;
   max-height: min(50vh, 30rem);
   overflow: auto;
   padding: 22px;

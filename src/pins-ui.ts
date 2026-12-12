@@ -201,6 +201,21 @@ export function setupPins(
     renderLocations();
   }
 
+  viewport.onkeydown = event => {
+    // Native overflow-arrow behavior differs in touch-enabled browsers.
+    // Own this shortcut only on the viewport itself, not its pins or other controls.
+    if (event.target !== viewport || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const distance = 48;
+    switch (event.key) {
+      case 'ArrowLeft': viewport.scrollLeft -= distance; break;
+      case 'ArrowRight': viewport.scrollLeft += distance; break;
+      case 'ArrowUp': viewport.scrollTop -= distance; break;
+      case 'ArrowDown': viewport.scrollTop += distance; break;
+      default: return;
+    }
+    event.preventDefault();
+  };
+
   stage.onpointerdown = event => {
     down = event.target === image ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
     dragged = false;
