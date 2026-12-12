@@ -1,8 +1,9 @@
+import { circuitView, resolveSelection, type Selection } from './circuits.js';
 import { setupPins } from './pins-ui.js';
 import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
 import { applyEdit, deviceKinds, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
-import { breakerName, byName, confidenceOf, orderedPositions, query, textOrder, type Sort } from './query.js';
+import { breakerName, byName, confidenceOf, orderedPositions, query, textOrder, type Filters, type Sort } from './query.js';
 import { load, save, StaleEdit } from './storage.js';
 import { bulkAssign, deleteBreaker, previewBulk, previewDeleteBreaker } from './operations.js';
 
@@ -53,6 +54,8 @@ const editNames = { floor: 'floor', room: 'room', breaker: 'breaker', point: 'de
 const confidenceOptions = [['inferred', 'Inferred'], ['verified', 'Verified']] as const;
 
 let directory: Directory;
+let activeRecord: Selection = null;
+let spotlightPin: string | null = null;
 let editing: { type: Edit['type']; id?: string };
 
 function text(tag: string, value: string) {
@@ -167,14 +170,77 @@ function resetFilters() {
   populateFilterRooms();
 }
 
-function link(id: string, name: string) {
+function activeFilters(): Filters {
+  return {
+    text: search.value, floor: filterFloor.value, room: filterRoom.value, kind: filterKind.value,
+    circuit: filterCircuit.value, confidence: filterConfidence.value, sort: sort.value as Sort,
+  };
+}
+
+function selectRecord(selection: Selection) {
+  activeRecord = selection;
+  spotlightPin = null;
+  renderSelection();
+}
+
+function showDevice(id: string) {
+  selectRecord({ kind: 'device', id });
+  if (!focusRecord(id)) element('#device-detail').focus();
+}
+
+function showOnMap(pointId: string) {
+  const point = directory.points.find(item => item.id === pointId);
+  if (!point?.placement) return;
+  activeRecord = { kind: 'device', id: pointId };
+  spotlightPin = pointId;
+  planControls.showFloor(point.floorId);
+  renderSelection();
+  element('#map-viewport').focus();
+  const marker = Array.from(element('#map-pins').querySelectorAll<HTMLButtonElement>('button'))
+    .find(button => button.dataset.point === pointId);
+  marker?.focus();
+}
+
+function link(id: string, name: string, target: 'device' | 'breaker') {
   return button(name, 'link', () => {
-    if (focusRecord(id)) return;
-    resetFilters();
-    renderPoints();
-    focusRecord(id);
-    status.textContent = 'Filters cleared to show the linked device.';
+    if (target === 'device') showDevice(id);
+    else { selectRecord({ kind: 'breaker', id }); focusRecord(id); }
   });
+}
+
+function renderDetails() {
+  const { point } = resolveSelection(directory, activeRecord);
+  const detail = element('#device-detail');
+  detail.hidden = !point;
+  const content = element('#device-detail-content');
+  content.replaceChildren();
+  if (!point) return;
+  element('#device-detail-title').textContent = 'Device details: ' + point.name;
+  const related = directory.breakers.find(b => b.id === point.assignment?.breakerId);
+  const floor = directory.floors.find(f => f.id === point.floorId)?.name ?? '';
+  const room = directory.rooms.find(r => r.id === point.roomId)?.name ?? 'No room';
+  content.append(text('p', [point.kind, floor, room].join(' · ')));
+  content.append(text('p', confidenceLabel(confidenceOf(point))));
+  if (related) content.append(link(related.id, 'View breaker: ' + breakerName(related), 'breaker'));
+  if (point.assignment?.evidence) content.append(text('p', 'Assignment evidence: ' + point.assignment.evidence));
+  const actions = document.createElement('div');
+  actions.className = 'inline';
+  actions.append(button('Edit selected device', 'secondary', () => edit('point', point.id)));
+  if (point.placement) actions.append(button('Show selected device on map', 'secondary', () => showOnMap(point.id)));
+  content.append(actions);
+}
+
+function renderSelection() {
+  renderBreakers();
+  renderPoints();
+  renderDetails();
+  syncPins();
+}
+
+function renderFilteredViews() {
+  spotlightPin = null;
+  renderPoints();
+  syncPins();
 }
 
 function renderLocations() {
@@ -205,10 +271,21 @@ function renderLocations() {
 function renderBreakers() {
   const breakers = element('#breakers');
   breakers.replaceChildren();
+  const { breaker: active } = resolveSelection(directory, activeRecord);
   const order = [...directory.breakers].sort((a, b) =>
     textOrder.compare(orderedPositions(a)[0]!, orderedPositions(b)[0]!) || byName(a, b));
   for (const b of order) {
     const card = row('breaker', b.id, breakerName(b));
+    const select = button('Select circuit: ' + breakerName(b), 'secondary', () => {
+      selectRecord({ kind: 'breaker', id: b.id });
+      focusRecord(b.id);
+    });
+    select.setAttribute('aria-pressed', String(active?.id === b.id));
+    if (active?.id === b.id) {
+      card.classList.add('selected-record');
+      card.append(text('p', 'Selected circuit'));
+    }
+    card.append(select);
     card.append(text('p', (b.amps === null ? 'Rating unknown' : b.amps + ' A') +
       ' · ' + (b.poles === null ? 'Pole count unknown' : b.poles + (b.poles === 1 ? ' pole' : ' poles'))));
     if (b.panelLabel) card.append(text('p', 'Panel label: ' + b.panelLabel));
@@ -216,7 +293,7 @@ function renderBreakers() {
     card.append(text('p', linked.length ? 'Linked devices: ' + linked.length : 'No linked devices'));
     for (const point of linked) {
       const floorName = directory.floors.find(f => f.id === point.floorId)?.name ?? '';
-      card.append(link(point.id, point.name + ' · ' + floorName + ' · ' + confidenceLabel(confidenceOf(point))));
+      card.append(link(point.id, point.name + ' · ' + floorName + ' · ' + confidenceLabel(confidenceOf(point)), 'device'));
     }
     breakers.append(card);
   }
@@ -230,21 +307,30 @@ function confidenceLabel(value: string) {
 function renderPoints() {
   const points = element('#points');
   points.replaceChildren();
-  const rows = query(directory, {
-    text: search.value, floor: filterFloor.value, room: filterRoom.value, kind: filterKind.value,
-    circuit: filterCircuit.value, confidence: filterConfidence.value, sort: sort.value as Sort,
-  });
+  const rows = query(directory, activeFilters());
+  const { point: active } = resolveSelection(directory, activeRecord);
   element('#device-count').textContent = rows.length + ' of ' + directory.points.length + ' devices';
   syncSelection(rows.map(item => item.id));
   if (!rows.length) points.append(text('p', directory.points.length ? 'No devices match these filters.' : 'No devices recorded.'));
   for (const item of rows) {
     const card = row('point', item.id, item.name);
+    if (active?.id === item.id) {
+      card.classList.add('selected-record');
+      card.append(text('p', 'Selected device'));
+    }
+    const use = button('View details: ' + item.name, 'secondary', () => {
+      selectRecord({ kind: 'device', id: item.id });
+      element('#device-detail').focus();
+    });
+    use.setAttribute('aria-pressed', String(active?.id === item.id));
+    card.append(use);
+    if (item.placement) card.append(button('Show on map: ' + item.name, 'secondary', () => showOnMap(item.id)));
     const floorName = directory.floors.find(f => f.id === item.floorId)?.name ?? '';
     const roomName = directory.rooms.find(r => r.id === item.roomId)?.name ?? 'No room';
     const b = directory.breakers.find(b => b.id === item.assignment?.breakerId);
     card.append(text('p', [item.kind, floorName, roomName].join(' · ')));
     card.append(text('p', confidenceLabel(confidenceOf(item))));
-    if (b) card.append(link(b.id, breakerName(b)));
+    if (b) card.append(link(b.id, breakerName(b), 'breaker'));
     if (item.assignment?.evidence) card.append(text('p', 'Evidence: ' + item.assignment.evidence));
     const label = document.createElement('label');
     label.className = 'pick';
@@ -393,8 +479,9 @@ function render() {
   renderLocations();
   renderBreakers();
   renderPoints();
+  renderDetails();
   syncBackup();
-  syncPlan();
+  planControls.sync();
 }
 
 function busy(value: boolean) {
@@ -406,14 +493,14 @@ const editTypes = ['floor', 'room', 'breaker', 'point'] as const;
 editTypes.forEach((type, index) => { editButtons[index]!.onclick = () => edit(type); });
 cancel.onclick = () => editor.close();
 editor.oncancel = event => { if (submit.disabled) event.preventDefault(); };
-search.oninput = renderPoints;
+search.oninput = renderFilteredViews;
 for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filterConfidence, sort]) {
   target.onchange = () => {
     if (target === filterFloor) populateFilterRooms();
-    renderPoints();
+    renderFilteredViews();
   };
 }
-element('#clear-filters').onclick = () => { resetFilters(); renderPoints(); };
+element('#clear-filters').onclick = () => { resetFilters(); renderFilteredViews(); };
 
 form.onsubmit = async event => {
   event.preventDefault();
@@ -462,6 +549,8 @@ form.onsubmit = async event => {
 const syncBackup = setupBackup(() => directory, next => {
   directory = next;
   selected.clear();
+  activeRecord = null;
+  spotlightPin = null;
   resetFilters();
   status.textContent = '';
   render();
@@ -470,9 +559,18 @@ const syncBackup = setupBackup(() => directory, next => {
 const syncPins = setupPins(() => directory, next => {
   directory = next;
   render();
-}, (id, floorId) => edit('point', id, floorId));
+}, (id, floorId) => edit('point', id, floorId),
+  floorId => circuitView(directory, activeRecord, activeFilters(), floorId),
+  (id, focusDetail) => {
+    selectRecord({ kind: 'device', id });
+    if (focusDetail) element('#device-detail').focus();
+  },
+  () => spotlightPin,
+  id => { planControls.showFloor(id); element('#plan-floor').focus(); },
+  () => selectRecord(null),
+);
 
-const syncPlan = setupFloorPlans(() => directory, next => {
+const planControls = setupFloorPlans(() => directory, next => {
   directory = next;
   render();
 }, () => !editor.open && !operation.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins);
