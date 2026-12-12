@@ -316,6 +316,82 @@ test('local directory persists, protects edits, and hands off records between is
   await targetButton('Edit device: Lower outlet').waitFor();
   assert.equal(await targetButton('Edit device: Unsaved pre-restore draft').count(), 0);
 
+  // Switch actions are independent of circuit wiring and persist as a
+  // many-to-many record graph even across floors and refreshes.
+  const addSwitch = async (name, level) => {
+    await targetButton('Add device').click();
+    await target.getByLabel('Name', { exact: true }).fill(name);
+    await combobox('Floor', target).selectOption({ label: level });
+    await combobox('Device type', target).selectOption('Switch');
+    await targetButton('Save').click();
+    await target.getByRole('dialog').waitFor({ state: 'hidden' });
+  };
+  await addSwitch('North switch', 'Ground floor');
+  await addSwitch('South switch', 'Upstairs');
+  await targetButton('View details: North switch').click();
+  const northDetails = target.getByRole('region', { name: 'Device details: North switch' });
+  await northDetails.getByText('Wiring role: Unknown', { exact: true }).waitFor();
+  await targetButton('Manage switch controls').focus();
+  await target.keyboard.press('Enter');
+  const northControls = target.getByRole('dialog', { name: 'Switch controls: North switch' });
+  await northControls.getByRole('combobox', { name: 'Wiring role (optional)' }).selectOption('3-way');
+  assert.equal(await northControls.getByRole('combobox', { name: 'Control style (optional)' }).inputValue(), '');
+  await northControls.getByRole('checkbox', { name: /Hall light · Light · Upstairs/ }).check();
+  await northControls.getByRole('checkbox', { name: /West wall · Outlet · Ground floor/ }).check();
+  assert.equal(await northControls.getByRole('checkbox', { name: /South switch/ }).count(), 0);
+  await targetButton('Save switch controls').click();
+  await northControls.waitFor({ state: 'hidden' });
+  await northDetails.getByRole('button', { name: 'View controlled device: Hall light' }).waitFor();
+  await northDetails.getByRole('button', { name: 'View controlled device: West wall' }).waitFor();
+  await northDetails.getByText('Wiring role: 3-way').waitFor();
+  await northDetails.getByText('Control style: Unknown').waitFor();
+  await northDetails.getByText('Unassigned', { exact: true }).waitFor();
+
+  await targetButton('View details: South switch').click();
+  await targetButton('Manage switch controls').click();
+  const southControls = target.getByRole('dialog', { name: 'Switch controls: South switch' });
+  assert.equal(await southControls.getByRole('combobox', { name: 'Wiring role (optional)' }).inputValue(), '');
+  await southControls.getByRole('combobox', { name: 'Control style (optional)' }).selectOption('Dimmer');
+  await southControls.getByRole('checkbox', { name: /Hall light · Light · Upstairs/ }).check();
+  await targetButton('Save switch controls').click();
+  await southControls.waitFor({ state: 'hidden' });
+
+  await target.reload();
+  await targetButton('View details: Hall light').click();
+  const hallDetails = target.getByRole('region', { name: 'Device details: Hall light' });
+  await hallDetails.getByText('Verified', { exact: true }).waitFor();
+  await hallDetails.getByText('Assignment evidence: Fictional observation').waitFor();
+  await hallDetails.getByRole('button', { name: 'View controlling switch: North switch' }).waitFor();
+  await hallDetails.getByRole('button', { name: 'View controlling switch: South switch' }).waitFor();
+  await targetButton('Download partial directory backup').waitFor();
+  await pickFile(target);
+  await targetPreview.getByText(/Restore is blocked.*cannot replace/).waitFor();
+  assert.equal(await targetPreview.getByRole('button', { name: 'Replace directory' }).isDisabled(), true);
+  await target.keyboard.press('Escape');
+  await targetPreview.waitFor({ state: 'hidden' });
+
+  await hallDetails.getByRole('button', { name: 'View controlling switch: North switch' }).click();
+  await northDetails.getByRole('button', { name: 'Delete selected switch' }).click();
+  const deleteSwitch = target.getByRole('dialog', { name: 'Delete switch?' });
+  await deleteSwitch.getByText('Hall light · Upstairs · Landing').waitFor();
+  await deleteSwitch.getByText('West wall · Ground floor').waitFor();
+  await target.keyboard.press('Escape');
+  await deleteSwitch.waitFor({ state: 'hidden' });
+  await northDetails.getByRole('button', { name: 'View controlled device: West wall' }).waitFor();
+  await northDetails.getByRole('button', { name: 'Delete selected switch' }).click();
+  await deleteSwitch.getByRole('button', { name: 'Delete switch', exact: true }).click();
+  await deleteSwitch.waitFor({ state: 'hidden' });
+  await target.reload();
+  assert.equal(await targetButton('View details: North switch').count(), 0);
+  await targetButton('View details: Hall light').click();
+  await hallDetails.getByRole('button', { name: 'View controlling switch: South switch' }).waitFor();
+  assert.equal(await hallDetails.getByRole('button', { name: 'View controlling switch: North switch' }).count(), 0);
+  await hallDetails.getByText('Assignment evidence: Fictional observation').waitFor();
+  await targetButton('View details: West wall').click();
+  const westDetails = target.getByRole('region', { name: 'Device details: West wall' });
+  await westDetails.getByText('Inferred', { exact: true }).waitFor();
+  await westDetails.getByText('None recorded.').waitFor();
+
   // A future data column must not be silently erased by a directory restore.
   const extended = await (await browser.newContext()).newPage();
   extended.setDefaultTimeout(5_000);

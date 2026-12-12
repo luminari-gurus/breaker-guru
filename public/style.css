@@ -229,3 +229,11 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #circuit-floors button { margin-inline-start: .5rem; }
 #map-filter-note:not(:empty) { font-weight: 650; }
 .map-pin.circuit-pin { box-shadow: 0 0 0 3px #0b526b, 0 0 0 5px #7dedf5; }
+
+.switch-links ul { padding-inline-start: 1.25rem; }
+.switch-links h4 { margin-block: .75rem .2rem; }
+#switch-editor { max-height: calc(100% - 2rem); overflow: auto; }
+#switch-explanation, #switch-targets, #switch-error { margin-top: .7rem; }
+#switch-targets legend { font-weight: 650; }
+#switch-target-list .pick { overflow-wrap: anywhere; }
+#switch-error { color: #a12c16; font-weight: 600; }

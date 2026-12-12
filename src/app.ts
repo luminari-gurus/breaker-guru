@@ -1,8 +1,10 @@
+import { setupSwitchEditor } from './switch-ui.js';
+import { controlLinks, deleteSwitch, previewDeleteSwitch } from './switches.js';
 import { circuitView, resolveSelection, type Selection } from './circuits.js';
 import { setupPins } from './pins-ui.js';
 import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
-import { applyEdit, deviceKinds, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
+import { applyEdit, canBeControlled, deviceKinds, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
 import { breakerName, byName, confidenceOf, orderedPositions, query, textOrder, type Filters, type Sort } from './query.js';
 import { load, save, StaleEdit } from './storage.js';
 import { bulkAssign, deleteBreaker, previewBulk, previewDeleteBreaker } from './operations.js';
@@ -41,13 +43,15 @@ const editButtons = ['floor', 'room', 'breaker', 'point'].map(type =>
 const reviewBulk = element<HTMLButtonElement>('#review-bulk');
 const clearSelection = element<HTMLButtonElement>('#clear-selection');
 const operation = element<HTMLDialogElement>('#operation');
+const switchDialog = element<HTMLDialogElement>('#switch-editor');
 const operationForm = element<HTMLFormElement>('#operation form');
 const confirm = element<HTMLButtonElement>('#operation-confirm');
 const stop = element<HTMLButtonElement>('#operation-cancel');
 const destination = element<HTMLSelectElement>('#destination');
 const operationError = element('#operation-error');
 const selected = new Set<string>();
-let pending: { type: 'bulk'; ids: string[] } | { type: 'delete'; breakerId: string } | null = null;
+let pending: { type: 'bulk'; ids: string[] } | { type: 'delete'; breakerId: string } |
+  { type: 'delete-switch'; id: string } | null = null;
 let operating = false;
 let operationStale = false;
 const editNames = { floor: 'floor', room: 'room', breaker: 'breaker', point: 'device' };
@@ -210,6 +214,43 @@ function link(id: string, name: string, target: 'device' | 'breaker') {
   });
 }
 
+function appendControlDetails(content: HTMLElement, point: Directory['points'][number]) {
+  const { controls, controlledBy } = controlLinks(directory, point.id);
+  if (point.kind === 'Switch') {
+    const details = point.switchDetails;
+    content.append(text('p', 'Wiring role: ' + (details?.role ?? 'Unknown')));
+    content.append(text('p', 'Control style: ' + (details?.style ?? 'Unknown')));
+  }
+  const types = point.kind === 'Switch' ? [{ title: 'Controls', rows: controls, action: 'View controlled device' }]
+    : canBeControlled(point.kind) ? [{ title: 'Controlled by', rows: controlledBy, action: 'View controlling switch' }]
+      : [];
+  for (const group of types) {
+    const el = document.createElement('div');
+    el.className = 'switch-links';
+    el.append(text('h4', group.title));
+    if (!group.rows.length) el.append(text('p', 'None recorded.'));
+    else {
+      const list = document.createElement('ul');
+      for (const related of group.rows) {
+        const item = document.createElement('li');
+        const view = button(group.action + ': ' + related.name, 'link', () => {
+          selectRecord({ kind: 'device', id: related.id });
+          element('#device-detail').focus();
+        });
+        item.append(view, text('p', related.kind + ' · ' + locationName(related)));
+        list.append(item);
+      }
+      el.append(list);
+    }
+    content.append(el);
+  }
+}
+
+function locationName(point: Directory['points'][number]) {
+  return [directory.floors.find(floor => floor.id === point.floorId)?.name,
+    directory.rooms.find(room => room.id === point.roomId)?.name].filter(Boolean).join(' · ');
+}
+
 function renderDetails() {
   const { point } = resolveSelection(directory, activeRecord);
   const detail = element('#device-detail');
@@ -225,9 +266,15 @@ function renderDetails() {
   content.append(text('p', confidenceLabel(confidenceOf(point))));
   if (related) content.append(link(related.id, 'View breaker: ' + breakerName(related), 'breaker'));
   if (point.assignment?.evidence) content.append(text('p', 'Assignment evidence: ' + point.assignment.evidence));
+  appendControlDetails(content, point);
   const actions = document.createElement('div');
   actions.className = 'inline';
   actions.append(button('Edit selected device', 'secondary', () => edit('point', point.id)));
+  if (point.kind === 'Switch') {
+    const manage = button('Manage switch controls', 'secondary', () => openSwitchEditor(point.id));
+    manage.id = 'manage-switch-controls';
+    actions.append(manage, button('Delete selected switch', 'secondary', () => reviewSwitchDelete(point.id)));
+  }
   if (point.placement) actions.append(button('Show selected device on map', 'secondary', () => showOnMap(point.id)));
   content.append(actions);
 }
@@ -375,10 +422,10 @@ function reviewOperation() {
   const explanation = element('#operation-explanation');
   list.replaceChildren();
   operationError.textContent = '';
-  element('#destination-field').hidden = pending.type === 'delete';
-  destination.disabled = pending.type === 'delete';
+  element('#destination-field').hidden = pending.type !== 'bulk';
+  destination.disabled = pending.type !== 'bulk';
   destination.required = pending.type === 'bulk';
-  confirm.classList.toggle('danger', pending.type === 'delete');
+  confirm.classList.toggle('danger', pending.type !== 'bulk');
 
   if (pending.type === 'bulk') {
     const { points, conflicts } = previewBulk(directory, pending.ids);
@@ -396,6 +443,14 @@ function reviewOperation() {
       if (existing) line.className = 'conflict';
       list.append(line);
     }
+  } else if (pending.type === 'delete-switch') {
+    const { point, controls } = previewDeleteSwitch(directory, pending.id);
+    element('#operation-title').textContent = 'Delete switch?';
+    explanation.textContent = 'Delete ' + point.name + '? Its control links will be removed. ' +
+      'Controlled devices, other switches, and their breaker assignments will stay in the directory.';
+    for (const target of controls) list.append(text('li', locationFor(target)));
+    confirm.textContent = 'Delete switch';
+    confirm.disabled = false;
   } else {
     const { breaker, points } = previewDeleteBreaker(directory, pending.breakerId);
     element('#operation-title').textContent = 'Delete breaker?';
@@ -423,6 +478,13 @@ function reviewDelete(breakerId: string) {
   openOperation();
 }
 
+function reviewSwitchDelete(id: string) {
+  operationStale = false;
+  pending = { type: 'delete-switch', id };
+  reviewOperation();
+  openOperation();
+}
+
 reviewBulk.onclick = () => {
   operationStale = false;
   pending = { type: 'bulk', ids: [...selected] };
@@ -443,7 +505,9 @@ operationForm.onsubmit = async event => {
   try {
     const proposed = command.type === 'bulk'
       ? bulkAssign(directory, command.ids, destination.value)
-      : deleteBreaker(directory, command.breakerId);
+      : command.type === 'delete-switch'
+        ? deleteSwitch(directory, command.id)
+        : deleteBreaker(directory, command.breakerId);
     operating = stop.disabled = confirm.disabled = destination.disabled = true;
     operationError.textContent = '';
     status.textContent = '';
@@ -457,15 +521,20 @@ operationForm.onsubmit = async event => {
     return;
   } finally {
     operating = stop.disabled = false;
-    destination.disabled = operationStale || command.type === 'delete';
+    destination.disabled = operationStale || command.type !== 'bulk';
   }
   if (command.type === 'bulk') selected.clear();
+  if (command.type === 'delete-switch') {
+    selected.delete(command.id);
+    if (activeRecord?.id === command.id) activeRecord = null;
+    if (spotlightPin === command.id) spotlightPin = null;
+  }
   operation.close();
   render();
-  status.textContent = command.type === 'bulk'
-    ? command.ids.length + ' devices assigned as inferred.'
-    : 'Breaker deleted. Its former devices are still in the directory.';
-  element(command.type === 'bulk' ? '#filter-confidence' : '#add-breaker').focus();
+  status.textContent = command.type === 'bulk' ? command.ids.length + ' devices assigned as inferred.'
+    : command.type === 'delete-switch' ? 'Switch deleted. Controlled devices kept their own assignments.'
+      : 'Breaker deleted. Its former devices are still in the directory.';
+  element(command.type === 'bulk' ? '#filter-confidence' : command.type === 'delete-switch' ? '#add-point' : '#add-breaker').focus();
 };
 
 function populateFilterRooms() {
@@ -548,6 +617,16 @@ form.onsubmit = async event => {
   if (id && !focusRecord(id)) element('#add-' + type).focus();
 };
 
+const openSwitchEditor = setupSwitchEditor(() => directory, next => {
+  directory = next;
+  render();
+  status.textContent = 'Switch controls saved in this browser.';
+}, id => {
+  if (activeRecord?.kind === 'device' && activeRecord.id === id) {
+    element<HTMLButtonElement>('#manage-switch-controls')?.focus();
+  }
+});
+
 const syncBackup = setupBackup(() => directory, next => {
   directory = next;
   selected.clear();
@@ -556,7 +635,7 @@ const syncBackup = setupBackup(() => directory, next => {
   resetFilters();
   status.textContent = '';
   render();
-}, () => !editor.open && !operation.open && !element<HTMLDialogElement>('#plan-preview').open);
+}, () => !editor.open && !operation.open && !switchDialog.open && !element<HTMLDialogElement>('#plan-preview').open);
 
 const syncPins = setupPins(() => directory, next => {
   directory = next;
@@ -575,7 +654,7 @@ const syncPins = setupPins(() => directory, next => {
 const planControls = setupFloorPlans(() => directory, next => {
   directory = next;
   render();
-}, () => !editor.open && !operation.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins);
+}, () => !editor.open && !operation.open && !switchDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins);
 
 try {
   directory = await load();
