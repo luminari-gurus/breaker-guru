@@ -1,0 +1,30 @@
+name: Bug report
+description: Report a reproducible app or documentation issue using fictional data.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is public. Do not include real floor plans, panel photos, backup files, addresses, secrets, or identifying logs. Report security or privacy vulnerabilities privately instead.
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it with fictional data?
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Version or commit, browser, and device
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Public-data check
+      options:
+        - label: I used only fictional or non-identifying information in this report.
+          required: true

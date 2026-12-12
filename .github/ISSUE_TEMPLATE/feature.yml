@@ -1,0 +1,27 @@
+name: Feature proposal
+description: Propose a focused improvement to the directory or floor-plan workflow.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What task is difficult today?
+      description: Use a fictional example; this issue is public.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a successful improvement look like?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives, related issues, or privacy considerations
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Public-data check
+      options:
+        - label: I used only fictional or non-identifying information in this proposal.
+          required: true
