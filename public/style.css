@@ -267,3 +267,8 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   .panel-sheet tr { break-inside: avoid; }
   .panel-sheet th, .panel-sheet td { border-color: #666; }
 }
+
+
+#erase-preview { max-height: calc(100% - 2rem); overflow: auto; }
+#erase-description, #erase-error { margin-top: .75rem; }
+#erase-error, #workspace-backup-guard { color: #a12c16; font-weight: 600; }

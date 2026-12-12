@@ -20,7 +20,7 @@ const breakerKeys = ['id', 'panelId', 'name', 'positions', 'panelLabel', 'amps',
 const pointKeys = ['id', 'floorId', 'roomId', 'name', 'kind', 'assignment'];
 const assignmentKeys = ['breakerId', 'confidence', 'evidence'];
 
-function exactKeys(value: unknown, keys: readonly string[]): boolean {
+export function exactKeys(value: unknown, keys: readonly string[]): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const actual = Object.keys(value);
   return actual.length === keys.length && keys.every(key => Object.hasOwn(value, key));

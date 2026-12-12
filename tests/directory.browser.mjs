@@ -72,7 +72,7 @@ test('local directory persists, protects edits, and hands off records between is
     };
     open.onerror = () => reject(open.error);
   }));
-  assert.deepEqual(upgraded, [2, 2, 'legacy']);
+  assert.deepEqual(upgraded, [3, 2, 'legacy']);
 
   await button('Add floor').click();
   await page.getByLabel('Name', { exact: true }).fill('Upstairs');
@@ -258,7 +258,7 @@ test('local directory persists, protects edits, and hands off records between is
   assert.equal(await targetDevices.getByText('Unassigned', { exact: true }).count(), 1);
   await pickFile(target, Buffer.from('{this is not valid'));
   await target.getByText(/Nothing was imported.*not valid backup JSON/).waitFor();
-  await pickFile(target, Buffer.alloc(1_048_577, 32));
+  await pickFile(target, Buffer.from(JSON.stringify({ ...JSON.parse(buffer), extra: ' '.repeat(1_048_577) })));
   await target.getByText(/Nothing was imported.*1 MB/).waitFor();
   await pickFile(target, Buffer.from(JSON.stringify({ ...JSON.parse(buffer), version: 2 })));
   await target.getByText(/Nothing was imported.*unsupported/).waitFor();
@@ -741,6 +741,189 @@ test('local directory persists, protects edits, and hands off records between is
   assert.equal(await westPin.count(), 0);
   assert.deepEqual(await devices.locator('article').evaluateAll(rows => rows.map(row => row.id)), sourceIds);
   await button('Download partial directory backup').waitFor();
+
+  await button('Place pin: West wall').click();
+  await xField.fill('37');
+  await yField.fill('58');
+  await button('Save pin location').click();
+  await westPin.waitFor();
+  await button('Add device').click();
+  await page.getByLabel('Name', { exact: true }).fill('Workspace switch');
+  await combobox('Device type').selectOption('Switch');
+  await submit();
+  await button('View details: Workspace switch').click();
+  await button('Manage switch controls').click();
+  const workspaceSwitch = page.getByRole('dialog', { name: 'Switch controls: Workspace switch' });
+  await workspaceSwitch.getByRole('combobox', { name: 'Wiring role (optional)' }).selectOption('3-way');
+  await workspaceSwitch.getByRole('combobox', { name: 'Control style (optional)' }).selectOption('Dimmer');
+  await workspaceSwitch.getByRole('checkbox', { name: /Hall light · Light/ }).check();
+  await workspaceSwitch.getByRole('checkbox', { name: /West wall · Outlet/ }).check();
+  await button('Save switch controls').click();
+  await workspaceSwitch.waitFor({ state: 'hidden' });
+
+  const workspaceDownloadReady = page.waitForEvent('download');
+  await button('Download full workspace backup').click();
+  const workspaceDownload = await workspaceDownloadReady;
+  assert.equal(workspaceDownload.suggestedFilename(), 'breaker-guru-workspace.json');
+  const workspaceFile = await readFile(await workspaceDownload.path());
+  const workspaceWire = JSON.parse(workspaceFile);
+  assert.equal(workspaceWire.format, 'breaker-guru-workspace');
+  assert.deepEqual(workspaceWire.records.floors.map(f => [f.plan.width, f.plan.height]), [[48, 80], [96, 60]]);
+  const workspaceIds = workspaceWire.records.points.map(point => 'record-' + point.id).sort();
+
+  // Two independent profiles never share storage. A separate empty tab
+  // is left holding a draft to also verify that deletion is not an ABA reset.
+  const fullContext = await browser.newContext({ viewport: { width: 360, height: 680 } });
+  const fullTarget = await fullContext.newPage();
+  const emptyTab = await fullContext.newPage();
+  fullTarget.setDefaultTimeout(5_000);
+  emptyTab.setDefaultTimeout(5_000);
+  await emptyTab.goto(url);
+  await button('Add device', emptyTab).click();
+  await emptyTab.getByLabel('Name', { exact: true }).fill('Pre-delete empty draft');
+  await fullTarget.goto(url);
+  await fullTarget.getByText('0 of 0 devices').waitFor();
+  const fullDialog = fullTarget.getByRole('dialog', { name: 'Replace this workspace?' });
+  const replaceFull = fullDialog.getByRole('button', { name: 'Replace workspace' });
+  const currentControls = fullTarget.getByRole('region', { name: 'Device details: Workspace switch' });
+  const groundPlan = fullTarget.getByRole('img', { name: 'Floor plan for Ground floor' });
+  const dimensions = image => image.evaluate(async img => {
+    await img.decode();
+    return [img.naturalWidth, img.naturalHeight];
+  });
+  await pickFile(fullTarget, workspaceFile);
+  await fullDialog.getByText('Floor plans: 0 now → 2 after restore').waitFor();
+  await fullDialog.getByText('Placed pins: 0 now → 2 after restore').waitFor();
+  await fullDialog.getByText('Switch records with settings or links: 0 now → 1 after restore').waitFor();
+  await fullTarget.keyboard.press('Escape');
+  await fullDialog.waitFor({ state: 'hidden' });
+  await fullTarget.getByText('0 of 0 devices').waitFor();
+  await pickFile(fullTarget, workspaceFile);
+  await replaceFull.click();
+  await fullDialog.waitFor({ state: 'hidden' });
+  await fullTarget.reload();
+  await button('West wall pin · Outlet · Inferred', fullTarget).waitFor();
+  assert.deepEqual(await dimensions(groundPlan), [48, 80]);
+  await combobox('View floor plan', fullTarget).selectOption({ label: 'Upstairs' });
+  await button('Hall light pin · Light · Verified', fullTarget).waitFor();
+  assert.deepEqual(await dimensions(fullTarget.getByRole('img', { name: 'Floor plan for Upstairs' })), [96, 60]);
+  const importedIds = await fullTarget.getByRole('region', { name: 'Devices', exact: true })
+    .locator('article').evaluateAll(rows => rows.map(row => row.id).sort());
+  assert.deepEqual(importedIds, workspaceIds);
+  await button('View details: Workspace switch', fullTarget).click();
+  await currentControls.getByText('Wiring role: 3-way').waitFor();
+  await currentControls.getByText('Control style: Dimmer').waitFor();
+  await currentControls.getByText('Unassigned', { exact: true }).waitFor();
+  await currentControls.getByRole('button', { name: 'View controlled device: Hall light' }).click();
+  const restoredHall = fullTarget.getByRole('region', { name: 'Device details: Hall light' });
+  await restoredHall.getByText('Assignment evidence: Fictional observation').waitFor();
+
+  const corruptWorkspace = structuredClone(workspaceWire);
+  const badImage = corruptWorkspace.records.floors[1].plan;
+  badImage.data = Buffer.from(badImage.data, 'base64').subarray(0, 33).toString('base64');
+  badImage.bytes = 33;
+  await pickFile(fullTarget, Buffer.from(JSON.stringify(corruptWorkspace)));
+  await fullTarget.getByText(/Nothing was imported.*decoded and safely normalized/).waitFor();
+  await button('Hall light pin · Light · Verified', fullTarget).waitFor();
+
+  // Incoming JPEG metadata is not retained, even in a hand-carried archive.
+  const taggedWorkspace = structuredClone(workspaceWire);
+  const taggedPlan = taggedWorkspace.records.floors[0].plan;
+  const identityExif = Buffer.from(exif);
+  identityExif[28] = 1;
+  const originalJpeg = Buffer.from(taggedPlan.data, 'base64');
+  const taggedJpeg = Buffer.concat([originalJpeg.subarray(0, 2), identityExif, originalJpeg.subarray(2)]);
+  taggedPlan.data = taggedJpeg.toString('base64');
+  taggedPlan.bytes = taggedJpeg.length;
+  await pickFile(fullTarget, Buffer.from(JSON.stringify(taggedWorkspace)));
+  await replaceFull.click();
+  await fullDialog.waitFor({ state: 'hidden' });
+  const normalizedDownloadReady = fullTarget.waitForEvent('download');
+  await button('Download full workspace backup', fullTarget).click();
+  const normalizedDownload = await normalizedDownloadReady;
+  const normalized = JSON.parse(await readFile(await normalizedDownload.path()));
+  assert.equal(Buffer.from(normalized.records.floors[0].plan.data, 'base64').includes(Buffer.from('Exif\u0000\u0000')), false);
+
+  // Unknown future state cannot be overwritten or deleted as if it were a
+  // known workspace, even when the incoming full backup itself is valid.
+  await extended.keyboard.press('Escape');
+  await extended.getByText(/This workspace contains data this version does not understand/).waitFor();
+  assert.equal(await button('Download full workspace backup', extended).isDisabled(), true);
+  assert.equal(await button('Delete local workspace', extended).isDisabled(), true);
+  await pickFile(extended, workspaceFile);
+  const fullBlocked = extended.getByRole('dialog', { name: 'Replace this workspace?' });
+  await fullBlocked.getByText(/cannot safely handle/).waitFor();
+  assert.equal(await fullBlocked.getByRole('button', { name: 'Replace workspace' }).isDisabled(), true);
+
+  // The stale preview and an actual denied write must both preserve images.
+  const writer = await fullContext.newPage();
+  writer.setDefaultTimeout(5_000);
+  await writer.goto(url);
+  await pickFile(fullTarget, workspaceFile);
+  await fullDialog.waitFor();
+  await button('Edit breaker: 2, 4 · Study', writer).click();
+  await writer.getByLabel('Existing panel label (optional)').fill('New local label');
+  await button('Save', writer).click();
+  await writer.getByRole('dialog').waitFor({ state: 'hidden' });
+  await replaceFull.click();
+  await fullDialog.getByText(/Not restored.*changed in another tab/).waitFor();
+  await fullTarget.reload();
+  await fullTarget.getByText('Panel label: New local label').waitFor();
+  assert.deepEqual(await dimensions(groundPlan), [48, 80]);
+  await pickFile(fullTarget, workspaceFile);
+  await fullDialog.waitFor();
+  await fullTarget.evaluate(() => {
+    Object.defineProperty(window, 'indexedDB', { get() { throw new Error('Storage denied'); } });
+  });
+  await replaceFull.click();
+  await fullDialog.getByText(/Not restored.*No changes were applied/).waitFor();
+  await fullTarget.reload();
+  await fullTarget.getByText('Panel label: New local label').waitFor();
+  assert.deepEqual(await dimensions(groundPlan), [48, 80]);
+
+  const erase = fullTarget.getByRole('dialog', { name: 'Delete local workspace?' });
+  const beginErase = () => button('Delete local workspace', fullTarget).click();
+  const eraseConfirm = erase.getByRole('button', { name: 'Delete workspace permanently' });
+  await beginErase();
+  await erase.getByRole('textbox', { name: 'Type DELETE to confirm' }).fill('delete');
+  assert.equal(await eraseConfirm.isDisabled(), true);
+  await fullTarget.keyboard.press('Escape');
+  await erase.waitFor({ state: 'hidden' });
+  assert.deepEqual(await dimensions(groundPlan), [48, 80]);
+
+  await beginErase();
+  await erase.getByRole('textbox', { name: 'Type DELETE to confirm' }).fill('DELETE');
+  await fullTarget.evaluate(() => {
+    Object.defineProperty(window, 'indexedDB', { get() { throw new Error('Storage denied'); } });
+  });
+  await eraseConfirm.click();
+  await erase.getByText(/Not deleted.*Records and images are unchanged/).waitFor();
+  await fullTarget.reload();
+  await fullTarget.getByText('Panel label: New local label').waitFor();
+  assert.deepEqual(await dimensions(groundPlan), [48, 80]);
+
+  await beginErase();
+  await erase.getByRole('textbox', { name: 'Type DELETE to confirm' }).fill('DELETE');
+  await eraseConfirm.click();
+  await erase.waitFor({ state: 'hidden' });
+  await fullTarget.reload();
+  await fullTarget.getByText('0 of 0 devices').waitFor();
+  await fullTarget.getByText(/No floor-plan image/).waitFor();
+  const remainingKeys = await fullTarget.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('breaker-guru');
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('workspaces');
+      const keys = tx.objectStore('workspaces').getAllKeys();
+      tx.oncomplete = () => { db.close(); resolve(keys.result); };
+      tx.onabort = () => reject(tx.error);
+    };
+    open.onerror = () => reject(open.error);
+  }));
+  assert.deepEqual(remainingKeys, ['workspace-reset-revision']);
+  await button('Save', emptyTab).click();
+  await emptyTab.getByText(/Not saved.*another tab/).waitFor();
+  await button('View details: Workspace switch').waitFor();
 
   await page.evaluate(() => {
     Object.defineProperty(window, 'indexedDB', { get() { throw new Error('Storage denied'); } });

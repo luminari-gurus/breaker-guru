@@ -17,8 +17,8 @@ export function checkPlanDimensions(width: number, height: number) {
 const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
 const frameMarkers = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
 
-export function inspectPlanHeader(bytes: Uint8Array): PlanDimensions {
-  if (bytes.byteLength > maxPlanFileBytes) throw new Error('Choose a PNG or JPEG no larger than 8 MiB.');
+export function inspectPlanHeader(bytes: Uint8Array, byteLimit = maxPlanFileBytes): PlanDimensions {
+  if (bytes.byteLength > byteLimit) throw new Error('Choose a PNG or JPEG no larger than 8 MiB.');
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (pngSignature.every((byte, index) => bytes[index] === byte)) {
     if (bytes.length < 33 || data.getUint32(8) !== 13 || data.getUint32(12) !== 0x49484452) {

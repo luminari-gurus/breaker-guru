@@ -1,9 +1,18 @@
-import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes, validateFloorPlan, type FloorPlan } from './plan-format.js';
+import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes, maxPlanStoredBytes, validateFloorPlan, type FloorPlan } from './plan-format.js';
 
 export async function normalizePlan(file: Blob): Promise<FloorPlan> {
   if (!file.size || file.size > maxPlanFileBytes) throw new Error('Choose a PNG or JPEG no larger than 8 MiB.');
+  return normalize(file, maxPlanFileBytes);
+}
+
+export async function normalizeBackupPlan(file: Blob): Promise<FloorPlan> {
+  if (!file.size || file.size > maxPlanStoredBytes) throw new Error('Invalid backup image size.');
+  return normalize(file, maxPlanStoredBytes);
+}
+
+async function normalize(file: Blob, byteLimit: number): Promise<FloorPlan> {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const source = inspectPlanHeader(bytes);
+  const source = inspectPlanHeader(bytes, byteLimit);
   let image: ImageBitmap;
   try {
     image = await createImageBitmap(new Blob([bytes], { type: source.type }), { imageOrientation: 'from-image' });

@@ -46,6 +46,7 @@ const clearSelection = element<HTMLButtonElement>('#clear-selection');
 const operation = element<HTMLDialogElement>('#operation');
 const switchDialog = element<HTMLDialogElement>('#switch-editor');
 const printDialog = element<HTMLDialogElement>('#panel-print-preview');
+const eraseDialog = element<HTMLDialogElement>('#erase-preview');
 const operationForm = element<HTMLFormElement>('#operation form');
 const confirm = element<HTMLButtonElement>('#operation-confirm');
 const stop = element<HTMLButtonElement>('#operation-cancel');
@@ -658,7 +659,7 @@ const syncPins = setupPins(() => directory, next => {
 const planControls = setupFloorPlans(() => directory, next => {
   directory = next;
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins);
+}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins);
 
 try {
   directory = await load();
