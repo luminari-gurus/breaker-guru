@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>Circuit directory · Breaker Guru</title>
+    <link rel="icon" href="./breaker-guru-logo.png">
+    <link rel="stylesheet" href="./style.css">
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <header><div class="bar">
+      <img src="./breaker-guru-logo.png" width="46" height="46" alt="">
+      <strong>Breaker Guru</strong>
+      <span class="sample">Sample home</span>
+    </div></header>
+    <main>
+      <h1>Circuit directory</h1>
+      <p>Look up a breaker or find the outlets linked to it.</p>
+      <p id="status" role="status">Opening local directory…</p>
+      <noscript>Enable JavaScript to use the local directory.</noscript>
+      <div class="columns">
+        <section aria-labelledby="breaker-title">
+          <div class="section-head">
+            <div><small>Main panel</small><h2 id="breaker-title">Breakers</h2></div>
+            <button id="add-breaker" disabled>Add breaker</button>
+          </div>
+          <div id="breakers"></div>
+        </section>
+        <section aria-labelledby="outlet-title">
+          <div class="section-head">
+            <div><small>Ground floor</small><h2 id="outlet-title">Outlets</h2></div>
+            <button id="add-outlet" disabled>Add outlet</button>
+          </div>
+          <div id="outlets"></div>
+        </section>
+      </div>
+      <footer>
+        <strong>Fictional data only.</strong> This prototype saves to this browser, without backup or sync.
+        Records do not establish electrical safety.
+      </footer>
+    </main>
+
+    <dialog aria-labelledby="editor-title">
+      <form>
+        <h2 id="editor-title"></h2>
+        <fieldset>
+          <label>Name <input id="name" required maxlength="80" autofocus></label>
+          <div id="breaker-fields">
+            <label>Panel position <input id="position" maxlength="20"></label>
+            <label>Rating in amps (optional)
+              <input id="amps" type="number" inputmode="decimal" min="0" step="any" placeholder="Unknown">
+            </label>
+          </div>
+          <div id="outlet-fields">
+            <label>Breaker <select id="assignment"></select></label>
+            <p>Links are recorded as inferred, not verified.</p>
+          </div>
+        </fieldset>
+        <p id="error" role="alert"></p>
+        <div class="actions">
+          <button type="button" id="cancel" class="secondary">Cancel</button>
+          <button type="submit" id="save">Save</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>
