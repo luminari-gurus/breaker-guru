@@ -40,14 +40,15 @@ test('local directory persists, protects edits, and hands off records between is
     await button('Save').click();
     await page.getByRole('dialog').waitFor({ state: 'hidden' });
   };
-  const seedSnapshot = async (tab, snapshot, version = 1) => {
+  const seedSnapshot = async (tab, snapshot, version = 1, image = null) => {
     await tab.goto(url + '/fixture');
-    await tab.evaluate(({ data, version }) => new Promise((resolve, reject) => {
+    await tab.evaluate(({ data, version, image }) => new Promise((resolve, reject) => {
+      if (image) data.floors[0].plan = { blob: new Blob([Uint8Array.from(image)], { type: 'image/png' }), width: 96, height: 60 };
       const request = indexedDB.open('breaker-guru', version);
       request.onupgradeneeded = () => request.result.createObjectStore('workspaces').put(data, 'sample');
       request.onsuccess = () => { request.result.close(); resolve(); };
       request.onerror = () => reject(request.error);
-    }), { data: snapshot, version });
+    }), { data: snapshot, version, image });
     await tab.goto(url);
   };
   await seedSnapshot(page, legacy);
@@ -795,6 +796,81 @@ test('local directory persists, protects edits, and hands off records between is
   await longPreview.getByRole('button', { name: 'Cancel', exact: true }).click();
   await longPreview.waitFor({ state: 'hidden' });
   await button('Delete breaker: 2 · Study', tallPage).waitFor();
+
+  const printPage = await (await browser.newContext({ viewport: { width: 360, height: 640 } })).newPage();
+  printPage.setDefaultTimeout(5_000);
+  const printRows = Array.from({ length: 52 }, (_, index) => ({
+    id: 'print-device-' + index, floorId: index ? 'print-upper-floor' : 'ground',
+    roomId: index ? 'print-room' : null, name: 'Fixture ' + String(index).padStart(2, '0'),
+    kind: 'Light', assignment: { breakerId: index ? 'print-large' : 'print-small',
+      confidence: index ? 'inferred' : 'verified', evidence: 'PRIVATE-EVIDENCE print' },
+  }));
+  await seedSnapshot(printPage, {
+    schemaVersion: 2, revision: 'print-r', homeAddress: 'PRIVATE-HOME-DETAIL',
+    floors: [{ id: 'ground', name: 'Ground floor' }, { id: 'print-upper-floor', name: 'Second floor' }],
+    rooms: [{ id: 'print-room', floorId: 'print-upper-floor', name: 'Fixture hall' }],
+    breakers: [
+      { id: 'print-large', panelId: 'main', positions: ['10', '12'], name: 'Upper fixtures',
+        panelLabel: 'Recorded panel text', amps: 15, poles: 2 },
+      { id: 'print-small', panelId: 'main', positions: ['2'], name: 'Ground fixtures',
+        panelLabel: null, amps: null, poles: null },
+    ],
+    points: [...printRows, { id: 'print-unassigned', floorId: 'ground', roomId: null, kind: 'Outlet',
+      name: 'PRIVATE-UNASSIGNED-DEVICE', assignment: null }],
+  }, 2, [...png]);
+  // Printing without opening the dedicated preview must not expose the app.
+  await printPage.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+  await printPage.emulateMedia({ media: 'print' });
+  const paper = printPage.locator('#panel-print-output');
+  await paper.getByText(/No workspace data was printed/).waitFor();
+  assert.equal(await printPage.locator('main').isVisible(), false);
+  await printPage.emulateMedia({ media: 'screen' });
+
+  const printLauncher = button('Preview panel print', printPage);
+  await printLauncher.focus();
+  await printPage.keyboard.press('Enter');
+  const printPreview = printPage.getByRole('dialog', { name: 'Panel print preview' });
+  await printPreview.getByText('Unassigned devices: 1 · Inferred links (not verified): 51').waitFor();
+  assert.equal(await printPreview.getByRole('heading', { name: 'Panel print preview' })
+    .evaluate(title => document.activeElement === title), true);
+  await printPreview.getByText('Rating not recorded', { exact: true }).waitFor();
+  assert.equal(await printPreview.getByText('15 A', { exact: true }).count(), 51);
+  assert.equal(await printPreview.getByText('Light · Second floor · Fixture hall', { exact: true }).count(), 51);
+  assert.equal(await printPreview.getByText('Verified', { exact: true }).count(), 1);
+  assert.equal(await printPreview.getByText('Inferred', { exact: true }).count(), 51);
+  const positions = await printPreview.locator('tbody tr').evaluateAll(rows => rows.map(row => row.cells[0].textContent));
+  assert.deepEqual(positions.slice(0, 2), ['2', '10, 12']);
+  assert.equal(await printPreview.getByRole('img').count(), 0);
+  assert.doesNotMatch(await printPreview.innerText(), /PRIVATE-[A-Z-]+/);
+
+  // Follow the real print button through beforeprint without opening the OS
+  // dialog. Then generate the actual PDF to check Chrome paginates the sheet.
+  await printPage.evaluate(() => {
+    const nativePrint = window.print;
+    window.print = () => {
+      window.dispatchEvent(new Event('beforeprint'));
+      window.print = nativePrint;
+    };
+  });
+  await printPreview.getByRole('button', { name: 'Print or save as PDF' }).click();
+  await printPage.emulateMedia({ media: 'print' });
+  await paper.getByText('Main panel · Breaker directory').waitFor();
+  assert.equal(await printPreview.isVisible(), false);
+  assert.equal(await printPage.locator('main').isVisible(), false);
+  assert.equal(await paper.locator('thead').evaluate(header => getComputedStyle(header).display), 'table-header-group');
+  assert.equal(await paper.locator('tbody tr').first().evaluate(row => getComputedStyle(row).breakInside), 'avoid');
+  assert.equal(await paper.getByRole('img').count(), 0);
+  assert.doesNotMatch(await paper.innerText(), /PRIVATE-[A-Z-]+|Panel print preview/);
+  const pdf = await printPage.pdf({ format: 'Letter', preferCSSPageSize: true });
+  assert.ok((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length >= 2);
+  await printPage.emulateMedia({ media: 'screen' });
+  await printPage.keyboard.press('Escape');
+  await printPreview.waitFor({ state: 'hidden' });
+  await printPage.waitForFunction(() => document.activeElement.id === 'open-print-preview',
+    undefined, { timeout: 3000 });
+  await printPage.emulateMedia({ media: 'print' });
+  await paper.getByText(/No workspace data was printed/).waitFor();
+  assert.equal(await paper.getByRole('table').count(), 0);
 
   const invalid = { ...legacy, outlets: [{ ...legacy.outlets[0], breakerId: 'missing' }] };
   const invalidPage = await (await browser.newContext()).newPage();

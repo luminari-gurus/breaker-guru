@@ -237,3 +237,33 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #switch-targets legend { font-weight: 650; }
 #switch-target-list .pick { overflow-wrap: anywhere; }
 #switch-error { color: #a12c16; font-weight: 600; }
+
+#panel-print-preview { width: min(55rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); overflow: auto; }
+#panel-print-note, .panel-sheet { margin-top: .75rem; }
+.panel-sheet p { margin-block: .5rem; }
+.panel-sheet table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.panel-sheet caption { text-align: left; margin-block: .4rem; font-weight: 650; }
+.panel-sheet th, .panel-sheet td {
+  padding: .36rem .4rem;
+  border-bottom: 1px solid #a9b5bb;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.panel-sheet thead th:first-child { width: 14%; }
+.panel-sheet thead th:nth-child(2) { width: 29%; }
+.panel-sheet thead th:nth-child(3) { width: 37%; }
+.panel-sheet thead th:last-child { width: 20%; }
+.panel-sheet tbody + tbody tr:first-child > * { border-top: 2px solid #64818e; }
+
+@page { margin: 12mm; }
+@media print {
+  :root, body { color: #000; background: #fff; font-size: 10pt; }
+  body > :not(#panel-print-output) { display: none !important; }
+  #panel-print-output { display: block !important; margin: 0; }
+  #panel-print-output :is(p, a, small) { color: #000; }
+  .panel-sheet :is(h2, caption) { break-after: avoid; }
+  .panel-sheet thead { display: table-header-group; }
+  .panel-sheet tr { break-inside: avoid; }
+  .panel-sheet th, .panel-sheet td { border-color: #666; }
+}

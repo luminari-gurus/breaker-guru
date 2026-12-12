@@ -1,3 +1,4 @@
+import { setupPanelPrint } from './print-ui.js';
 import { setupSwitchEditor } from './switch-ui.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch } from './switches.js';
 import { circuitView, resolveSelection, type Selection } from './circuits.js';
@@ -44,6 +45,7 @@ const reviewBulk = element<HTMLButtonElement>('#review-bulk');
 const clearSelection = element<HTMLButtonElement>('#clear-selection');
 const operation = element<HTMLDialogElement>('#operation');
 const switchDialog = element<HTMLDialogElement>('#switch-editor');
+const printDialog = element<HTMLDialogElement>('#panel-print-preview');
 const operationForm = element<HTMLFormElement>('#operation form');
 const confirm = element<HTMLButtonElement>('#operation-confirm');
 const stop = element<HTMLButtonElement>('#operation-cancel');
@@ -617,6 +619,8 @@ form.onsubmit = async event => {
   if (id && !focusRecord(id)) element('#add-' + type).focus();
 };
 
+const enablePanelPrint = setupPanelPrint(() => directory);
+
 const openSwitchEditor = setupSwitchEditor(() => directory, next => {
   directory = next;
   render();
@@ -635,7 +639,7 @@ const syncBackup = setupBackup(() => directory, next => {
   resetFilters();
   status.textContent = '';
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !element<HTMLDialogElement>('#plan-preview').open);
+}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !element<HTMLDialogElement>('#plan-preview').open);
 
 const syncPins = setupPins(() => directory, next => {
   directory = next;
@@ -654,7 +658,7 @@ const syncPins = setupPins(() => directory, next => {
 const planControls = setupFloorPlans(() => directory, next => {
   directory = next;
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins);
+}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins);
 
 try {
   directory = await load();
@@ -663,6 +667,7 @@ try {
   render();
   status.textContent = '';
   for (const control of [...editButtons, filters]) control.disabled = false;
+  enablePanelPrint();
 } catch {
   status.className = 'failure';
   status.textContent = 'Cannot open local data. Close any other directory tabs, check browser storage and reload. Editing is disabled.';
