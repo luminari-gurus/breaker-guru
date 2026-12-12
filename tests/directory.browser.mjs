@@ -285,6 +285,36 @@ test('local directory persists, protects edits, and hands off records between is
   await target.reload();
   await targetButton('Edit device: Changed by another tab').waitFor();
 
+  // A delayed read must not cover an editor whose draft predates a restore.
+  await target.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      return new Promise(resolve => { window.releaseBackupRead = resolve; }).then(() => {
+        File.prototype.arrayBuffer = read;
+        return read.call(this);
+      });
+    };
+  });
+  await pickFile(target);
+  await target.getByText('Reading the backup file…').waitFor();
+  await targetButton('Edit device: Changed by another tab').click();
+  const draft = target.getByRole('dialog', { name: 'Edit device' });
+  await draft.getByLabel('Name', { exact: true }).fill('Unsaved pre-restore draft');
+  await target.evaluate(() => window.releaseBackupRead());
+  await target.getByText(/Nothing was imported.*Finish or cancel the open editor/).waitFor();
+  assert.equal(await targetPreview.isVisible(), false);
+  assert.equal(await draft.getByLabel('Name', { exact: true }).inputValue(), 'Unsaved pre-restore draft');
+  await draft.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await draft.waitFor({ state: 'hidden' });
+  assert.equal(await targetButton('Choose backup file').isEnabled(), true);
+  await pickFile(target);
+  await targetPreview.getByText('Devices: 3 now → 3 after restore').waitFor();
+  await targetPreview.getByRole('button', { name: 'Replace directory' }).click();
+  await targetPreview.waitFor({ state: 'hidden' });
+  assert.equal(await draft.isVisible(), false);
+  await targetButton('Edit device: Lower outlet').waitFor();
+  assert.equal(await targetButton('Edit device: Unsaved pre-restore draft').count(), 0);
+
   // A future data column must not be silently erased by a directory restore.
   const extended = await (await browser.newContext()).newPage();
   extended.setDefaultTimeout(5_000);

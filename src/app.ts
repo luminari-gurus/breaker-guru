@@ -460,7 +460,7 @@ const syncBackup = setupBackup(() => directory, next => {
   resetFilters();
   status.textContent = '';
   render();
-});
+}, () => !editor.open && !operation.open);
 
 try {
   directory = await load();

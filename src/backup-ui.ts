@@ -7,7 +7,11 @@ import { restore, StaleEdit } from './storage.js';
 const get = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 
-export function setupBackup(current: () => Directory, restored: (next: Directory) => void) {
+export function setupBackup(
+  current: () => Directory,
+  restored: (next: Directory) => void,
+  mayOpenPreview: () => boolean,
+) {
   const download = get<HTMLButtonElement>('download-backup');
   const choose = get<HTMLButtonElement>('choose-backup');
   const file = get<HTMLInputElement>('backup-file');
@@ -18,11 +22,12 @@ export function setupBackup(current: () => Directory, restored: (next: Directory
   const cancel = get<HTMLButtonElement>('restore-cancel');
   let pending: { backup: Backup; before: Directory } | null = null;
   let saving = false;
+  let reading = false;
 
   const sync = () => {
     const partial = hasNonDirectoryData(current());
     download.disabled = false;
-    choose.disabled = preview.open;
+    choose.disabled = reading || preview.open;
     download.textContent = partial ? 'Download partial directory backup' : 'Download directory backup';
   };
 
@@ -49,8 +54,8 @@ export function setupBackup(current: () => Directory, restored: (next: Directory
   file.onchange = async () => {
     const selected = file.files?.[0];
     file.value = '';
-    if (!selected) return;
-    choose.disabled = true;
+    if (!selected || reading || preview.open) return;
+    reading = choose.disabled = true;
     status.textContent = 'Reading the backup file…';
     try {
       if (selected.size > maxBackupBytes) throw new Error('Directory backups must be 1 MB or smaller.');
@@ -59,6 +64,12 @@ export function setupBackup(current: () => Directory, restored: (next: Directory
       try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
       catch { throw new Error('The file is not valid UTF-8.'); }
       const backup = decodeBackup(content);
+      // A file read yields to UI events. Do not place this preview over an
+      // open edit or operation: its pre-restore draft could otherwise remain
+      // live after replacing the directory, even for a record with the same ID.
+      if (!mayOpenPreview()) {
+        throw new Error('Finish or cancel the open editor or confirmation, then choose the backup file again.');
+      }
       const before = current();
       const counts = get('restore-counts');
       const entries = [
@@ -86,6 +97,7 @@ export function setupBackup(current: () => Directory, restored: (next: Directory
     } finally {
       // Keep the launcher unavailable until the preview is closed, so a
       // second file cannot replace the pending snapshot.
+      reading = false;
       choose.disabled = preview.open;
     }
   };
