@@ -25,6 +25,7 @@ export function setupFloorPlans(
   current: () => Directory,
   committed: (next: Directory) => void,
   mayOpenPreview: () => boolean,
+  syncPins: () => void,
 ) {
   const floors = get<HTMLSelectElement>('plan-floor');
   const choose = get<HTMLButtonElement>('choose-plan');
@@ -64,6 +65,7 @@ export function setupFloorPlans(
     if (current().floors.some(floor => floor.id === selected)) floors.value = selected;
     floors.disabled = false;
     refreshFloor();
+    syncPins();
   }
 
   function choice(): ReplacementPolicy | null {
@@ -75,7 +77,7 @@ export function setupFloorPlans(
     confirm.disabled = stale || saving || (!policy.hidden && choice() === null);
   }
 
-  floors.onchange = () => { status.textContent = ''; refreshFloor(); };
+  floors.onchange = () => { status.textContent = ''; refreshFloor(); syncPins(); };
   choose.onclick = () => { file.value = ''; file.click(); };
   file.onchange = async () => {
     const selected = file.files?.[0];

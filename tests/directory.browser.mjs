@@ -32,7 +32,7 @@ test('local directory persists, protects edits, and hands off records between is
   const url = 'http://127.0.0.1:' + server.address().port;
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: { width: 360, height: 740 } });
+  const context = await browser.newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
   context.setDefaultTimeout(5_000);
   const page = await context.newPage();
   const button = (name, tab = page) => tab.getByRole('button', { name, exact: true });
@@ -52,7 +52,7 @@ test('local directory persists, protects edits, and hands off records between is
   };
   await seedSnapshot(page, legacy);
   const combobox = (name, tab = page) => tab.getByRole('combobox', { name, exact: true });
-  const devices = page.getByRole('region', { name: 'Devices' });
+  const devices = page.getByRole('region', { name: 'Devices', exact: true });
   const savedCount = () => devices.locator('article').count();
 
   await page.getByText('Rating unknown · Pole count unknown').waitFor();
@@ -251,7 +251,7 @@ test('local directory persists, protects edits, and hands off records between is
   await targetButton('Hall light · Upstairs · Verified').waitFor();
   await targetButton('West wall · Ground floor · Inferred').waitFor();
   await target.getByText('Evidence: Fictional observation').waitFor();
-  const targetDevices = target.getByRole('region', { name: 'Devices' }).locator('article');
+  const targetDevices = target.getByRole('region', { name: 'Devices', exact: true }).locator('article');
   assert.deepEqual(await targetDevices.evaluateAll(rows => rows.map(row => row.id)), sourceIds);
   assert.equal(await targetDevices.getByText('Unassigned', { exact: true }).count(), 1);
   await pickFile(target, Buffer.from('{this is not valid'));
@@ -456,6 +456,136 @@ test('local directory persists, protects edits, and hands off records between is
   assert.equal(await planRestore.getByRole('button', { name: 'Replace directory' }).isDisabled(), true);
   await page.keyboard.press('Escape');
   await planRestore.waitFor({ state: 'hidden' });
+
+  const map = page.getByRole('region', { name: 'Scrollable floor-plan map' });
+  const mapDevices = page.getByRole('region', { name: 'Devices on this floor' });
+  await mapDevices.getByRole('heading', { name: 'Not on plan' }).waitFor();
+  await button('Add device on this floor').click();
+  assert.equal(await page.getByRole('dialog').getByRole('combobox', { name: 'Floor' })
+    .evaluate(select => select.selectedOptions[0].textContent), 'Ground floor');
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
+  await button('Place pin: West wall').focus();
+  await page.keyboard.press('Enter');
+  const xField = page.getByRole('spinbutton', { name: 'From left (%)' });
+  const yField = page.getByRole('spinbutton', { name: 'From top (%)' });
+  assert.equal(await xField.evaluate(field => document.activeElement === field), true);
+  await xField.fill('30');
+  await yField.fill('24');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  const westPin = button('West wall pin · Outlet · Inferred');
+  await westPin.waitFor();
+  assert.equal(await button('Move pin: West wall').evaluate(el => document.activeElement === el), true);
+  await westPin.tap();
+  await page.getByText('Selected: West wall · Outlet · Inferred · Placed').waitFor();
+  assert.equal(await westPin.getAttribute('aria-pressed'), 'true');
+
+  const actualPlacement = () => westPin.evaluate(pin => {
+    const marker = pin.getBoundingClientRect();
+    const img = document.querySelector('#saved-plan').getBoundingClientRect();
+    return [
+      Math.round((marker.left + marker.width / 2 - img.left) / img.width * 100),
+      Math.round((marker.top + marker.height / 2 - img.top) / img.height * 100),
+    ];
+  });
+  assert.deepEqual(await actualPlacement(), [30, 24]);
+  // Switch from a blank floor, but withhold the next image URL to prove
+  // that layout and pin coordinates do not depend on the browser decoding it.
+  await combobox('View floor plan').selectOption({ label: 'Upstairs' });
+  await page.getByText(/No floor-plan image/).waitFor();
+  await page.evaluate(() => {
+    const source = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+    Object.defineProperty(HTMLImageElement.prototype, 'src', {
+      ...source,
+      set(value) {
+        if (this.id !== 'saved-plan') return source.set.call(this, value);
+        window.releasePlanImage = () => {
+          Object.defineProperty(HTMLImageElement.prototype, 'src', source);
+          source.set.call(this, value);
+        };
+      },
+    });
+  });
+  await combobox('View floor plan').selectOption({ label: 'Ground floor' });
+  await westPin.waitFor();
+  assert.equal(await shownPlan.evaluate(img => img.naturalWidth), 0);
+  const reserved = await shownPlan.evaluate(img => img.getBoundingClientRect().height);
+  assert.ok(reserved > 0);
+  assert.deepEqual(await actualPlacement(), [30, 24]);
+  await button('Move pin: West wall').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await xField.evaluate(el => document.activeElement === el), true);
+  await shownPlan.tap({ position: { x: 18, y: 22 } });
+  assert.equal(await xField.inputValue(), '30');
+  assert.equal(await yField.inputValue(), '24');
+  await button('Cancel pin edit').click();
+  await page.evaluate(() => window.releasePlanImage());
+  await shownPlan.evaluate(img => img.decode());
+  assert.equal(await shownPlan.evaluate(img => img.getBoundingClientRect().height), reserved);
+  assert.deepEqual(await actualPlacement(), [30, 24]);
+  await button('Zoom in').tap();
+  await page.getByText('150%', { exact: true }).waitFor();
+  await map.evaluate(el => { el.scrollLeft = 0; });
+  await map.focus();
+  assert.equal(await map.evaluate(element => document.activeElement === element), true);
+  assert.ok(await map.evaluate(element => element.scrollWidth > element.clientWidth));
+  await page.keyboard.press('ArrowRight');
+  assert.ok(await map.evaluate(element => element.scrollLeft > 0));
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await map.evaluate(element => element.scrollLeft), 0);
+  assert.deepEqual(await actualPlacement(), [30, 24]);
+  await page.setViewportSize({ width: 520, height: 740 });
+  assert.deepEqual(await actualPlacement(), [30, 24]);
+  await page.setViewportSize({ width: 360, height: 740 });
+
+  await button('Reset view').tap();
+  const planSize = await shownPlan.evaluate(img => ({ x: img.clientWidth * 0.72, y: img.clientHeight * 0.18 }));
+  await shownPlan.tap({ position: planSize });
+  assert.deepEqual(await actualPlacement(), [30, 24]);
+  await button('Move pin: West wall').tap();
+  await map.scrollIntoViewIfNeeded();
+  const drag = await map.evaluate(element => {
+    const viewport = element.getBoundingClientRect();
+    const image = element.querySelector('img').getBoundingClientRect();
+    return {
+      x: Math.max(image.left, viewport.left, 0) + 30,
+      y: Math.max(image.top, viewport.top, 0) + 35,
+    };
+  });
+  await page.mouse.move(drag.x, drag.y);
+  await page.mouse.down();
+  await page.mouse.move(drag.x + 44, drag.y + 24, { steps: 6 });
+  await page.mouse.up();
+  assert.equal(await xField.inputValue(), '30');
+  assert.equal(await yField.inputValue(), '24');
+  await shownPlan.tap({ position: planSize });
+  assert.ok(Math.abs(Number(await xField.inputValue()) - 72) < 2);
+  assert.ok(Math.abs(Number(await yField.inputValue()) - 18) < 2);
+  assert.deepEqual(await actualPlacement(), [30, 24]);
+  await button('Cancel pin edit').tap();
+
+  await page.reload();
+  await westPin.waitFor();
+  assert.deepEqual(await actualPlacement(), [30, 24]);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await chooseImage(png);
+  await viewPlan.getByRole('radio', { name: /Keep placements/ }).check();
+  await replacePlan.click();
+  await viewPlan.waitFor({ state: 'hidden' });
+  await westPin.waitFor();
+  assert.deepEqual(await actualPlacement(), [30, 24]);
+  await page.reload();
+  await westPin.waitFor();
+  assert.deepEqual(await actualPlacement(), [30, 24]);
+  await chooseImage(rotated, 'fixture.jpg');
+  await viewPlan.getByRole('radio', { name: /Clear placements/ }).check();
+  await replacePlan.click();
+  await viewPlan.waitFor({ state: 'hidden' });
+  await page.reload();
+  await button('Place pin: West wall').waitFor();
+  assert.equal(await westPin.count(), 0);
+  assert.deepEqual(await devices.locator('article').evaluateAll(rows => rows.map(row => row.id)), sourceIds);
+  await button('Download partial directory backup').waitFor();
 
   await page.evaluate(() => {
     Object.defineProperty(window, 'indexedDB', { get() { throw new Error('Storage denied'); } });

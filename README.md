@@ -6,8 +6,7 @@ A home circuit directory that answers **“Which breaker serves this?”** and
 **“What else is on that circuit?”**
 
 **Status:** Local directory prototype. Use fictional data only. There is no
-automatic sync or hosted service. Device pins and circuit overlays are
-planned in the [MVP roadmap](docs/mvp-plan.md).
+automatic sync or hosted service. Circuit overlays are planned in the [MVP roadmap](docs/mvp-plan.md).
 
 ## Try it locally
 
@@ -49,9 +48,17 @@ Images must be at most 8 MiB, 4,096 pixels on each side and 8 megapixels
 total. The browser applies the file orientation and stores re-encoded pixels,
 not the original image metadata. The plan is optional; it never prevents
 using the directory. For replacements, compare the current and new images
-before explicitly choosing how to handle placements. This version has no
-pins; either choice preserves every device row. A failed or canceled
-replacement leaves the previous image in place.
+before explicitly choosing how to handle placements. Keeping positions
+uses the same relative image coordinates; clearing removes only pin
+positions, not devices. Failed or canceled replacement leaves the previous
+image and pins in place.
+
+Use the map's **Placed on plan** and **Not on plan** lists to inspect, add or
+edit devices without using the image. Select **Place pin** or **Move pin** to
+edit a location deliberately. Tap the image to preview a location, or enter
+horizontal and vertical percentages. Save to apply it. Touch scrolling or
+arrow keys pan the focused map; zooming and resizing do not move stored
+pins. Moving a device to a different floor clears its old location.
 
 A directory backup omits the image and is marked partial; the app blocks a
 directory restore that would replace a workspace with a stored plan. Keep
