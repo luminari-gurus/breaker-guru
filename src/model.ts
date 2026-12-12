@@ -6,6 +6,15 @@ export const groundFloor = { id: 'ground', name: 'Ground floor' };
 export const deviceKinds = ['Outlet', 'Light', 'Switch', 'Hardwired equipment', 'Other'] as const;
 
 export type DeviceKind = typeof deviceKinds[number];
+export const wiringRoles = ['Single-pole', '3-way', '4-way', 'Other'] as const;
+export const controlStyles = ['Toggle', 'Rocker', 'Dimmer', 'Smart', 'Other'] as const;
+export const canBeControlled = (kind: DeviceKind) =>
+  kind === 'Light' || kind === 'Outlet' || kind === 'Hardwired equipment';
+export type SwitchDetails = {
+  role: typeof wiringRoles[number] | null;
+  style: typeof controlStyles[number] | null;
+  targets: string[];
+};
 export type Confidence = 'inferred' | 'verified';
 export type Floor = { id: string; name: string; plan?: FloorPlan };
 export type Room = { id: string; floorId: string; name: string };
@@ -25,6 +34,7 @@ export type Point = {
   name: string;
   kind: DeviceKind;
   placement?: Placement;
+  switchDetails?: SwitchDetails;
   assignment: { breakerId: string; confidence: Confidence; evidence: string | null } | null;
 };
 
@@ -68,6 +78,7 @@ export function validate(value: unknown): asserts value is Directory {
   const floorIds = new Set(data.floors.map(floor => floor.id));
   const plans = new Set(data.floors.filter(floor => floor.plan).map(floor => floor.id));
   const roomById = new Map(data.rooms.map(room => [room.id, room]));
+  const pointById = new Map(data.points.map(point => [point.id, point]));
   const breakerIds = new Set(data.breakers.map(breaker => breaker.id));
   const positions = new Set<string>();
   for (const breaker of data.breakers) {
@@ -98,6 +109,21 @@ export function validate(value: unknown): asserts value is Directory {
     if (!deviceKinds.includes(point.kind)) throw new Error('Unknown device type.');
     if (Object.hasOwn(point, 'placement') && (!plans.has(point.floorId) || !validPlacement(point.placement))) {
       throw new Error('Device placement must be within its floor-plan image.');
+    }
+    if (Object.hasOwn(point, 'switchDetails')) {
+      const details = point.switchDetails;
+      if (point.kind !== 'Switch' || !details ||
+          (details.role !== null && !wiringRoles.includes(details.role)) ||
+          (details.style !== null && !controlStyles.includes(details.style)) ||
+          !Array.isArray(details.targets) || new Set(details.targets).size !== details.targets.length) {
+        throw new Error('Invalid switch controls or duplicate links.');
+      }
+      for (const targetId of details.targets) {
+        const target = pointById.get(targetId);
+        if (!target || !canBeControlled(target.kind)) {
+          throw new Error('Switch links must point to existing lights, outlets, or hardwired equipment. Remove an existing control link before changing a device to another type.');
+        }
+      }
     }
     if (point.assignment !== null) {
       if (!point.assignment || !breakerIds.has(point.assignment.breakerId)) throw new Error('Unknown breaker.');
@@ -165,9 +191,13 @@ export function applyEdit(directory: Directory, edit: Edit): Directory {
     case 'point': {
       const previous = directory.points.find(point => point.id === edit.id);
       const unchanged = previous?.assignment?.breakerId === edit.breakerId;
+      if (previous?.switchDetails && edit.kind !== 'Switch') {
+        throw new Error('Clear its switch role, style, and controlled devices before changing its device type.');
+      }
       next.points = replace(directory.points, edit.id, {
         id, name, floorId: edit.floorId, roomId: edit.roomId, kind: edit.kind,
         ...(previous?.floorId === edit.floorId && previous.placement ? { placement: previous.placement } : {}),
+        ...(previous?.switchDetails ? { switchDetails: previous.switchDetails } : {}),
         assignment: edit.breakerId === null ? null : {
           breakerId: edit.breakerId,
           confidence: unchanged ? edit.confidence : 'inferred',

@@ -4,6 +4,7 @@ import { applyEdit, emptyDirectory, migrateLegacy, setFloorPlan, setPlacement, v
 import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dist/plan-format.js';
 import { percentPosition, pointOnImage } from '../dist/placement.js';
 import { circuitView, resolveSelection } from '../dist/circuits.js';
+import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls } from '../dist/switches.js';
 import { query } from '../dist/query.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
 import { bulkAssign, deleteBreaker, previewBulk, previewDeleteBreaker } from '../dist/operations.js';
@@ -372,4 +373,86 @@ test('shared coverage distinguishes matching pins from total links, including of
   assert.equal(resolveSelection(next, { kind: 'device', id: low.id }).breaker, undefined);
   assert.equal(circuitView(next, { kind: 'breaker', id: bulk.id }, filters, 'ground').floor.placed, 0);
   assert.equal(resolveSelection(next, { kind: 'breaker', id: 'missing' }).breaker, undefined);
+});
+
+
+function switchFixture() {
+  let { directory, low, high, keep } = bulkFixture();
+  directory = applyEdit(directory, { ...point, id: high.id, name: high.name, kind: 'Light',
+    floorId: high.floorId, breakerId: keep.id });
+  directory = applyEdit(directory, { ...point, id: high.id, name: high.name, kind: 'Light',
+    floorId: high.floorId, breakerId: keep.id, confidence: 'verified', evidence: 'Independent record' });
+  directory = applyEdit(directory, { ...point, kind: 'Hardwired equipment', name: 'Hood' });
+  const equipment = directory.points.at(-1);
+  directory = applyEdit(directory, { ...point, kind: 'Other', name: 'Unknown fixture' });
+  const other = directory.points.at(-1);
+  directory = applyEdit(directory, { ...point, kind: 'Switch', name: 'North switch' });
+  const north = directory.points.at(-1);
+  directory = applyEdit(directory, { ...point, kind: 'Switch', name: 'South switch', floorId: high.floorId });
+  const south = directory.points.at(-1);
+  return { directory, low, high, equipment, other, north, south, keep };
+}
+
+test('a many-to-many control graph is independent of assignments, wiring role and visible control style', () => {
+  const { directory, low, high, equipment, north, south, keep } = switchFixture();
+  const expected = new Map(directory.points.map(p => [p.id, p.assignment]));
+  let mapped = setSwitchControls(directory, north.id, { role: '3-way', style: null,
+    targets: [low.id, high.id, equipment.id] });
+  mapped = setSwitchControls(mapped, south.id, { role: null, style: 'Dimmer', targets: [high.id] });
+  assert.deepEqual(controlLinks(mapped, north.id).controls.map(device => device.id).sort(),
+    [low.id, high.id, equipment.id].sort());
+  assert.deepEqual(controlLinks(mapped, high.id).controlledBy.map(device => device.id), [north.id, south.id]);
+  assert.equal(mapped.points.find(p => p.id === north.id).switchDetails.style, null);
+  assert.equal(mapped.points.find(p => p.id === south.id).switchDetails.role, null);
+  assert.deepEqual(new Map(mapped.points.map(p => [p.id, p.assignment])), expected);
+  assert.deepEqual(mapped.points.find(p => p.id === high.id).assignment,
+    { breakerId: keep.id, confidence: 'verified', evidence: 'Independent record' });
+  assert.equal(mapped.points.find(p => p.id === low.id).assignment, null);
+  const renamed = applyEdit(mapped, { ...point, id: north.id, name: 'Renamed', kind: 'Switch' });
+  assert.deepEqual(renamed.points.find(p => p.id === north.id).switchDetails,
+    mapped.points.find(p => p.id === north.id).switchDetails);
+});
+
+test('control graph rejects unsupported, missing, duplicate and self targets and cannot silently lose them on type edit', () => {
+  const { directory, low, high, other, north, south } = switchFixture();
+  for (const targets of [[north.id], [south.id], ['missing'], [other.id], [low.id, low.id]]) {
+    assert.throws(() => setSwitchControls(directory, north.id, { role: null, style: null, targets }));
+  }
+  assert.throws(() => setSwitchControls(directory, high.id, { role: '4-way', style: 'Smart', targets: [low.id] }), /existing switch/);
+  assert.throws(() => setSwitchControls(directory, north.id, { role: 'Dimmer', style: '4-way', targets: [] }), /Invalid switch/);
+  const mapped = setSwitchControls(directory, north.id, { role: 'Other', style: null, targets: [low.id] });
+  assert.throws(() => applyEdit(mapped, { ...point, id: low.id, kind: 'Other' }), /Remove an existing control link/);
+  assert.throws(() => applyEdit(mapped, { ...point, id: north.id, kind: 'Other' }), /Clear its switch/);
+  const cleared = setSwitchControls(mapped, north.id, { role: null, style: null, targets: [] });
+  assert.equal(Object.hasOwn(cleared.points.find(p => p.id === north.id), 'switchDetails'), false);
+  assert.doesNotThrow(() => applyEdit(cleared, { ...point, id: north.id, kind: 'Other' }));
+});
+
+test('delete preview is pure; confirmation removes only that switch and links with no impact on other records', () => {
+  const { directory, low, high, north, south } = switchFixture();
+  let mapped = setSwitchControls(directory, north.id, { role: null, style: null, targets: [low.id, high.id] });
+  mapped = setSwitchControls(mapped, south.id, { role: null, style: null, targets: [high.id] });
+  const snapshot = structuredClone(mapped);
+  assert.equal(previewDeleteSwitch(mapped, north.id).controls.length, 2);
+  assert.deepEqual(mapped, snapshot);
+  const deleted = deleteSwitch(mapped, north.id);
+  assert.deepEqual(deleted.points, snapshot.points.filter(p => p.id !== north.id));
+  assert.deepEqual(controlLinks(deleted, high.id).controlledBy.map(p => p.id), [south.id]);
+  assert.throws(() => deleteSwitch(deleted, low.id), /existing switch/);
+  assert.throws(() => deleteSwitch(deleted, north.id), /existing switch/);
+});
+
+test('record-only backup keeps old switch rows but flags and guards newer switch settings or links', () => {
+  const { directory, low, north } = switchFixture();
+  const legacy = exportBackup(directory);
+  assert.equal(legacy.partial, false);
+  assert.equal(decodeBackup(legacy.text).records.points.find(p => p.id === north.id).kind, 'Switch');
+  for (const data of [{ role: '4-way', style: null, targets: [] },
+    { role: null, style: null, targets: [low.id] }]) {
+    const mapped = setSwitchControls(directory, north.id, data);
+    const partial = exportBackup(mapped);
+    assert.equal(partial.partial, true);
+    assert.equal(partial.text.includes('switchDetails'), false);
+    assert.throws(() => replacementFromBackup(mapped, decodeBackup(legacy.text)), /cannot replace/);
+  }
 });

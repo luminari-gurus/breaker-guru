@@ -251,5 +251,25 @@
         </div>
       </form>
     </dialog>
+    <dialog id="switch-editor" aria-labelledby="switch-title" aria-describedby="switch-explanation">
+      <form>
+        <h2 id="switch-title" tabindex="-1" autofocus></h2>
+        <p id="switch-explanation">Record how this switch operates and which devices it controls. This does not change any breaker assignment or verify a circuit.</p>
+        <fieldset id="switch-fields">
+          <label>Wiring role (optional) <select id="switch-role"></select></label>
+          <label>Control style (optional) <select id="switch-style"></select></label>
+          <fieldset id="switch-targets">
+            <legend>Controlled devices</legend>
+            <p>Choose existing lights, outlets, or hardwired equipment.</p>
+            <div id="switch-target-list"></div>
+          </fieldset>
+        </fieldset>
+        <p id="switch-error" role="alert"></p>
+        <div class="actions">
+          <button type="button" class="secondary" id="switch-cancel">Cancel</button>
+          <button type="submit" id="switch-save">Save switch controls</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

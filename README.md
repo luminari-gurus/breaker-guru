@@ -71,6 +71,21 @@ A directory backup omits the image and is marked partial; the app blocks a
 directory restore that would replace a workspace with a stored plan. Keep
 examples fictional until an image-inclusive backup is available.
 
+## Switch controls
+
+Create a **Switch** device and choose **Manage switch controls** in its
+details. Wiring role (such as 3-way) and control style (such as dimmer)
+are independent and can both be unknown. A switch can control multiple
+lights, outlets, or hardwired devices, and a device can list several
+controlling switches. These relationships do not imply or change the
+devices' breaker assignments or verification. Deleting a switch removes
+only that switch and its links, not the devices it controlled.
+
+The portable directory format does not yet carry switch roles, styles,
+or links. If any are recorded, export is marked partial and directory-only
+restore cannot replace that workspace. Use fictional examples until full
+backup is available.
+
 ## Directory backup
 
 **Download directory backup** saves a local JSON file with the directory
@@ -82,7 +97,7 @@ replace the contents, not merge them. Keep a copy of the destination's backup
 first if you want to retain it.
 
 The portable format has its own version, independent of the IndexedDB schema.
-It carries directory rows only, not floor plans or photos, and accepts files up
+It carries directory rows only, not floor plans, photos, or switch controls, and accepts files up
 to 1 MB. Records outside that format are flagged as incomplete on download;
 replacement is refused if it could discard non-directory data. Any future
 feature adding data outside the directory needs to preserve this guard and
