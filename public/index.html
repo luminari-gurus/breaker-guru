@@ -37,7 +37,10 @@
         <section id="panel-view" aria-labelledby="breaker-title">
           <div class="section-head">
             <div><small>Main panel</small><h2 id="breaker-title">Breakers</h2></div>
-            <button id="add-breaker" disabled>Add breaker</button>
+            <div class="inline">
+              <button id="add-breaker" disabled>Add breaker</button>
+              <button type="button" id="open-print-preview" class="secondary" disabled>Preview panel print</button>
+            </div>
           </div>
           <div id="breakers"></div>
         </section>
@@ -271,5 +274,15 @@
         </div>
       </form>
     </dialog>
+    <dialog id="panel-print-preview" aria-labelledby="panel-print-title" aria-describedby="panel-print-note">
+      <h2 id="panel-print-title" tabindex="-1" autofocus>Panel print preview</h2>
+      <p id="panel-print-note">The printout includes the recorded labels and device areas below. Review them before sharing. Floor plans, photos, evidence notes and other workspace details are omitted.</p>
+      <div id="panel-preview-content" class="panel-sheet"></div>
+      <div class="actions">
+        <button type="button" class="secondary" id="panel-print-cancel">Close preview</button>
+        <button type="button" id="panel-print-action">Print or save as PDF</button>
+      </div>
+    </dialog>
+    <div id="panel-print-output" class="panel-sheet" hidden></div>
   </body>
 </html>

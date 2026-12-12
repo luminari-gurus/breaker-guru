@@ -5,6 +5,7 @@ import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dis
 import { percentPosition, pointOnImage } from '../dist/placement.js';
 import { circuitView, resolveSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls } from '../dist/switches.js';
+import { panelPrintProjection } from '../dist/panel-print.js';
 import { query } from '../dist/query.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
 import { bulkAssign, deleteBreaker, previewBulk, previewDeleteBreaker } from '../dist/operations.js';
@@ -455,4 +456,46 @@ test('record-only backup keeps old switch rows but flags and guards newer switch
     assert.equal(partial.text.includes('switchDetails'), false);
     assert.throws(() => replacementFromBackup(mapped, decodeBackup(legacy.text)), /cannot replace/);
   }
+});
+
+
+test('panel print projection orders slots naturally and only includes recorded breaker and device details', () => {
+  let { directory, low, high, north, keep } = switchFixture();
+  directory = applyEdit(directory, { type: 'room', name: 'Hall', floorId: high.floorId });
+  directory = applyEdit(directory, {
+    ...point, id: high.id, name: 'Hall light', kind: 'Light', floorId: high.floorId,
+    roomId: directory.rooms[0].id, breakerId: keep.id, confidence: 'verified', evidence: 'PRIVATE-EVIDENCE',
+  });
+  directory = applyEdit(directory, { ...point, id: low.id, name: 'Low outlet', breakerId: keep.id });
+  directory = applyEdit(directory, { ...breaker, positions: ['12', '11'], name: 'Spare', amps: 20 });
+  directory = setSwitchControls(directory, north.id, { role: 'Single-pole', style: 'Toggle', targets: [low.id] });
+  directory = setFloorPlan(directory, 'ground', {
+    blob: new Blob(['PRIVATE-PLAN'], { type: 'image/png' }), width: 20, height: 20,
+  }, null);
+  directory = setPlacement(directory, low.id, { x: 0.5, y: 0.8 });
+  const before = { ...directory, homeAddress: 'PRIVATE-HOME-ID' };
+  const result = panelPrintProjection(before);
+  assert.deepEqual(Object.keys(result), ['panel', 'breakers', 'unassigned', 'inferred']);
+  assert.equal(result.panel, 'Main panel');
+  assert.deepEqual(result.breakers.map(row => row.positions), [['2', '4'], ['10'], ['11', '12']]);
+  assert.equal(result.breakers[0].amps, null);
+  assert.equal(result.breakers[2].amps, 20);
+  assert.deepEqual(Object.keys(result.breakers[1]), ['positions', 'label', 'panelLabel', 'amps', 'poles', 'devices']);
+  assert.deepEqual(result.breakers[1].devices.map(({ name, floor, room, confidence }) => [name, floor, room, confidence]),
+    [['Leave this', 'Ground floor', null, 'Verified'], ['Low outlet', 'Ground floor', null, 'Inferred'],
+      ['Hall light', 'Upstairs', 'Hall', 'Verified']]);
+  assert.deepEqual(Object.keys(result.breakers[1].devices[0]), ['name', 'kind', 'floor', 'room', 'confidence']);
+  assert.equal(result.unassigned, before.points.length - 3);
+  assert.equal(result.inferred, 1);
+  const serialized = JSON.stringify(result);
+  for (const absent of [
+    'PRIVATE-EVIDENCE', 'Independent record', 'PRIVATE-PLAN', 'PRIVATE-HOME-ID', 'North switch', 'Single-pole',
+    'revision', 'breakerId', 'roomId', 'placement', 'switchDetails',
+  ]) assert.equal(serialized.includes(absent), false, absent);
+});
+
+test('an empty print directory does not claim live electrical status or invent breakers', () => {
+  assert.deepEqual(panelPrintProjection(emptyDirectory()), {
+    panel: 'Main panel', breakers: [], unassigned: 0, inferred: 0,
+  });
 });

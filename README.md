@@ -86,6 +86,18 @@ or links. If any are recorded, export is marked partial and directory-only
 restore cannot replace that workspace. Use fictional examples until full
 backup is available.
 
+## Print a panel directory
+
+Choose **Preview panel print** in the Breakers panel. Review the labels and
+areas before choosing **Print or save as PDF**. The printout shows breakers in
+panel position order, with ratings (or recorded gaps), device names and
+areas, and inferred versus verified links. Unassigned devices are counted
+without listing their names. Photos, floor plans, placement data, switch
+links, evidence notes, and unrelated workspace details are not included.
+Avoid putting private details in the labels you intend to print. Printing
+the ordinary app without an open preview does not print any workspace
+records. The sheet is not an indication of live power or electrical safety.
+
 ## Directory backup
 
 **Download directory backup** saves a local JSON file with the directory
