@@ -336,6 +336,127 @@ test('local directory persists, protects edits, and hands off records between is
   await blocked.getByText(/This is a partial backup/).waitFor();
   assert.equal(await blocked.getByRole('button', { name: 'Replace directory' }).isDisabled(), true);
 
+  // Generate two abstract test images locally. JPEG also carries a synthetic
+  // EXIF orientation so the saved image must turn pixels and discard metadata.
+  const encodedImage = async (mime, width, height) => Buffer.from(await page.evaluate(
+    async ({ mime, width, height }) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#144667';
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = '#65e5f0';
+      ctx.fillRect(4, 4, width / 3, height / 3);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, mime, 0.94));
+      return [...new Uint8Array(await blob.arrayBuffer())];
+    }, { mime, width, height },
+  ));
+  const png = await encodedImage('image/png', 96, 60);
+  const jpeg = await encodedImage('image/jpeg', 80, 48);
+  const exif = Buffer.from('ffe1002245786966000049492a0008000000010012010300010000000600000000000000', 'hex');
+  const rotated = Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]);
+  const chooseImage = (buffer, name = 'fictional.png') => page.locator('#plan-file')
+    .setInputFiles({ name, mimeType: 'application/octet-stream', buffer });
+  const viewPlan = page.locator('#plan-preview');
+  const shownPlan = page.getByRole('img', { name: 'Floor plan for Ground floor' });
+
+  await page.getByText(/No floor-plan image/).waitFor();
+  await chooseImage(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'));
+  await page.getByText(/Not saved.*SVG and PDF are not supported/).waitFor();
+  await chooseImage(Buffer.alloc(8 * 1024 * 1024 + 1));
+  await page.getByText(/Not saved.*8 MiB/).waitFor();
+  const declaredLarge = Buffer.from(png);
+  declaredLarge.writeUInt32BE(4096, 16);
+  declaredLarge.writeUInt32BE(4096, 20);
+  await chooseImage(declaredLarge);
+  await page.getByText(/Not saved.*8 megapixels/).waitFor();
+  await chooseImage(png.subarray(0, 33));
+  await page.getByText(/Not saved.*Could not decode/).waitFor();
+
+  await page.evaluate(() => {
+    window.revokedPlans = [];
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL = url => { window.revokedPlans.push(url); revoke(url); };
+  });
+  await chooseImage(png);
+  await viewPlan.getByRole('heading', { name: 'Add floor plan: Ground floor' }).waitFor();
+  const draftImage = viewPlan.getByRole('img', { name: 'Candidate floor-plan image' });
+  assert.equal(await draftImage.evaluate(async img => { await img.decode(); return img.naturalWidth; }), 96);
+  const previewUrl = await draftImage.getAttribute('src');
+  await viewPlan.getByRole('button', { name: 'Save floor plan' }).click();
+  await viewPlan.waitFor({ state: 'hidden' });
+  await page.waitForFunction(url => window.revokedPlans.includes(url), previewUrl);
+  const firstSavedURL = await shownPlan.getAttribute('src');
+  await combobox('View floor plan').selectOption({ label: 'Upstairs' });
+  await page.getByText(/No floor-plan image/).waitFor();
+  assert.equal(await page.evaluate(url => window.revokedPlans.includes(url), firstSavedURL), true);
+  await combobox('View floor plan').selectOption({ label: 'Ground floor' });
+
+  await chooseImage(rotated, 'fixture.jpg');
+  await viewPlan.getByRole('heading', { name: 'Replace floor plan: Ground floor' }).waitFor();
+  await viewPlan.getByText('Current · 96 × 60 px').waitFor();
+  await viewPlan.getByText('New · 48 × 80 px').waitFor();
+  const replacePlan = viewPlan.getByRole('button', { name: 'Replace floor plan' });
+  assert.equal(await replacePlan.isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await viewPlan.waitFor({ state: 'hidden' });
+  assert.equal(await shownPlan.evaluate(img => img.naturalWidth), 96);
+
+  await chooseImage(rotated, 'fixture.jpg');
+  await viewPlan.getByRole('radio', { name: /Keep placements/ }).check();
+  await stale.reload();
+  await button('Edit breaker: 2, 4 · Study', stale).click();
+  await stale.getByLabel('Existing panel label (optional)').fill('Persisted while preview was open');
+  await button('Save', stale).click();
+  await stale.getByRole('dialog').waitFor({ state: 'hidden' });
+  await replacePlan.click();
+  await viewPlan.getByText(/Not saved.*changed in another tab/).waitFor();
+  assert.equal(await replacePlan.isDisabled(), true);
+  await page.reload();
+  assert.equal(await shownPlan.evaluate(async img => { await img.decode(); return img.naturalWidth; }), 96);
+
+  await chooseImage(rotated, 'fixture.jpg');
+  await viewPlan.getByRole('radio', { name: /Clear placements/ }).check();
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'indexedDB', { get() { throw new Error('Storage denied'); } });
+  });
+  await replacePlan.click();
+  await viewPlan.getByText(/Not saved.*current floor plan and directory are unchanged/).waitFor();
+  await page.reload();
+  assert.equal(await shownPlan.evaluate(async img => { await img.decode(); return img.naturalWidth; }), 96);
+
+  await chooseImage(rotated, 'fixture.jpg');
+  await viewPlan.getByRole('radio', { name: /Keep placements/ }).check();
+  await replacePlan.click();
+  await viewPlan.waitFor({ state: 'hidden' });
+  await page.reload();
+  assert.deepEqual(await shownPlan.evaluate(async img => { await img.decode(); return [img.naturalWidth, img.naturalHeight]; }), [48, 80]);
+  const stored = await page.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('breaker-guru');
+    request.onsuccess = () => {
+      const db = request.result;
+      const get = db.transaction('workspaces').objectStore('workspaces').get('sample');
+      get.onsuccess = async () => {
+        db.close();
+        const blob = get.result.floors.find(floor => floor.id === 'ground').plan.blob;
+        resolve({ bytes: [...new Uint8Array(await blob.arrayBuffer())], type: blob.type });
+      };
+      get.onerror = () => reject(get.error);
+    };
+    request.onerror = () => reject(request.error);
+  }));
+  assert.equal(stored.type, 'image/jpeg');
+  assert.equal(Buffer.from(stored.bytes).includes(Buffer.from('Exif\u0000\u0000')), false);
+  assert.deepEqual(await devices.locator('article').evaluateAll(rows => rows.map(row => row.id)), sourceIds);
+  await button('Download partial directory backup').waitFor();
+  await pickFile(page);
+  const planRestore = page.getByRole('dialog', { name: 'Replace this directory?' });
+  await planRestore.getByText(/Restore is blocked.*cannot replace/).waitFor();
+  assert.equal(await planRestore.getByRole('button', { name: 'Replace directory' }).isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await planRestore.waitFor({ state: 'hidden' });
+
   await page.evaluate(() => {
     Object.defineProperty(window, 'indexedDB', { get() { throw new Error('Storage denied'); } });
   });

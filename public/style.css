@@ -150,3 +150,18 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #restore-preview { max-height: calc(100% - 2rem); overflow: auto; }
 #restore-description, #restore-partial, #restore-error { margin-top: .75rem; }
 #restore-error { color: #a12c16; font-weight: 600; }
+
+
+#floor-plans { margin-top: 1.25rem; }
+.plan-content { padding: 1rem 1.25rem; display: grid; gap: .65rem; }
+.plan-content label { margin: 0; max-width: 22rem; }
+#saved-plan { max-width: 100%; height: auto; max-height: 28rem; object-fit: contain; justify-self: start; }
+#plan-preview { width: min(44rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); overflow: auto; }
+.plan-comparison { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: .7rem; }
+.plan-comparison figure {
+  margin: 0; flex: 1 1 12rem; min-width: 0; min-height: 5rem; overflow-wrap: anywhere;
+}
+.plan-comparison img { width: 100%; height: 12rem; object-fit: contain; object-position: top left; }
+.plan-comparison figcaption { font-size: .9rem; font-weight: 650; }
+#plan-error { color: #a12c16; font-weight: 600; }
+#plan-policy legend { font-weight: 700; }

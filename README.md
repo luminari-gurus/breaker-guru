@@ -6,7 +6,7 @@ A home circuit directory that answers **“Which breaker serves this?”** and
 **“What else is on that circuit?”**
 
 **Status:** Local directory prototype. Use fictional data only. There is no
-automatic sync or hosted service. Floor-plan views are
+automatic sync or hosted service. Device pins and circuit overlays are
 planned in the [MVP roadmap](docs/mvp-plan.md).
 
 ## Try it locally
@@ -41,6 +41,21 @@ existing positions and links remain intact. If you have older directory
 tabs open, close them and reload. If another tab saves first, reload
 before editing again to avoid overwriting newer changes. Unsaved drafts
 do not survive reload.
+
+## Floor-plan images
+
+Under **Floor plans**, choose a floor and then a fictional PNG or JPEG.
+Images must be at most 8 MiB, 4,096 pixels on each side and 8 megapixels
+total. The browser applies the file orientation and stores re-encoded pixels,
+not the original image metadata. The plan is optional; it never prevents
+using the directory. For replacements, compare the current and new images
+before explicitly choosing how to handle placements. This version has no
+pins; either choice preserves every device row. A failed or canceled
+replacement leaves the previous image in place.
+
+A directory backup omits the image and is marked partial; the app blocks a
+directory restore that would replace a workspace with a stored plan. Keep
+examples fictional until an image-inclusive backup is available.
 
 ## Directory backup
 

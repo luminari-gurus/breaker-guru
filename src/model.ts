@@ -1,10 +1,12 @@
+import { validateFloorPlan, type FloorPlan } from './plan-format.js';
+
 export const mainPanel = { id: 'main', name: 'Main panel' };
 export const groundFloor = { id: 'ground', name: 'Ground floor' };
 export const deviceKinds = ['Outlet', 'Light', 'Switch', 'Hardwired equipment', 'Other'] as const;
 
 export type DeviceKind = typeof deviceKinds[number];
 export type Confidence = 'inferred' | 'verified';
-export type Floor = { id: string; name: string };
+export type Floor = { id: string; name: string; plan?: FloorPlan };
 export type Room = { id: string; floorId: string; name: string };
 export type Breaker = {
   id: string;
@@ -60,6 +62,7 @@ export function validate(value: unknown): asserts value is Directory {
     if (!validText(record.name, 80)) throw new Error('Enter a name.');
     ids.add(record.id);
   }
+  for (const floor of data.floors) if (Object.hasOwn(floor, 'plan')) validateFloorPlan(floor.plan);
   const floorIds = new Set(data.floors.map(floor => floor.id));
   const roomById = new Map(data.rooms.map(room => [room.id, room]));
   const breakerIds = new Set(data.breakers.map(breaker => breaker.id));
@@ -136,9 +139,11 @@ export function applyEdit(directory: Directory, edit: Edit): Directory {
   const next = { ...directory, revision: crypto.randomUUID() };
 
   switch (edit.type) {
-    case 'floor':
-      next.floors = replace(directory.floors, edit.id, { id, name });
+    case 'floor': {
+      const existing = directory.floors.find(floor => floor.id === edit.id);
+      next.floors = replace(directory.floors, edit.id, { ...existing, id, name });
       break;
+    }
     case 'room': {
       const existing = directory.rooms.find(room => room.id === edit.id);
       if (existing && existing.floorId !== edit.floorId) throw new Error('A room cannot change floors.');
@@ -165,6 +170,30 @@ export function applyEdit(directory: Directory, edit: Edit): Directory {
       break;
     }
   }
+  validate(next);
+  return next;
+}
+
+export type ReplacementPolicy = 'keep' | 'clear';
+
+export function setFloorPlan(
+  directory: Directory, floorId: string, plan: FloorPlan, policy: ReplacementPolicy | null,
+): Directory {
+  const floor = directory.floors.find(record => record.id === floorId);
+  if (!floor) throw new Error('Choose an existing floor.');
+  if (floor.plan && policy !== 'keep' && policy !== 'clear') {
+    throw new Error('Choose how to handle placements for a replacement.');
+  }
+  // This slice has no placement data. When adding placements, implement both
+  // choices here in the same saved snapshot, never by deleting device rows.
+  // Until then refuse to replace a workspace containing newer placement data.
+  if (directory.points.some(point => point.floorId === floorId && Object.hasOwn(point, 'placement'))) {
+    throw new Error('This app version cannot safely update existing placements.');
+  }
+  const next: Directory = {
+    ...directory, revision: crypto.randomUUID(),
+    floors: replace(directory.floors, floorId, { ...floor, plan }),
+  };
   validate(next);
   return next;
 }
