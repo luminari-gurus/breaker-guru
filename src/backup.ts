@@ -26,10 +26,20 @@ export function exactKeys(value: unknown, keys: readonly string[]): boolean {
   return actual.length === keys.length && keys.every(key => Object.hasOwn(value, key));
 }
 
+// IndexedDB preserves enumerable own fields attached to arrays, while JSON
+// silently discards them. Require index-only dense arrays for lossless export
+// or for replacing the current snapshot with either supported format.
+export function indexedArrayOnly(rows: readonly unknown[]): boolean {
+  if (!Array.isArray(rows)) return false;
+  const keys = Object.keys(rows);
+  return rows.length === keys.length && keys.every((key, index) => key === String(index));
+}
+
 function exactRecords(records: Records): boolean {
-  return records.floors.every(record => exactKeys(record, floorKeys)) &&
+  return [records.floors, records.rooms, records.breakers, records.points].every(indexedArrayOnly) &&
+    records.floors.every(record => exactKeys(record, floorKeys)) &&
     records.rooms.every(record => exactKeys(record, roomKeys)) &&
-    records.breakers.every(record => exactKeys(record, breakerKeys)) &&
+    records.breakers.every(record => exactKeys(record, breakerKeys) && indexedArrayOnly(record.positions)) &&
     records.points.every(record =>
       exactKeys(record, pointKeys) &&
       (record.assignment === null || exactKeys(record.assignment, assignmentKeys)));

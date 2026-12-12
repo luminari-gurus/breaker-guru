@@ -574,3 +574,22 @@ test('unrecognized metadata in records, placements, images or switch links canno
     assert.throws(() => replacementFromWorkspace(mutated, data), /cannot safely handle/);
   }
 });
+
+
+test('nested array metadata survives structured cloning but is never treated as a complete directory backup', async () => {
+  const { directory } = bulkFixture();
+  const undiscovered = structuredClone(directory);
+  undiscovered.breakers[0].positions.futureSettings = { placementHint: 'not in this file format' };
+  const persisted = structuredClone(undiscovered);
+  assert.deepEqual(persisted.breakers[0].positions.futureSettings,
+    { placementHint: 'not in this file format' });
+  const projected = exportBackup(persisted);
+  assert.equal(projected.partial, true);
+  assert.equal(projected.text.includes('futureSettings'), false);
+  assert.throws(() => replacementFromBackup(persisted, decodeBackup(exportBackup(directory).text)), /cannot replace/);
+  assert.equal(hasUnsupportedWorkspaceData(persisted), true);
+  await assert.rejects(() => exportWorkspace(persisted), /cannot safely handle/);
+  const old = await decodePortableBackup(exportBackup(directory).text, fixtureImageDecoder);
+  assert.equal(old.kind, 'directory');
+  assert.deepEqual(old.backup.records.breakers[0].positions, directory.breakers[0].positions);
+});

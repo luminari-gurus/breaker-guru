@@ -835,9 +835,16 @@ test('local directory persists, protects edits, and hands off records between is
   const taggedJpeg = Buffer.concat([originalJpeg.subarray(0, 2), identityExif, originalJpeg.subarray(2)]);
   taggedPlan.data = taggedJpeg.toString('base64');
   taggedPlan.bytes = taggedJpeg.length;
+  await button('Move pin: Hall light', fullTarget).click();
+  const oldPinForm = fullTarget.locator('#placement-editor');
+  const oldX = fullTarget.locator('#pin-x');
+  await oldX.fill('93');
   await pickFile(fullTarget, Buffer.from(JSON.stringify(taggedWorkspace)));
   await replaceFull.click();
   await fullDialog.waitFor({ state: 'hidden' });
+  await oldPinForm.waitFor({ state: 'hidden' });
+  assert.equal(await oldX.inputValue(), '');
+  assert.equal(await fullTarget.locator('#placement-title').textContent(), 'Edit pin location');
   const normalizedDownloadReady = fullTarget.waitForEvent('download');
   await button('Download full workspace backup', fullTarget).click();
   const normalizedDownload = await normalizedDownloadReady;
@@ -854,6 +861,62 @@ test('local directory persists, protects edits, and hands off records between is
   const fullBlocked = extended.getByRole('dialog', { name: 'Replace this workspace?' });
   await fullBlocked.getByText(/cannot safely handle/).waitFor();
   assert.equal(await fullBlocked.getByRole('button', { name: 'Replace workspace' }).isDisabled(), true);
+
+  // Array own-properties survive IndexedDB but not JSON. Directory-only
+  // export/restore must identify that otherwise invisible future data too.
+  const nested = await (await browser.newContext()).newPage();
+  nested.setDefaultTimeout(5_000);
+  await seedSnapshot(nested, { schemaVersion: 2, revision: 'nested-0', ...records }, 2);
+  await pickFile(nested);
+  const nestedRestore = nested.getByRole('dialog', { name: 'Replace this directory?' });
+  const nestedConfirm = nestedRestore.getByRole('button', { name: 'Replace directory' });
+  await nestedRestore.waitFor();
+  assert.equal(await nestedConfirm.isEnabled(), true);
+  await nested.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('breaker-guru');
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('workspaces', 'readwrite');
+      const store = tx.objectStore('workspaces');
+      const read = store.get('sample');
+      read.onsuccess = () => {
+        const snapshot = read.result;
+        snapshot.breakers[0].positions.futureLayout = { projection: 'future fields' };
+        store.put(snapshot, 'sample');
+      };
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => reject(tx.error);
+    };
+    open.onerror = () => reject(open.error);
+  }));
+  // The file was previewed before the foreign field arrived. Its revision
+  // is deliberately unchanged, so the transactional shape guard must stop it.
+  await nestedConfirm.click();
+  await nestedRestore.getByText(/Restore is blocked.*cannot replace/).waitFor();
+  assert.equal(await nestedConfirm.isDisabled(), true);
+  await nested.reload();
+  const nestedReady = nested.waitForEvent('download');
+  await button('Download partial directory backup', nested).click();
+  const nestedDownload = await nestedReady;
+  const nestedText = await readFile(await nestedDownload.path(), 'utf8');
+  assert.equal(JSON.parse(nestedText).partial, true);
+  assert.doesNotMatch(nestedText, /futureLayout|future fields/);
+  await pickFile(nested);
+  await nestedRestore.getByText(/Restore is blocked.*cannot replace/).waitFor();
+  assert.equal(await nestedConfirm.isDisabled(), true);
+  await nested.reload();
+  const stillStored = await nested.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('breaker-guru');
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('workspaces');
+      const read = tx.objectStore('workspaces').get('sample');
+      tx.oncomplete = () => { db.close(); resolve(read.result.breakers[0].positions.futureLayout); };
+      tx.onabort = () => reject(tx.error);
+    };
+    open.onerror = () => reject(open.error);
+  }));
+  assert.deepEqual(stillStored, { projection: 'future fields' });
 
   // The stale preview and an actual denied write must both preserve images.
   const writer = await fullContext.newPage();
@@ -884,12 +947,16 @@ test('local directory persists, protects edits, and hands off records between is
   const erase = fullTarget.getByRole('dialog', { name: 'Delete local workspace?' });
   const beginErase = () => button('Delete local workspace', fullTarget).click();
   const eraseConfirm = erase.getByRole('button', { name: 'Delete workspace permanently' });
+  await button('Move pin: West wall', fullTarget).click();
+  await oldX.fill('83');
   await beginErase();
   await erase.getByRole('textbox', { name: 'Type DELETE to confirm' }).fill('delete');
   assert.equal(await eraseConfirm.isDisabled(), true);
   await fullTarget.keyboard.press('Escape');
   await erase.waitFor({ state: 'hidden' });
   assert.deepEqual(await dimensions(groundPlan), [48, 80]);
+  assert.equal(await oldPinForm.isVisible(), true);
+  assert.equal(await oldX.inputValue(), '83');
 
   await beginErase();
   await erase.getByRole('textbox', { name: 'Type DELETE to confirm' }).fill('DELETE');
@@ -898,14 +965,20 @@ test('local directory persists, protects edits, and hands off records between is
   });
   await eraseConfirm.click();
   await erase.getByText(/Not deleted.*Records and images are unchanged/).waitFor();
+  assert.equal(await oldX.inputValue(), '83');
   await fullTarget.reload();
   await fullTarget.getByText('Panel label: New local label').waitFor();
   assert.deepEqual(await dimensions(groundPlan), [48, 80]);
 
+  await button('Move pin: West wall', fullTarget).click();
+  await oldX.fill('91');
   await beginErase();
   await erase.getByRole('textbox', { name: 'Type DELETE to confirm' }).fill('DELETE');
   await eraseConfirm.click();
   await erase.waitFor({ state: 'hidden' });
+  await oldPinForm.waitFor({ state: 'hidden' });
+  assert.equal(await oldX.inputValue(), '');
+  assert.equal(await fullTarget.locator('#placement-title').textContent(), 'Edit pin location');
   await fullTarget.reload();
   await fullTarget.getByText('0 of 0 devices').waitFor();
   await fullTarget.getByText(/No floor-plan image/).waitFor();

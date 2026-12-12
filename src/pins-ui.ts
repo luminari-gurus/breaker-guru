@@ -339,5 +339,15 @@ export function setupPins(
     focusPlacement(id);
     status.textContent = 'Pin location saved in this browser.';
   };
-  return sync;
+  return {
+    sync,
+    resetWorkspace() {
+      stopEditing();
+      x.value = '';
+      y.value = '';
+      error.textContent = '';
+      status.textContent = '';
+      get('placement-title').textContent = 'Edit pin location';
+    },
+  };
 }

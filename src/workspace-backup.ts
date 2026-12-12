@@ -1,4 +1,4 @@
-import { decodeBackup, exactKeys, hasNonDirectoryData, type Backup } from './backup.js';
+import { decodeBackup, exactKeys, hasNonDirectoryData, indexedArrayOnly, type Backup } from './backup.js';
 import { validate, type Directory, type Floor } from './model.js';
 import { checkPlanDimensions, inspectPlanHeader, maxPlanStoredBytes, validateFloorPlan, type FloorPlan, type PlanMime } from './plan-format.js';
 
@@ -20,20 +20,15 @@ export class UnsupportedWorkspaceData extends Error {
   constructor() { super('This workspace contains data this version cannot safely handle. Open a version that supports it.'); }
 }
 
-const cleanArray = (rows: unknown[]) => {
-  const keys = Object.keys(rows);
-  return rows.length === keys.length && keys.every((key, index) => key === String(index));
-};
-
 export function hasUnsupportedWorkspaceData(directory: Directory): boolean {
   const { floors, rooms, breakers, points } = directory;
-  if (![floors, rooms, breakers, points].every(cleanArray) ||
+  if (![floors, rooms, breakers, points].every(indexedArrayOnly) ||
       floors.some(floor => floor.plan && !exactKeys(floor.plan, ['width', 'height', 'blob'])) ||
-      breakers.some(breaker => !cleanArray(breaker.positions)) ||
+      breakers.some(breaker => !indexedArrayOnly(breaker.positions)) ||
       points.some(point =>
         (point.placement && !exactKeys(point.placement, ['x', 'y'])) ||
         (point.switchDetails && (!exactKeys(point.switchDetails, ['role', 'style', 'targets']) ||
-          !cleanArray(point.switchDetails.targets))))) return true;
+          !indexedArrayOnly(point.switchDetails.targets))))) return true;
 
   // Reuse the strict legacy directory allowlist after peeling off every
   // supported full-format addition. Unknown fields must never be discarded.

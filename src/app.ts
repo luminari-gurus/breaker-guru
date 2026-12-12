@@ -633,6 +633,7 @@ const openSwitchEditor = setupSwitchEditor(() => directory, next => {
 });
 
 const syncBackup = setupBackup(() => directory, next => {
+  pinControls.resetWorkspace();
   directory = next;
   selected.clear();
   activeRecord = null;
@@ -642,7 +643,7 @@ const syncBackup = setupBackup(() => directory, next => {
   render();
 }, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !element<HTMLDialogElement>('#plan-preview').open);
 
-const syncPins = setupPins(() => directory, next => {
+const pinControls = setupPins(() => directory, next => {
   directory = next;
   render();
 }, (id, floorId) => edit('point', id, floorId),
@@ -655,6 +656,8 @@ const syncPins = setupPins(() => directory, next => {
   id => { planControls.showFloor(id); element('#plan-floor').focus(); },
   () => selectRecord(null),
 );
+
+const syncPins = pinControls.sync;
 
 const planControls = setupFloorPlans(() => directory, next => {
   directory = next;
