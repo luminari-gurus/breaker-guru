@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import test from 'node:test';
@@ -32,7 +32,33 @@ test('local directory persists, protects edits, and hands off records between is
   const url = 'http://127.0.0.1:' + server.address().port;
   const browser = await chromium.launch({ channel: 'chrome' });
   t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+  // Passive only: do not reroute requests or add service-worker, CORS or
+  // connection blocks that could mask the behavior of the shipped app.
+  const staticPaths = new Set(['/', '/fixture', ...(
+    await readdir('dist', { withFileTypes: true })
+  ).filter(entry => entry.isFile()).map(entry => '/' + entry.name)]);
+  let staticRequests = 0;
+  const unexpected = [];
+  const observedContext = async options => {
+    const observation = await browser.newContext(options);
+    observation.on('request', request => {
+      const target = new URL(request.url());
+      const method = request.method();
+      const noPayload = request.postData() === null;
+      if (target.protocol === 'blob:' && target.origin === url && method === 'GET' && noPayload) return;
+      if (target.origin === url && staticPaths.has(target.pathname) &&
+          method === 'GET' && !target.search && noPayload) {
+        staticRequests++;
+      } else {
+        // Never echo query strings, request bodies, or record names in logs.
+        unexpected.push({ type: request.resourceType(), method, sameOrigin: target.origin === url,
+          staticAsset: staticPaths.has(target.pathname), query: Boolean(target.search), payload: !noPayload });
+      }
+    });
+    observation.on('page', tab => tab.on('websocket', () => unexpected.push({ type: 'websocket' })));
+    return observation;
+  };
+  const context = await observedContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
   context.setDefaultTimeout(5_000);
   const page = await context.newPage();
   const button = (name, tab = page) => tab.getByRole('button', { name, exact: true });
@@ -86,8 +112,13 @@ test('local directory persists, protects edits, and hands off records between is
   await combobox('Floor').selectOption({ label: 'Upstairs' });
   await combobox('Room (optional)').selectOption({ label: 'Landing' });
   await combobox('Device type').selectOption({ label: 'Light' });
+  await submit();
+  const hallEntry = devices.locator('article').filter({ has: page.getByRole('heading', { name: 'Hall light', exact: true }) });
+  await hallEntry.getByText('Unassigned', { exact: true }).waitFor();
+  await button('Edit device: Hall light').click();
   await combobox('Breaker').selectOption({ label: '2 · Study' });
   await submit();
+  await hallEntry.getByText('Inferred', { exact: true }).waitFor();
   await button('Edit device: Hall light').click();
   await combobox('Confidence').selectOption('verified');
   await page.getByLabel('Evidence note (optional)').fill('Fictional observation');
@@ -230,7 +261,7 @@ test('local directory persists, protects edits, and hands off records between is
   const download = await downloadReady;
   assert.equal(download.suggestedFilename(), 'breaker-guru-directory.json');
   const buffer = await readFile(await download.path());
-  const targetContext = await browser.newContext({ viewport: { width: 360, height: 640 } });
+  const targetContext = await observedContext({ viewport: { width: 360, height: 640 } });
   const target = await targetContext.newPage();
   target.setDefaultTimeout(5_000);
   await target.goto(url);
@@ -394,7 +425,7 @@ test('local directory persists, protects edits, and hands off records between is
   await westDetails.getByText('None recorded.').waitFor();
 
   // A future data column must not be silently erased by a directory restore.
-  const extended = await (await browser.newContext()).newPage();
+  const extended = await (await observedContext()).newPage();
   extended.setDefaultTimeout(5_000);
   const records = JSON.parse(buffer).records;
   await seedSnapshot(extended, {
@@ -773,7 +804,7 @@ test('local directory persists, protects edits, and hands off records between is
 
   // Two independent profiles never share storage. A separate empty tab
   // is left holding a draft to also verify that deletion is not an ABA reset.
-  const fullContext = await browser.newContext({ viewport: { width: 360, height: 680 } });
+  const fullContext = await observedContext({ viewport: { width: 1280, height: 800 } });
   const fullTarget = await fullContext.newPage();
   const emptyTab = await fullContext.newPage();
   fullTarget.setDefaultTimeout(5_000);
@@ -864,7 +895,7 @@ test('local directory persists, protects edits, and hands off records between is
 
   // Array own-properties survive IndexedDB but not JSON. Directory-only
   // export/restore must identify that otherwise invisible future data too.
-  const nested = await (await browser.newContext()).newPage();
+  const nested = await (await observedContext()).newPage();
   nested.setDefaultTimeout(5_000);
   await seedSnapshot(nested, { schemaVersion: 2, revision: 'nested-0', ...records }, 2);
   await pickFile(nested);
@@ -1017,7 +1048,7 @@ test('local directory persists, protects edits, and hands off records between is
   assert.equal(await button('Add device').isDisabled(), true);
 
   // An overflowing preview opens at the decision heading, not at Delete.
-  const tallPage = await (await browser.newContext({ viewport: { width: 360, height: 640 } })).newPage();
+  const tallPage = await (await observedContext({ viewport: { width: 360, height: 640 } })).newPage();
   tallPage.setDefaultTimeout(5_000);
   await seedSnapshot(tallPage, { ...legacy, outlets: Array.from({ length: 30 }, (_, index) => ({
     id: 'long-' + index, name: 'Fixture ' + String(index + 1).padStart(2, '0'),
@@ -1053,7 +1084,7 @@ test('local directory persists, protects edits, and hands off records between is
   await longPreview.waitFor({ state: 'hidden' });
   await button('Delete breaker: 2 · Study', tallPage).waitFor();
 
-  const printPage = await (await browser.newContext({ viewport: { width: 360, height: 640 } })).newPage();
+  const printPage = await (await observedContext({ viewport: { width: 360, height: 640 } })).newPage();
   printPage.setDefaultTimeout(5_000);
   const printRows = Array.from({ length: 52 }, (_, index) => ({
     id: 'print-device-' + index, floorId: index ? 'print-upper-floor' : 'ground',
@@ -1129,7 +1160,7 @@ test('local directory persists, protects edits, and hands off records between is
   assert.equal(await paper.getByRole('table').count(), 0);
 
   const invalid = { ...legacy, outlets: [{ ...legacy.outlets[0], breakerId: 'missing' }] };
-  const invalidPage = await (await browser.newContext()).newPage();
+  const invalidPage = await (await observedContext()).newPage();
   invalidPage.setDefaultTimeout(5_000);
   await seedSnapshot(invalidPage, invalid);
   await invalidPage.getByText(/Cannot open local data/).waitFor();
@@ -1144,4 +1175,8 @@ test('local directory persists, protects edits, and hands off records between is
     open.onerror = () => reject(open.error);
   }));
   assert.deepEqual(unchanged, invalid);
+  assert.ok(staticRequests > 0, 'The observer must see actual app requests.');
+  assert.deepEqual(unexpected, [], 'No non-static, external, query-bearing, body-bearing, or WebSocket requests.');
+  console.log('Workspace pilot: Chrome ' + browser.version() + ', 360×740 touch → 1280×800 desktop; ' +
+    staticRequests + ' local static GET requests, zero unexpected network requests.');
 });

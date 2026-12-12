@@ -5,8 +5,10 @@
 A home circuit directory that answers **“Which breaker serves this?”** and
 **“What else is on that circuit?”**
 
-**Status:** Local directory prototype. Use fictional data only. There is no
-automatic sync or hosted service. See the [MVP roadmap](docs/mvp-plan.md).
+**Status:** The local MVP passed a fictional-data pilot. Use fictional data
+only; no real-house pilot or hosted service has been opened. Data does not
+sync between profiles or devices. See the [pilot receipt](docs/qa/fictional-mvp-pilot.md)
+and [MVP roadmap](docs/mvp-plan.md).
 
 ## Try it locally
 
@@ -121,9 +123,11 @@ when it cannot account for data from an unsupported workspace version.
 ## Verify
 
 - `npm test`: compile TypeScript and run model tests with Node's test runner.
-- `npm run test:browser`: build and run one synthetic entry-point check with
-  installed Google Chrome, an isolated browser context and an ephemeral
-  loopback server. No browser download is needed when Chrome is installed.
+- `npm run test:browser`: build and run the fictional pilot with installed
+  Google Chrome and an ephemeral loopback server. It verifies touch-width
+  entry, file transfer to a clean desktop context, printing, storage failure,
+  and passive network observation. No browser download is needed when
+  Chrome is installed.
 
 This repository is public. Use only fictional floor plans and panel data in
 issues, screenshots, demos, and tests. Breaker Guru is a record of observations,
