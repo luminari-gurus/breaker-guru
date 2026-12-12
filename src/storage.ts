@@ -1,5 +1,7 @@
 import { emptyDirectory, migrateLegacy, validate, type Directory } from './model.js';
 
+import { replacementFromBackup, type Backup } from './backup.js';
+
 const storeName = 'workspaces';
 const key = 'sample';
 
@@ -40,7 +42,8 @@ function open(): Promise<IDBDatabase> {
 
 // One atomic snapshot keeps outlet and breaker references together. Compare
 // revisions inside the write transaction so stale tabs cannot erase newer edits.
-async function transact(write?: { expected: string | null; next: Directory }): Promise<Directory> {
+type Write = { expected: string | null } & ({ next: Directory } | { backup: Backup });
+async function transact(write?: Write): Promise<Directory> {
   const db = await open();
   try {
     return await new Promise<Directory>((resolve, reject) => {
@@ -57,9 +60,10 @@ async function transact(write?: { expected: string | null; next: Directory }): P
           result = current;
           if (write) {
             if (current.revision !== write.expected) throw new StaleEdit();
-            validate(write.next);
-            store.put(write.next, key);
-            result = write.next;
+            const next = 'backup' in write ? replacementFromBackup(current, write.backup) : write.next;
+            validate(next);
+            store.put(next, key);
+            result = next;
           }
         } catch (error) {
           tx.abort();
@@ -75,3 +79,6 @@ async function transact(write?: { expected: string | null; next: Directory }): P
 export const load = () => transact();
 export const save = (previous: Directory, next: Directory) =>
   transact({ expected: previous.revision, next });
+
+export const restore = (previous: Directory, backup: Backup) =>
+  transact({ expected: previous.revision, backup });

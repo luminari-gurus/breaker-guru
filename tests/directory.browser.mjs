@@ -12,7 +12,7 @@ const legacy = { revision: 'legacy',
 
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png' };
 
-test('directory: migrate, link and preview cross-floor edits, and preserve data on reload', async t => {
+test('local directory persists, protects edits, and hands off records between isolated browsers', async t => {
   const server = createServer(async (req, res) => {
     if (req.url === '/fixture') return res.end('Fixture origin');
     const path = req.url === '/' ? '/index.html' : req.url;
@@ -40,17 +40,17 @@ test('directory: migrate, link and preview cross-floor edits, and preserve data 
     await button('Save').click();
     await page.getByRole('dialog').waitFor({ state: 'hidden' });
   };
-  const seedLegacy = async (tab, snapshot) => {
+  const seedSnapshot = async (tab, snapshot, version = 1) => {
     await tab.goto(url + '/fixture');
-    await tab.evaluate(data => new Promise((resolve, reject) => {
-      const request = indexedDB.open('breaker-guru', 1);
+    await tab.evaluate(({ data, version }) => new Promise((resolve, reject) => {
+      const request = indexedDB.open('breaker-guru', version);
       request.onupgradeneeded = () => request.result.createObjectStore('workspaces').put(data, 'sample');
       request.onsuccess = () => { request.result.close(); resolve(); };
       request.onerror = () => reject(request.error);
-    }), snapshot);
+    }), { data: snapshot, version });
     await tab.goto(url);
   };
-  await seedLegacy(page, legacy);
+  await seedSnapshot(page, legacy);
   const combobox = (name, tab = page) => tab.getByRole('combobox', { name, exact: true });
   const devices = page.getByRole('region', { name: 'Devices' });
   const savedCount = () => devices.locator('article').count();
@@ -214,6 +214,98 @@ test('directory: migrate, link and preview cross-floor edits, and preserve data 
   assert.equal(await button('Delete breaker: 10 · Auxiliary').count(), 0);
   await button('West wall · Ground floor · Inferred').waitFor();
 
+  // Transfer a real downloaded file to a clean context without a shared DB.
+  await button('Edit device: Hall light').click();
+  await combobox('Breaker').selectOption({ label: '2, 4 · Study' });
+  await submit();
+  await button('Edit device: Hall light').click();
+  await combobox('Confidence').selectOption('verified');
+  await page.getByLabel('Evidence note (optional)').fill('Fictional observation');
+  await submit();
+  const sourceIds = await devices.locator('article').evaluateAll(rows => rows.map(row => row.id));
+  const downloadReady = page.waitForEvent('download');
+  await button('Download directory backup').click();
+  const download = await downloadReady;
+  assert.equal(download.suggestedFilename(), 'breaker-guru-directory.json');
+  const buffer = await readFile(await download.path());
+  const targetContext = await browser.newContext({ viewport: { width: 360, height: 640 } });
+  const target = await targetContext.newPage();
+  target.setDefaultTimeout(5_000);
+  await target.goto(url);
+  await target.getByText('0 of 0 devices').waitFor();
+  const pickFile = (tab, data = buffer) => tab.locator('#backup-file')
+    .setInputFiles({ name: 'test-directory.json', mimeType: 'application/json', buffer: data });
+  const targetPreview = target.getByRole('dialog', { name: 'Replace this directory?' });
+  const targetButton = name => button(name, target);
+  await pickFile(target);
+  await targetPreview.getByText('Devices: 0 now → 3 after restore').waitFor();
+  await target.keyboard.press('Escape');
+  await targetPreview.waitFor({ state: 'hidden' });
+  await target.reload();
+  await target.getByText('0 of 0 devices').waitFor();
+  await pickFile(target);
+  await targetPreview.getByText('Floors: 1 now → 2 after restore').waitFor();
+  await targetPreview.getByRole('button', { name: 'Replace directory' }).click();
+  await targetPreview.waitFor({ state: 'hidden' });
+  await target.reload();
+  await targetButton('Hall light · Upstairs · Verified').waitFor();
+  await targetButton('West wall · Ground floor · Inferred').waitFor();
+  await target.getByText('Evidence: Fictional observation').waitFor();
+  const targetDevices = target.getByRole('region', { name: 'Devices' }).locator('article');
+  assert.deepEqual(await targetDevices.evaluateAll(rows => rows.map(row => row.id)), sourceIds);
+  assert.equal(await targetDevices.getByText('Unassigned', { exact: true }).count(), 1);
+  await pickFile(target, Buffer.from('{this is not valid'));
+  await target.getByText(/Nothing was imported.*not valid backup JSON/).waitFor();
+  await pickFile(target, Buffer.alloc(1_048_577, 32));
+  await target.getByText(/Nothing was imported.*1 MB/).waitFor();
+  await pickFile(target, Buffer.from(JSON.stringify({ ...JSON.parse(buffer), version: 2 })));
+  await target.getByText(/Nothing was imported.*unsupported/).waitFor();
+
+  await pickFile(target);
+  await targetPreview.getByText('Devices: 3 now → 3 after restore').waitFor();
+  const targetConcurrent = await targetContext.newPage();
+  await targetConcurrent.goto(url);
+  await button('Edit device: Lower outlet', targetConcurrent).click();
+  await targetConcurrent.getByLabel('Name', { exact: true }).fill('Changed by another tab');
+  await button('Save', targetConcurrent).click();
+  await targetConcurrent.getByRole('dialog').waitFor({ state: 'hidden' });
+  await targetPreview.getByRole('button', { name: 'Replace directory' }).click();
+  await targetPreview.getByText(/Not restored.*another tab/).waitFor();
+  assert.equal(await targetPreview.getByRole('button', { name: 'Replace directory' }).isDisabled(), true);
+  await target.reload();
+  await targetButton('Edit device: Changed by another tab').waitFor();
+
+  await pickFile(target);
+  await targetPreview.getByText('Devices: 3 now → 3 after restore').waitFor();
+  await target.evaluate(() => {
+    Object.defineProperty(window, 'indexedDB', { get() { throw new Error('Storage denied'); } });
+  });
+  await targetPreview.getByRole('button', { name: 'Replace directory' }).click();
+  await targetPreview.getByText(/Not restored.*No changes were applied/).waitFor();
+  await target.reload();
+  await targetButton('Edit device: Changed by another tab').waitFor();
+
+  // A future data column must not be silently erased by a directory restore.
+  const extended = await (await browser.newContext()).newPage();
+  extended.setDefaultTimeout(5_000);
+  const records = JSON.parse(buffer).records;
+  await seedSnapshot(extended, {
+    schemaVersion: 2, revision: 'fixture-extra',
+    ...records, planAssets: [{ id: 'fixture-plan', name: 'Omitted from directory export' }],
+  }, 2);
+  const partialReady = extended.waitForEvent('download');
+  await button('Download partial directory backup', extended).click();
+  const partial = await partialReady;
+  assert.equal(partial.suggestedFilename(), 'breaker-guru-directory-partial.json');
+  const partialJson = JSON.parse(await readFile(await partial.path(), 'utf8'));
+  assert.equal(partialJson.partial, true);
+  assert.equal(Object.hasOwn(partialJson.records, 'planAssets'), false);
+  await pickFile(extended, Buffer.from(JSON.stringify(partialJson)));
+  const blocked = extended.getByRole('dialog', { name: 'Replace this directory?' });
+  await blocked.getByText(/Restore is blocked.*cannot replace/).waitFor();
+  await blocked.getByText(/This is a partial backup/).waitFor();
+  assert.equal(await blocked.getByRole('button', { name: 'Replace directory' }).isDisabled(), true);
+
   await page.evaluate(() => {
     Object.defineProperty(window, 'indexedDB', { get() { throw new Error('Storage denied'); } });
   });
@@ -235,7 +327,7 @@ test('directory: migrate, link and preview cross-floor edits, and preserve data 
   // An overflowing preview opens at the decision heading, not at Delete.
   const tallPage = await (await browser.newContext({ viewport: { width: 360, height: 640 } })).newPage();
   tallPage.setDefaultTimeout(5_000);
-  await seedLegacy(tallPage, { ...legacy, outlets: Array.from({ length: 30 }, (_, index) => ({
+  await seedSnapshot(tallPage, { ...legacy, outlets: Array.from({ length: 30 }, (_, index) => ({
     id: 'long-' + index, name: 'Fixture ' + String(index + 1).padStart(2, '0'),
     floorId: 'ground', breakerId: 'legacy-breaker',
   })) });
@@ -272,7 +364,7 @@ test('directory: migrate, link and preview cross-floor edits, and preserve data 
   const invalid = { ...legacy, outlets: [{ ...legacy.outlets[0], breakerId: 'missing' }] };
   const invalidPage = await (await browser.newContext()).newPage();
   invalidPage.setDefaultTimeout(5_000);
-  await seedLegacy(invalidPage, invalid);
+  await seedSnapshot(invalidPage, invalid);
   await invalidPage.getByText(/Cannot open local data/).waitFor();
   const unchanged = await invalidPage.evaluate(() => new Promise((resolve, reject) => {
     const open = indexedDB.open('breaker-guru', 1);

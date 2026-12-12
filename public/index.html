@@ -72,8 +72,21 @@
           <div id="points"></div>
         </section>
       </div>
+      <section id="backup-tools" aria-labelledby="backup-title">
+        <div class="section-head"><h2 id="backup-title">Directory backup</h2></div>
+        <div class="backup-content">
+          <p>Save or move your directory records as a JSON file. It can contain private labels and notes. Keep it private; this app never uploads it.</p>
+          <p>Browser profiles and devices do not share records automatically. This backup does not include floor plans or photos.</p>
+          <div class="inline">
+            <button id="download-backup" type="button" disabled>Download directory backup</button>
+            <button id="choose-backup" type="button" class="secondary" disabled>Choose backup file</button>
+            <input id="backup-file" type="file" accept=".json,application/json" hidden>
+          </div>
+          <p id="backup-status" role="status"></p>
+        </div>
+      </section>
       <footer>
-        <strong>Fictional data only.</strong> This prototype saves to this browser, without backup or sync.
+        <strong>Fictional data only.</strong> This prototype saves to this browser, without automatic sync.
         Records do not establish electrical safety.
       </footer>
     </main>
@@ -125,6 +138,19 @@
         <div class="actions">
           <button type="button" id="operation-cancel" class="secondary">Cancel</button>
           <button type="submit" id="operation-confirm"></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="restore-preview" aria-labelledby="restore-title" aria-describedby="restore-description">
+      <form>
+        <h2 id="restore-title" tabindex="-1" autofocus>Replace this directory?</h2>
+        <p id="restore-description">Restoring replaces all current directory records in this browser. This does not merge records.</p>
+        <p id="restore-partial" hidden>This is a partial backup: only its directory records will be restored.</p>
+        <ul id="restore-counts"></ul>
+        <p id="restore-error" role="alert"></p>
+        <div class="actions">
+          <button type="button" class="secondary" id="restore-cancel">Cancel</button>
+          <button type="submit" class="danger" id="restore-confirm">Replace directory</button>
         </div>
       </form>
     </dialog>
