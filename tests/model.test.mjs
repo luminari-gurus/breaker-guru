@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyEdit, emptyDirectory, migrateLegacy, validate } from '../dist/model.js';
 import { query } from '../dist/query.js';
+import { bulkAssign, deleteBreaker, previewBulk, previewDeleteBreaker } from '../dist/operations.js';
 
 const breaker = { type: 'breaker', positions: [' 2 ', '4'], name: ' Reading nook ', panelLabel: ' OLD ',
   amps: null, poles: null };
@@ -117,4 +118,66 @@ test('malformed current snapshots with illegal refs, duplicates or kinds are ref
     { ...directory, points: [{ ...p, floorId: 'wrong' }] },
     { ...directory, points: [{ ...p, roomId: 'wrong' }] },
   ]) assert.throws(() => validate(bad));
+});
+
+
+function bulkFixture() {
+  let directory = applyEdit(emptyDirectory(), breaker);
+  directory = applyEdit(directory, { ...breaker, name: 'Keep', positions: ['10'] });
+  directory = applyEdit(directory, { type: 'floor', name: 'Upstairs' });
+  const upstairs = directory.floors[1].id;
+  const [bulk, keep] = directory.breakers;
+  directory = applyEdit(directory, { ...point, name: 'Ground fixture' });
+  directory = applyEdit(directory, { ...point, name: 'Upper fixture', floorId: upstairs });
+  directory = applyEdit(directory, { ...point, name: 'Leave this', breakerId: keep.id });
+  const [low, high, existing] = directory.points;
+  directory = applyEdit(directory, { ...point, name: existing.name, id: existing.id,
+    breakerId: keep.id, confidence: 'verified', evidence: 'Fictional evidence' });
+  return { directory, low, high, existingId: existing.id, bulk, keep };
+}
+
+test('bulk preview is pure and conflicts reject the entire batch without overwriting verified evidence', () => {
+  const { directory, low, high, existingId, bulk } = bulkFixture();
+  const snapshot = structuredClone(directory);
+  const ids = [high.id, existingId, low.id];
+  const preview = previewBulk(directory, ids);
+  assert.deepEqual(preview.points.map(row => row.id), [low.id, existingId, high.id]);
+  assert.deepEqual(preview.conflicts.map(row => row.id), [existingId]);
+  assert.throws(() => bulkAssign(directory, ids, bulk.id), /already assigned/);
+  for (const invalid of [[], ['missing'], [low.id, low.id]]) {
+    assert.throws(() => bulkAssign(directory, invalid, bulk.id), /existing devices/);
+  }
+  assert.throws(() => bulkAssign(directory, [low.id], 'missing'), /existing breaker/);
+  assert.deepEqual(directory, snapshot);
+});
+
+test('cross-floor bulk assignment is atomic and starts inferred, leaving other assignments untouched', () => {
+  const { directory, low, high, existingId, bulk } = bulkFixture();
+  const next = bulkAssign(directory, [low.id, high.id], bulk.id);
+  assert.notEqual(next.revision, directory.revision);
+  for (const id of [low.id, high.id]) {
+    assert.deepEqual(next.points.find(point => point.id === id).assignment,
+      { breakerId: bulk.id, confidence: 'inferred', evidence: null });
+    assert.equal(directory.points.find(point => point.id === id).assignment, null);
+  }
+  const existing = d => d.points.find(point => point.id === existingId).assignment;
+  assert.deepEqual(existing(next), existing(directory));
+});
+
+test('delete preview retains exact linked points; confirmed deletion unassigns instead of removing devices', () => {
+  const { directory, low, high, existingId, bulk, keep } = bulkFixture();
+  const linked = bulkAssign(directory, [low.id, high.id], bulk.id);
+  const snapshot = structuredClone(linked);
+  const preview = previewDeleteBreaker(linked, bulk.id);
+  assert.equal(preview.breaker.id, bulk.id);
+  assert.deepEqual(preview.points.map(point => point.id), [low.id, high.id]);
+  assert.deepEqual(linked, snapshot);
+  const next = deleteBreaker(linked, bulk.id);
+  assert.deepEqual(next.breakers, [keep]);
+  assert.deepEqual(next.points.map(point => point.id), linked.points.map(point => point.id));
+  assert.deepEqual(next.points.map(point => point.assignment?.breakerId ?? null), [null, null, keep.id]);
+  assert.equal(next.points.find(point => point.id === existingId).assignment.confidence, 'verified');
+  assert.throws(() => deleteBreaker(next, bulk.id), /not found/);
+  const verifiedDeleted = deleteBreaker(linked, keep.id);
+  assert.equal(verifiedDeleted.points.find(point => point.id === existingId).assignment, null);
 });

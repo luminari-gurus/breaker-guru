@@ -12,7 +12,7 @@ const legacy = { revision: 'legacy',
 
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png' };
 
-test('directory: migrate v1, link cross-floor devices, and preserve edits on reload', async t => {
+test('directory: migrate, link and preview cross-floor edits, and preserve data on reload', async t => {
   const server = createServer(async (req, res) => {
     if (req.url === '/fixture') return res.end('Fixture origin');
     const path = req.url === '/' ? '/index.html' : req.url;
@@ -137,6 +137,82 @@ test('directory: migrate v1, link cross-floor devices, and preserve edits on rel
   await combobox('Breaker').selectOption({ label: 'Unassigned' });
   await submit();
   await devices.locator('article').getByText('Unassigned', { exact: true }).waitFor();
+
+  await button('Add device').click();
+  await page.getByLabel('Name', { exact: true }).fill('Lower outlet');
+  await submit();
+  const check = name => page.getByRole('checkbox', { name: new RegExp('Select ' + name + ' on') });
+  await check('West wall').focus();
+  await page.keyboard.press('Space');
+  await check('Hall light').check();
+  await check('Lower outlet').check();
+  await button('Review bulk assignment').click();
+  const review = page.getByRole('dialog', { name: 'Review bulk assignment' });
+  await review.getByText(/West wall.*Already assigned to 2, 4 · Study/).waitFor();
+  assert.equal(await review.getByRole('button', { name: 'Assign devices' }).isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await review.waitFor({ state: 'hidden' });
+  assert.equal(await check('West wall').isChecked(), true);
+  await check('West wall').uncheck();
+  await combobox('Filter by floor').selectOption({ label: 'Upstairs' });
+  await page.getByText('2 selected · 1 hidden by filters').waitFor();
+  await button('Review bulk assignment').click();
+  await combobox('Destination breaker').selectOption({ label: '10 · Auxiliary' });
+  await review.getByText('Hall light · Upstairs · Landing', { exact: true }).waitFor();
+  await review.getByText('Lower outlet · Ground floor', { exact: true }).waitFor();
+  await review.getByText('2 devices will be linked as inferred to 10 · Auxiliary.').waitFor();
+  await review.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await review.waitFor({ state: 'hidden' });
+  await devices.locator('article').getByText('Unassigned', { exact: true }).waitFor();
+
+  await button('Review bulk assignment').click();
+  await combobox('Destination breaker').selectOption({ label: '10 · Auxiliary' });
+  await stale.reload();
+  await button('Edit breaker: 2, 4 · Study', stale).click();
+  await stale.getByLabel('Existing panel label (optional)').fill('Updated in a second tab');
+  await button('Save', stale).click();
+  await stale.getByRole('dialog').waitFor({ state: 'hidden' });
+  await review.getByRole('button', { name: 'Assign devices' }).click();
+  await review.getByText(/Not saved.*another tab/).waitFor();
+  assert.equal(await combobox('Destination breaker').isDisabled(), true);
+  await page.reload();
+  await button('Edit device: Lower outlet').waitFor();
+  assert.equal(await devices.locator('article').getByText('Unassigned', { exact: true }).count(), 2);
+  await check('Lower outlet').check();
+  await check('Hall light').check();
+  await button('Review bulk assignment').click();
+  await combobox('Destination breaker').selectOption({ label: '10 · Auxiliary' });
+  await review.getByRole('button', { name: 'Assign devices' }).focus();
+  await page.keyboard.press('Enter');
+  await review.waitFor({ state: 'hidden' });
+  await page.reload();
+  await button('Hall light · Upstairs · Inferred').waitFor();
+  await button('Lower outlet · Ground floor · Inferred').waitFor();
+
+  await button('Delete breaker: 10 · Auxiliary').click();
+  const deletion = page.getByRole('dialog', { name: 'Delete breaker?' });
+  await deletion.getByText('Hall light · Upstairs · Landing · Inferred').waitFor();
+  await deletion.getByText('Lower outlet · Ground floor · Inferred').waitFor();
+  await page.keyboard.press('Escape');
+  await deletion.waitFor({ state: 'hidden' });
+  await button('Delete breaker: 10 · Auxiliary').click();
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'indexedDB', { configurable: true, get() { throw new Error('Storage denied'); } });
+  });
+  await deletion.getByRole('button', { name: 'Delete breaker', exact: true }).click();
+  await deletion.getByText(/Not saved.*No changes were applied/).waitFor();
+  await page.reload();
+  await button('Hall light · Upstairs · Inferred').waitFor();
+  await button('Lower outlet · Ground floor · Inferred').waitFor();
+  await button('Delete breaker: 10 · Auxiliary').click();
+  await deletion.getByRole('button', { name: 'Delete breaker', exact: true }).click();
+  await deletion.waitFor({ state: 'hidden' });
+  await page.reload();
+  await button('Edit device: Hall light').waitFor();
+  await button('Edit device: Lower outlet').waitFor();
+  assert.equal(await devices.locator('article').getByText('Unassigned', { exact: true }).count(), 2);
+  assert.equal(await button('Delete breaker: 10 · Auxiliary').count(), 0);
+  await button('West wall · Ground floor · Inferred').waitFor();
 
   await page.evaluate(() => {
     Object.defineProperty(window, 'indexedDB', { get() { throw new Error('Storage denied'); } });

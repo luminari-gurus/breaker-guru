@@ -28,6 +28,12 @@ the device directory. A new or different breaker link starts as inferred.
 Edit the saved device again to mark the same link verified and add an
 optional evidence note.
 
+For several devices at once, filter by **Unassigned** confidence, select
+the devices, then choose **Review bulk assignment**. The preview includes
+selected devices hidden by filters and stops if any device is already
+assigned. The **Delete breaker** preview shows which devices will become
+unassigned; deleting a breaker never deletes those devices.
+
 Data stays in this browser's IndexedDB for this origin; switching the host,
 port or profile gives a separate workspace. Storage can be cleared or
 evicted. The directory automatically upgrades older local-only records;
