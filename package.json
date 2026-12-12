@@ -1,0 +1,14 @@
+{
+  "name": "breaker-guru",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc && node build.mjs",
+    "test": "npm run build && node --test tests/model.test.mjs",
+    "test:browser": "npm run build && node --test tests/directory.browser.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.2",
+    "typescript": "5.9.3"
+  }
+}
