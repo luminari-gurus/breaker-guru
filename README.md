@@ -1,5 +1,7 @@
 # Breaker Guru
 
+<img src="assets/breaker-guru-logo.png" alt="Breaker Guru mascot in electrical blueprint linework" width="160">
+
 A home circuit directory that answers **“Which breaker serves this?”** and
 **“What else is on that circuit?”** from a floor plan or a searchable table.
 
