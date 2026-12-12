@@ -142,3 +142,11 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #operation-preview { padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
 #operation-preview li { margin-block: .35rem; }
 #operation-error, .conflict { color: #a12c16; font-weight: 600; }
+
+
+#backup-tools { margin-top: 1.25rem; }
+.backup-content { padding: 1rem 1.25rem; display: grid; gap: .65rem; }
+#backup-file[hidden] { display: none; }
+#restore-preview { max-height: calc(100% - 2rem); overflow: auto; }
+#restore-description, #restore-partial, #restore-error { margin-top: .75rem; }
+#restore-error { color: #a12c16; font-weight: 600; }

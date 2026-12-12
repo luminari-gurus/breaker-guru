@@ -6,7 +6,7 @@ A home circuit directory that answers **“Which breaker serves this?”** and
 **“What else is on that circuit?”**
 
 **Status:** Local directory prototype. Use fictional data only. There is no
-backup, sync or hosted service. Floor-plan views are
+automatic sync or hosted service. Floor-plan views are
 planned in the [MVP roadmap](docs/mvp-plan.md).
 
 ## Try it locally
@@ -41,6 +41,23 @@ existing positions and links remain intact. If you have older directory
 tabs open, close them and reload. If another tab saves first, reload
 before editing again to avoid overwriting newer changes. Unsaved drafts
 do not survive reload.
+
+## Directory backup
+
+**Download directory backup** saves a local JSON file with the directory
+records and their IDs and links. It may contain private labels and evidence
+notes. Share it only deliberately; the app does not upload it. Browser profiles
+and devices have separate workspaces: transfer the file and choose
+**Choose backup file** on the destination. Review the counts and confirm to
+replace the contents, not merge them. Keep a copy of the destination's backup
+first if you want to retain it.
+
+The portable format has its own version, independent of the IndexedDB schema.
+It carries directory rows only, not floor plans or photos, and accepts files up
+to 1 MB. Records outside that format are flagged as incomplete on download;
+replacement is refused if it could discard non-directory data. Any future
+feature adding data outside the directory needs to preserve this guard and
+cover its own backup behavior before real household use.
 
 ## Verify
 

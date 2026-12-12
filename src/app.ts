@@ -1,3 +1,4 @@
+import { setupBackup } from './backup-ui.js';
 import { applyEdit, deviceKinds, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
 import { breakerName, byName, confidenceOf, orderedPositions, query, textOrder, type Sort } from './query.js';
 import { load, save, StaleEdit } from './storage.js';
@@ -388,6 +389,7 @@ function render() {
   renderLocations();
   renderBreakers();
   renderPoints();
+  syncBackup();
 }
 
 function busy(value: boolean) {
@@ -451,6 +453,14 @@ form.onsubmit = async event => {
   status.textContent = 'Saved in this browser.';
   if (id && !focusRecord(id)) element('#add-' + type).focus();
 };
+
+const syncBackup = setupBackup(() => directory, next => {
+  directory = next;
+  selected.clear();
+  resetFilters();
+  status.textContent = '';
+  render();
+}, () => !editor.open && !operation.open);
 
 try {
   directory = await load();

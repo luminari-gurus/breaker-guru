@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyEdit, emptyDirectory, migrateLegacy, validate } from '../dist/model.js';
 import { query } from '../dist/query.js';
+import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
 import { bulkAssign, deleteBreaker, previewBulk, previewDeleteBreaker } from '../dist/operations.js';
 
 const breaker = { type: 'breaker', positions: [' 2 ', '4'], name: ' Reading nook ', panelLabel: ' OLD ',
@@ -180,4 +181,66 @@ test('delete preview retains exact linked points; confirmed deletion unassigns i
   assert.throws(() => deleteBreaker(next, bulk.id), /not found/);
   const verifiedDeleted = deleteBreaker(linked, keep.id);
   assert.equal(verifiedDeleted.points.find(point => point.id === existingId).assignment, null);
+});
+
+
+test('directory backup v1 round-trips all record fields while refreshing the write revision', () => {
+  const { directory, low, high, existingId, bulk } = bulkFixture();
+  const linked = bulkAssign(directory, [high.id], bulk.id);
+  const exported = exportBackup(linked);
+  const decoded = decodeBackup(exported.text);
+  assert.equal(decoded.version, 1);
+  assert.equal(decoded.partial, false);
+  assert.equal(Object.hasOwn(decoded.records, 'revision'), false);
+  assert.equal(Object.hasOwn(decoded.records, 'schemaVersion'), false);
+  const previous = emptyDirectory();
+  const replaced = replacementFromBackup(previous, decoded);
+  assert.notEqual(replaced.revision, previous.revision);
+  assert.notEqual(replaced.revision, linked.revision);
+  assert.deepEqual({ ...replaced, revision: linked.revision }, linked);
+  assert.equal(replaced.points.find(p => p.id === low.id).assignment, null);
+  assert.equal(replaced.points.find(p => p.id === high.id).assignment.confidence, 'inferred');
+  assert.equal(replaced.points.find(p => p.id === existingId).assignment.evidence, 'Fictional evidence');
+});
+
+test('unknown format versions, malformed structures, invalid references and oversized backups are refused', () => {
+  const { directory } = bulkFixture();
+  const content = decodeBackup(exportBackup(directory).text);
+  for (const invalid of [
+    { ...content, format: 'different' },
+    { ...content, version: 2 },
+    { ...content, partial: null },
+    { ...content, extra: 'not allowed' },
+    { ...content, records: { ...content.records, schemaVersion: 2 } },
+    { ...content, records: { ...content.records, floors: [] } },
+    { ...content, records: { ...content.records, rooms: [null] } },
+    { ...content, records: { ...content.records, breakers: [{ ...content.records.breakers[0], amps: -5 }] } },
+    { ...content, records: { ...content.records, points: [{ ...content.records.points[0], floorId: 'absent' }] } },
+    { ...content, records: { ...content.records, points: [{ ...content.records.points[0], kind: 'x'.repeat(1000) }] } },
+    { ...content, records: { ...content.records, points: [{ ...content.records.points[0], planId: 'asset' }] } },
+  ]) assert.throws(() => decodeBackup(JSON.stringify(invalid)));
+  assert.throws(() => decodeBackup('<not JSON>'), /not valid backup JSON/);
+  assert.throws(() => decodeBackup(' '.repeat(maxBackupBytes + 1)), /1 MB/);
+  assert.throws(() => decodeBackup('ä'.repeat(maxBackupBytes / 2 + 1)), /1 MB/);
+});
+
+test('partial export omits unknown records and refuses replacement of a workspace that contains them', () => {
+  const { directory } = bulkFixture();
+  const unrelated = { ...directory, planAssets: [{ data: 'never include this', id: 'asset' }] };
+  const withPlacement = {
+    ...directory, points: directory.points.map(point => ({ ...point, placement: { x: 0.5, y: 0.3 } })),
+  };
+  for (const expanded of [unrelated, withPlacement]) {
+    assert.equal(hasNonDirectoryData(expanded), true);
+    const exported = exportBackup(expanded);
+    const backup = decodeBackup(exported.text);
+    assert.equal(exported.partial, true);
+    assert.equal(backup.partial, true);
+    assert.equal(exported.text.includes('planAssets'), false);
+    assert.equal(exported.text.includes('never include this'), false);
+    assert.equal(exported.text.includes('placement'), false);
+    assert.throws(() => replacementFromBackup(expanded, backup), /cannot replace/);
+    assert.deepEqual(replacementFromBackup(directory, backup).points, directory.points);
+  }
+  assert.equal(hasNonDirectoryData(directory), false);
 });
