@@ -615,6 +615,22 @@ test('local directory persists, protects edits, and hands off records between is
   await page.getByText(/is visible for context even though it does not match the filters/).waitFor();
   assert.equal(await search.inputValue(), 'Hall light');
 
+  await westPin.focus();
+  await page.keyboard.press('Enter');
+  await westPin.waitFor();
+  assert.equal(await westPin.evaluate(el => document.activeElement === el), true);
+  assert.equal(await westPin.getAttribute('aria-pressed'), 'true');
+  await westPin.tap();
+  assert.equal(await westPin.evaluate(el => document.activeElement === el), true);
+  assert.equal(await search.inputValue(), 'Hall light');
+  await page.getByText(/visible for context even though it does not match the filters/).waitFor();
+  await button('Move pin: West wall').click();
+  assert.equal(await xField.evaluate(input => document.activeElement === input), true);
+  await westPin.waitFor();
+  await button('Cancel pin edit').click();
+  await westPin.waitFor();
+  assert.equal(await search.inputValue(), 'Hall light');
+
   await detail.getByRole('button', { name: 'Edit selected device' }).click();
   await combobox('Breaker').selectOption({ label: 'Unassigned' });
   await submit();

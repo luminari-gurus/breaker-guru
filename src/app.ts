@@ -179,7 +179,9 @@ function activeFilters(): Filters {
 
 function selectRecord(selection: Selection) {
   activeRecord = selection;
-  spotlightPin = null;
+  // Activating the explicitly revealed pin (including to edit it) should
+  // keep that same filtered-out device displayed and focusable.
+  if (selection?.kind !== 'device' || selection.id !== spotlightPin) spotlightPin = null;
   renderSelection();
 }
 
