@@ -232,6 +232,43 @@ test('directory: migrate, link and preview cross-floor edits, and preserve data 
   await page.getByText(/Cannot open local data/).waitFor();
   assert.equal(await button('Add device').isDisabled(), true);
 
+  // An overflowing preview opens at the decision heading, not at Delete.
+  const tallPage = await (await browser.newContext({ viewport: { width: 360, height: 640 } })).newPage();
+  tallPage.setDefaultTimeout(5_000);
+  await seedLegacy(tallPage, { ...legacy, outlets: Array.from({ length: 30 }, (_, index) => ({
+    id: 'long-' + index, name: 'Fixture ' + String(index + 1).padStart(2, '0'),
+    floorId: 'ground', breakerId: 'legacy-breaker',
+  })) });
+  const longPreview = tallPage.getByRole('dialog', { name: 'Delete breaker?' });
+  const openLongPreview = () => button('Delete breaker: 2 · Study', tallPage).click();
+  const assertStartsAtPreview = async () => {
+    const heading = longPreview.getByRole('heading', { name: 'Delete breaker?' });
+    const first = longPreview.getByText('Fixture 01 · Ground floor · Inferred', { exact: true });
+    assert.equal(await longPreview.evaluate(element => element.scrollHeight > element.clientHeight), true);
+    assert.equal(await longPreview.evaluate(element => element.scrollTop), 0);
+    assert.equal(await heading.evaluate(element => document.activeElement === element), true);
+    const visibleInPreview = element => {
+      const parent = element.closest('dialog').getBoundingClientRect();
+      const rect = element.getBoundingClientRect();
+      return rect.top >= parent.top && rect.bottom <= parent.bottom;
+    };
+    assert.equal(await heading.evaluate(visibleInPreview), true);
+    assert.equal(await first.evaluate(visibleInPreview), true);
+    assert.equal(await longPreview.getByRole('button', { name: 'Delete breaker', exact: true })
+      .evaluate(visibleInPreview), false);
+  };
+  await openLongPreview();
+  await assertStartsAtPreview();
+  await longPreview.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  assert.ok(await longPreview.evaluate(element => element.scrollTop) > 0);
+  await tallPage.keyboard.press('Escape');
+  await longPreview.waitFor({ state: 'hidden' });
+  await openLongPreview();
+  await assertStartsAtPreview();
+  await longPreview.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await longPreview.waitFor({ state: 'hidden' });
+  await button('Delete breaker: 2 · Study', tallPage).waitFor();
+
   const invalid = { ...legacy, outlets: [{ ...legacy.outlets[0], breakerId: 'missing' }] };
   const invalidPage = await (await browser.newContext()).newPage();
   invalidPage.setDefaultTimeout(5_000);

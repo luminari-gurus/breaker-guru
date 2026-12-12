@@ -115,7 +115,7 @@
 
     <dialog id="operation" aria-labelledby="operation-title" aria-describedby="operation-explanation">
       <form>
-        <h2 id="operation-title"></h2>
+        <h2 id="operation-title" tabindex="-1" autofocus></h2>
         <p id="operation-explanation"></p>
         <div id="destination-field">
           <label>Destination breaker <select id="destination"></select></label>
@@ -123,7 +123,7 @@
         <ul id="operation-preview"></ul>
         <p id="operation-error" role="alert"></p>
         <div class="actions">
-          <button type="button" id="operation-cancel" class="secondary" autofocus>Cancel</button>
+          <button type="button" id="operation-cancel" class="secondary">Cancel</button>
           <button type="submit" id="operation-confirm"></button>
         </div>
       </form>

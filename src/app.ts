@@ -315,11 +315,19 @@ function reviewOperation() {
   }
 }
 
+function openOperation() {
+  operation.showModal();
+  // Opening from a previous, scrolled preview must expose the new decision
+  // title and first affected records, not put a confirmation front and center.
+  element('#operation-title').focus({ preventScroll: true });
+  operation.scrollTop = 0;
+}
+
 function reviewDelete(breakerId: string) {
   operationStale = false;
   pending = { type: 'delete', breakerId };
   reviewOperation();
-  operation.showModal();
+  openOperation();
 }
 
 reviewBulk.onclick = () => {
@@ -327,7 +335,7 @@ reviewBulk.onclick = () => {
   pending = { type: 'bulk', ids: [...selected] };
   options(destination, [['', 'Choose a breaker'], ...breakerOptions()], '');
   reviewOperation();
-  operation.showModal();
+  openOperation();
 };
 clearSelection.onclick = () => { selected.clear(); renderPoints(); filterConfidence.focus(); };
 destination.onchange = reviewOperation;
