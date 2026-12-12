@@ -178,7 +178,7 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   overscroll-behavior: contain;
 }
 #map-stage { position: relative; width: 100%; }
-#saved-plan { display: block; width: 100%; max-height: none; }
+#saved-plan { position: absolute; inset: 0; display: block; width: 100%; height: 100%; max-height: none; }
 #map-pins { position: absolute; inset: 0; pointer-events: none; }
 .map-pin {
   position: absolute;

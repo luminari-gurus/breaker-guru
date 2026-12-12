@@ -489,6 +489,40 @@ test('local directory persists, protects edits, and hands off records between is
     ];
   });
   assert.deepEqual(await actualPlacement(), [30, 24]);
+  // Switch from a blank floor, but withhold the next image URL to prove
+  // that layout and pin coordinates do not depend on the browser decoding it.
+  await combobox('View floor plan').selectOption({ label: 'Upstairs' });
+  await page.getByText(/No floor-plan image/).waitFor();
+  await page.evaluate(() => {
+    const source = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+    Object.defineProperty(HTMLImageElement.prototype, 'src', {
+      ...source,
+      set(value) {
+        if (this.id !== 'saved-plan') return source.set.call(this, value);
+        window.releasePlanImage = () => {
+          Object.defineProperty(HTMLImageElement.prototype, 'src', source);
+          source.set.call(this, value);
+        };
+      },
+    });
+  });
+  await combobox('View floor plan').selectOption({ label: 'Ground floor' });
+  await westPin.waitFor();
+  assert.equal(await shownPlan.evaluate(img => img.naturalWidth), 0);
+  const reserved = await shownPlan.evaluate(img => img.getBoundingClientRect().height);
+  assert.ok(reserved > 0);
+  assert.deepEqual(await actualPlacement(), [30, 24]);
+  await button('Move pin: West wall').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await xField.evaluate(el => document.activeElement === el), true);
+  await shownPlan.tap({ position: { x: 18, y: 22 } });
+  assert.equal(await xField.inputValue(), '30');
+  assert.equal(await yField.inputValue(), '24');
+  await button('Cancel pin edit').click();
+  await page.evaluate(() => window.releasePlanImage());
+  await shownPlan.evaluate(img => img.decode());
+  assert.equal(await shownPlan.evaluate(img => img.getBoundingClientRect().height), reserved);
+  assert.deepEqual(await actualPlacement(), [30, 24]);
   await button('Zoom in').tap();
   await page.getByText('150%', { exact: true }).waitFor();
   await map.evaluate(el => { el.scrollLeft = 0; });

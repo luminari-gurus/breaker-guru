@@ -189,6 +189,9 @@ export function setupPins(
     if (lastFloor !== floor.value || lastImage !== blob) updateZoom(0, false);
     lastFloor = floor.value;
     lastImage = blob;
+    // Use the validated stored dimensions, not asynchronously decoded intrinsic
+    // dimensions, to reserve the viewport geometry before exposing the pins.
+    stage.style.aspectRatio = plan ? plan.width + ' / ' + plan.height : '';
     get('map-explore').hidden = !plan;
     add.disabled = !floor.value;
     if (editing && directory.revision !== editing.before.revision) {
@@ -207,7 +210,8 @@ export function setupPins(
   };
   stage.onpointercancel = () => { dragged = true; down = null; };
   stage.onclick = event => {
-    if (!editing || committing || submit.disabled || event.target !== image || dragged) return;
+    if (!editing || committing || submit.disabled || event.target !== image || dragged ||
+        !image.complete || image.naturalWidth === 0) return;
     const point = pointOnImage(event.clientX, event.clientY, image.getBoundingClientRect());
     if (!point) return;
     x.value = String(point.x * 100);
