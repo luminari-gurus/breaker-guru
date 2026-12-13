@@ -1,4 +1,5 @@
 import { emptyDirectory, migrateLegacy, validate, type Directory } from './model.js';
+import { editSketchRoom, type SketchRoomEdit } from './sketch-edit.js';
 
 import { replacementFromBackup } from './backup.js';
 import { replacementFromWorkspace, requireFullSupport, UnsupportedWorkspaceData, type PortableBackup } from './workspace-backup.js';
@@ -48,7 +49,8 @@ function open(): Promise<IDBDatabase> {
 // One atomic snapshot keeps outlet and breaker references together. Compare
 // revisions inside the write transaction so stale tabs cannot erase newer edits.
 type Write = { expected: string | null } &
-  ({ kind: 'save'; next: Directory } | { kind: 'restore'; backup: PortableBackup } | { kind: 'delete' });
+  ({ kind: 'save'; next: Directory } | { kind: 'restore'; backup: PortableBackup } | { kind: 'delete' } |
+    { kind: 'edit-sketch-room'; floorId: string; edit: SketchRoomEdit });
 
 async function transact(write?: Write): Promise<Directory> {
   const db = await open();
@@ -91,6 +93,7 @@ async function transact(write?: Write): Promise<Directory> {
               return;
             }
             const next = write.kind === 'save' ? write.next
+              : write.kind === 'edit-sketch-room' ? editSketchRoom(current, write.floorId, write.edit)
               : write.backup.kind === 'directory' ? replacementFromBackup(current, write.backup.backup)
                 : replacementFromWorkspace(current, write.backup);
             validate(next);
@@ -115,3 +118,6 @@ export const restore = (previous: Directory, backup: PortableBackup) =>
 
 export const clearWorkspace = (previous: Directory) =>
   transact({ expected: previous.revision, kind: 'delete' });
+
+export const saveSketchRoom = (previous: Directory, floorId: string, edit: SketchRoomEdit) =>
+  transact({ expected: previous.revision, kind: 'edit-sketch-room', floorId, edit });

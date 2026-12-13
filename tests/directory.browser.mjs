@@ -876,6 +876,21 @@ test('local directory persists, protects edits, and hands off records between is
   await button('Save pin location').click();
   await button('Sketch fixture outlet pin · Outlet · Inferred').waitFor();
   assert.equal(await button('Remove empty room sketch').isVisible(), false);
+  const roomEditor = page.getByRole('dialog', { name: 'Edit room sketch: Sketch fixture floor' });
+  const roomSave = roomEditor.getByRole('button', { name: 'Save rectangle' });
+  await button('Edit room sketch').tap();
+  await roomEditor.getByRole('textbox', { name: 'Room name' }).fill('Fixture workshop');
+  await roomEditor.locator('#room-sketch-preview').tap({ position: { x: 18, y: 18 } });
+  assert.notEqual(await roomEditor.getByRole('spinbutton', { name: 'Left', exact: true }).inputValue(), '100');
+  await roomSave.tap();
+  await roomEditor.waitFor({ state: 'hidden' });
+  await button('Edit rectangle: Fixture workshop').focus();
+  await page.keyboard.press('Enter');
+  await roomEditor.getByRole('spinbutton', { name: 'Left', exact: true }).fill('310');
+  await roomEditor.getByRole('spinbutton', { name: 'Top', exact: true }).fill('130');
+  await roomEditor.getByRole('spinbutton', { name: 'Width', exact: true }).fill('375');
+  await roomSave.click();
+  await roomEditor.waitFor({ state: 'hidden' });
   await page.reload();
 
   const workspaceDownloadReady = page.waitForEvent('download');
@@ -890,8 +905,11 @@ test('local directory persists, protects edits, and hands off records between is
   assert.deepEqual(workspaceWire.records.breakers[0].positions, ['2', '4']);
   assert.equal(workspaceWire.version, 3);
   assert.deepEqual(workspaceWire.records.floors.filter(floor => floor.plan).map(f => [f.plan.width, f.plan.height]), [[48, 80], [96, 60]]);
-  assert.deepEqual(workspaceWire.records.floors.find(f => f.name === 'Sketch fixture floor').sketch,
-    { width: 1000, height: 750, rooms: [] });
+  const exportedSketch = workspaceWire.records.floors.find(f => f.name === 'Sketch fixture floor');
+  const exportedRoom = workspaceWire.records.rooms.find(room => room.name === 'Fixture workshop');
+  assert.equal(exportedRoom.floorId, exportedSketch.id);
+  assert.deepEqual(exportedSketch.sketch,
+    { width: 1000, height: 750, rooms: [{ roomId: exportedRoom.id, x: 310, y: 130, width: 375, height: 225 }] });
   assert.deepEqual(workspaceWire.records.points.find(point => point.name === 'Sketch fixture outlet').placement, { x: 0.45, y: 0.72 });
   const workspaceIds = workspaceWire.records.points.map(point => 'record-' + point.id).sort();
 
@@ -929,6 +947,7 @@ test('local directory persists, protects edits, and hands off records between is
   await fullDialog.getByText('Floor plans: 0 now → 2 after restore').waitFor();
   await fullDialog.getByText('Placed pins: 0 now → 3 after restore').waitFor();
   await fullDialog.getByText('Room sketches: 0 now → 1 after restore').waitFor();
+  await fullDialog.getByText('Sketched room rectangles: 0 now → 1 after restore').waitFor();
   await fullDialog.getByText('Switch records with settings or links: 0 now → 1 after restore').waitFor();
   await fullDialog.getByText('Recorded breaker slots: 0 now → 2 after restore').waitFor();
   await fullDialog.getByText('Slots recorded empty: 0 now → 1 after restore').waitFor();
@@ -974,6 +993,16 @@ test('local directory persists, protects edits, and hands off records between is
   assert.ok(Math.abs(compactGeometry.width / compactGeometry.height - 4 / 3) < 0.01);
   assert.deepEqual(await restoredSketchPin.evaluate(pin => [pin.style.left, pin.style.top]), ['45%', '72%']);
   assert.equal(await restoredSketchPin.getAttribute('aria-description'), 'On selected circuit');
+  await button('Edit rectangle: Fixture workshop', fullTarget).click();
+  const restoredRoom = fullTarget.getByRole('dialog', { name: 'Edit room sketch: Sketch fixture floor' });
+  const restoredWidth = restoredRoom.getByRole('spinbutton', { name: 'Width', exact: true });
+  assert.equal(await restoredWidth.inputValue(), '375');
+  await restoredWidth.fill('575');
+  await fullTarget.keyboard.press('Escape');
+  await restoredRoom.waitFor({ state: 'hidden' });
+  const shape = fullTarget.locator('#saved-sketch .sketch-room');
+  assert.deepEqual(await shape.evaluate(room => [room.style.left, room.style.width]), ['31%', '37.5%']);
+  assert.deepEqual(await restoredSketchPin.evaluate(pin => [pin.style.left, pin.style.top]), ['45%', '72%']);
   await fullTarget.setViewportSize({ width: 1280, height: 800 });
   await combobox('View floor plan', fullTarget).selectOption({ label: 'Upstairs' });
 
@@ -1002,9 +1031,14 @@ test('local directory persists, protects edits, and hands off records between is
 
   // Incoming JPEG metadata is not retained, even in a hand-carried archive.
   const taggedWorkspace = structuredClone(workspaceWire);
-  const fixtureSketchFloor = taggedWorkspace.records.floors.find(floor => floor.sketch);
-  taggedWorkspace.records.rooms.push({ id: 'sketch-room-fixture', floorId: fixtureSketchFloor.id, name: 'Fixture workshop' });
-  fixtureSketchFloor.sketch.rooms.push({ roomId: 'sketch-room-fixture', x: 100, y: 150, width: 250, height: 225 });
+  const taggedSketchFloor = taggedWorkspace.records.floors.find(floor => floor.sketch);
+  for (const [roomId, name, x, y] of [
+    ['closet-a', 'Closet', 100, 60], ['closet-b', 'Closet', 650, 390],
+    ['literal-closet', 'Closet (left 100,   top 60)', 350, 250], ['literal-new-room', 'New room', 50, 420],
+  ]) {
+    taggedWorkspace.records.rooms.push({ id: roomId, floorId: taggedSketchFloor.id, name });
+    taggedSketchFloor.sketch.rooms.push({ roomId, x, y, width: 120, height: 100 });
+  }
   const taggedPlan = taggedWorkspace.records.floors[0].plan;
   const identityExif = Buffer.from(exif);
   identityExif[28] = 1;
@@ -1027,10 +1061,24 @@ test('local directory persists, protects edits, and hands off records between is
   const normalizedDownload = await normalizedDownloadReady;
   const normalized = JSON.parse(await readFile(await normalizedDownload.path()));
   assert.equal(Buffer.from(normalized.records.floors[0].plan.data, 'base64').includes(Buffer.from('Exif\u0000\u0000')), false);
+  assert.deepEqual(normalized.records.floors.find(floor => floor.sketch).sketch, taggedSketchFloor.sketch);
+
+  // Identical visible names remain separate keyboard targets, including in the picker.
   await combobox('View floor plan', fullTarget).selectOption({ label: 'Sketch fixture floor' });
-  await fullTarget.locator('#sketch-room-list').getByText('Fixture workshop', { exact: true }).waitFor();
-  assert.equal(await fullTarget.locator('#saved-sketch .sketch-room').evaluate(room => room.style.width), '25%');
-  assert.deepEqual(await restoredSketchPin.evaluate(pin => [pin.style.left, pin.style.top]), ['45%', '72%']);
+  await button('Edit rectangle: Closet (left 100, top 60)', fullTarget).waitFor();
+  await button('Edit rectangle: Closet (left 100, top 60) (choice 2)', fullTarget).waitFor();
+  await button('Edit rectangle: Closet (left 650, top 390)', fullTarget).focus();
+  await fullTarget.keyboard.press('Enter');
+  const duplicateChoice = restoredRoom.getByRole('combobox', { name: 'Room to draw' });
+  assert.equal(await duplicateChoice.inputValue(), 'room:closet-b');
+  assert.deepEqual(await duplicateChoice.getByRole('option', { name: /^Closet/ }).allTextContents(),
+    ['Closet (left 100, top 60) (choice 2)', 'Closet (left 650, top 390)', 'Closet (left 100,   top 60)']);
+  assert.equal(await duplicateChoice.getByRole('option', { name: 'New room', exact: true }).getAttribute('value'), 'new');
+  assert.equal(await duplicateChoice.getByRole('option', { name: 'New room (choice 2)', exact: true }).getAttribute('value'),
+    'room:literal-new-room');
+  assert.equal(await restoredRoom.getByRole('spinbutton', { name: 'Left', exact: true }).inputValue(), '650');
+  await fullTarget.keyboard.press('Escape');
+  await restoredRoom.waitFor({ state: 'hidden' });
 
   // Unknown future state cannot be overwritten or deleted as if it were a
   // known workspace, even when the incoming full backup itself is valid.

@@ -5,6 +5,7 @@ import { setupSwitchEditor } from './switch-ui.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch } from './switches.js';
 import { circuitView, resolveSelection, type Selection } from './circuits.js';
 import { setupPins } from './pins-ui.js';
+import { setupSketchEditor } from './sketch-edit-ui.js';
 import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
 import { applyEdit, canBeControlled, deviceKinds, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
@@ -51,6 +52,7 @@ const operation = element<HTMLDialogElement>('#operation');
 const switchDialog = element<HTMLDialogElement>('#switch-editor');
 const printDialog = element<HTMLDialogElement>('#panel-print-preview');
 const panelEditor = element<HTMLDialogElement>('#panel-position-editor');
+const sketchEditor = element<HTMLDialogElement>('#room-sketch-editor');
 const eraseDialog = element<HTMLDialogElement>('#erase-preview');
 const operationForm = element<HTMLFormElement>('#operation form');
 const confirm = element<HTMLButtonElement>('#operation-confirm');
@@ -665,7 +667,7 @@ const syncBackup = setupBackup(() => directory, next => {
   resetFilters();
   status.textContent = '';
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !element<HTMLDialogElement>('#plan-preview').open);
+}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !sketchEditor.open && !element<HTMLDialogElement>('#plan-preview').open);
 
 const pinControls = setupPins(() => directory, next => {
   directory = next;
@@ -683,10 +685,16 @@ const pinControls = setupPins(() => directory, next => {
 
 const syncPins = pinControls.sync;
 
+const openSketchEditor = setupSketchEditor(() => directory, next => {
+  directory = next;
+  render();
+  element('#plan-status').textContent = 'Room sketch saved in this browser.';
+});
+
 const planControls = setupFloorPlans(() => directory, next => {
   directory = next;
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins);
+}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !sketchEditor.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins, openSketchEditor);
 
 try {
   directory = await load();

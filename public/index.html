@@ -121,10 +121,11 @@
           <div class="inline">
             <button id="choose-plan" type="button" disabled>Choose floor-plan image</button>
             <button id="blank-sketch-action" type="button" class="secondary" disabled>Start blank room sketch</button>
+            <button id="edit-room-sketch" type="button" class="secondary" aria-haspopup="dialog" hidden>Edit room sketch</button>
             <input id="plan-file" type="file" accept="image/png,image/jpeg" hidden>
           </div>
           <p id="image-plan-help">Use a fictional PNG or JPEG, up to 8 MiB and 8 megapixels. Images stay in this browser.</p>
-          <p id="sketch-plan-help" hidden>This sketch uses a fixed artboard, not real-world measurements. Room rectangles can be viewed from a full backup; drawing rooms is not available in this preview. Image files cannot replace a sketch.</p>
+          <p id="sketch-plan-help" hidden>This sketch uses a fixed artboard, not real-world measurements. Room rectangles do not move or assign device pins. Image files cannot replace a sketch.</p>
           <div id="sketch-room-list" hidden>
             <h3>Rooms drawn on this sketch</h3>
             <ul></ul>
@@ -239,6 +240,35 @@
         <div class="actions">
           <button type="button" class="secondary" id="restore-cancel">Cancel</button>
           <button type="submit" class="danger" id="restore-confirm">Replace directory</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="room-sketch-editor" aria-labelledby="room-sketch-editor-title" aria-describedby="room-sketch-editor-note">
+      <form novalidate>
+        <h2 id="room-sketch-editor-title" tabindex="-1" autofocus>Edit room sketch</h2>
+        <p id="room-sketch-editor-note">Add a named room or choose an existing room. The artboard is 1000 × 750 drawing units, not real measurements. Naming an existing room updates its directory label; pins and links stay in place.</p>
+        <fieldset id="sketch-room-fields">
+          <label>Room to draw <select id="sketch-room-choice"></select></label>
+          <fieldset id="sketch-room-geometry">
+            <label>Room name <input id="sketch-room-name" maxlength="80"></label>
+            <div class="room-sketch-dimensions">
+              <label>Left <input id="sketch-room-x" type="number" min="0" step="1" inputmode="numeric"></label>
+              <label>Top <input id="sketch-room-y" type="number" min="0" step="1" inputmode="numeric"></label>
+              <label>Width <input id="sketch-room-width" type="number" min="40" step="1" inputmode="numeric"></label>
+              <label>Height <input id="sketch-room-height" type="number" min="40" step="1" inputmode="numeric"></label>
+            </div>
+            <p>Tap the preview to move the top-left corner, or use the fields above to position and resize the room.</p>
+            <div id="room-sketch-preview" aria-hidden="true">
+              <div id="room-sketch-draft" class="sketch-room" hidden></div>
+            </div>
+          </fieldset>
+          <button id="sketch-room-remove" type="button" class="secondary" hidden>Remove rectangle…</button>
+        </fieldset>
+        <p id="sketch-room-preview-note" role="status"></p>
+        <p id="sketch-room-error" role="alert"></p>
+        <div class="actions">
+          <button id="sketch-room-cancel" type="button" class="secondary">Cancel</button>
+          <button id="sketch-room-save" type="submit" disabled>Save rectangle</button>
         </div>
       </form>
     </dialog>

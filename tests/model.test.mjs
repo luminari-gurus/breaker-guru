@@ -6,7 +6,8 @@ import { percentPosition, pointOnImage } from '../dist/placement.js';
 import { circuitView, resolveSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls } from '../dist/switches.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
-import { artboardHeight, artboardWidth, blankSketch, validateRoomSketch } from '../dist/room-sketch.js';
+import { editSketchRoom } from '../dist/sketch-edit.js';
+import { artboardHeight, artboardWidth, blankSketch, newSketchRoomLabel, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
 import { panelLayout } from '../dist/panel-layout.js';
 import { previewPanelEdit } from '../dist/panel-edit.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
@@ -948,4 +949,129 @@ test('placing or moving a pin cannot erase unknown IndexedDB point or placement 
   assert.deepEqual(movedImage.points.find(point => point.id === imagePointId).placement, { x: 0.12, y: 0.4 });
   assert.equal(hasUnsupportedWorkspaceData(movedImage), true);
   await assert.rejects(() => exportWorkspace(movedImage), /cannot safely handle/);
+});
+
+
+test('adding, renaming, moving and removing a sketch rectangle never changes pins, assignment or another floor', async () => {
+  const { directory, floorId, roomId, pointId } = await mixedSketchFixture();
+  const pinned = setPlacement(setBlankSketch(directory, floorId, true), pointId, { x: 0.35, y: 0.25 });
+  const bounds = { x: 140, y: 80, width: 240, height: 200 };
+  const created = editSketchRoom(pinned, floorId, {
+    kind: 'draw', create: true, roomId: 'created-room', name: '  Reading corner ', bounds,
+  });
+  assert.deepEqual(created.rooms.at(-1), { id: 'created-room', floorId, name: 'Reading corner' });
+  assert.deepEqual(created.floors.at(-1).sketch.rooms, [{ roomId: 'created-room', ...bounds }]);
+  const drawn = editSketchRoom(created, floorId, {
+    kind: 'draw', create: false, roomId, name: 'Marked workshop', bounds,
+  });
+  const movedBounds = { x: 520, y: 50, width: 375, height: 250 };
+  const moved = editSketchRoom(drawn, floorId, {
+    kind: 'draw', create: false, roomId, name: 'Marked workshop', bounds: movedBounds,
+  });
+  assert.deepEqual(moved.floors.at(-1).sketch.rooms[1], { roomId, ...movedBounds });
+  const removed = editSketchRoom(moved, floorId, { kind: 'remove', roomId });
+  assert.deepEqual(removed.floors.at(-1).sketch.rooms, [{ roomId: 'created-room', ...bounds }]);
+  assert.equal(removed.rooms.find(room => room.id === roomId).name, 'Marked workshop');
+  assert.equal(removed.rooms, moved.rooms);
+  for (const next of [created, drawn, moved, removed]) {
+    assert.equal(next.floors[0], pinned.floors[0]);
+    assert.equal(next.points, pinned.points);
+    assert.equal(next.breakers, pinned.breakers);
+    assert.notEqual(next.revision, pinned.revision);
+  }
+  assert.throws(() => editSketchRoom(removed, floorId, { kind: 'remove', roomId }), /rectangle on this sketch/);
+  assert.throws(() => editSketchRoom(removed, 'ground', { kind: 'remove', roomId }), /floor with a room sketch/);
+  assert.throws(() => editSketchRoom(removed, floorId, {
+    kind: 'draw', create: false, roomId, name: 'Marked workshop', bounds: { ...bounds, x: 800 },
+  }), /within|inside the artboard/);
+  assert.throws(() => editSketchRoom(removed, floorId, {
+    kind: 'draw', create: true, roomId, name: 'Conflicting room ID', bounds,
+  }), /choose an existing room/i);
+});
+
+test('sketch rewrites fail closed on unknown target geometry and preserve compatible unrelated data', async () => {
+  const { directory, floorId, roomId } = await mixedSketchFixture();
+  const floorData = setBlankSketch(directory, floorId, true);
+  const draw = { kind: 'draw', create: false, roomId, name: 'Workshop', bounds: { x: 120, y: 60, width: 150, height: 180 } };
+  const drawn = editSketchRoom(floorData, floorId, draw);
+  const original = structuredClone(drawn);
+  const floors = structuredClone(drawn);
+  floors.floors.future = { preserved: true };
+  assert.throws(() => editSketchRoom(structuredClone(floors), floorId, draw), /floor data this version cannot safely edit/);
+  const rectangleArray = structuredClone(drawn);
+  rectangleArray.floors.at(-1).sketch.rooms.future = true;
+  assert.throws(() => editSketchRoom(structuredClone(rectangleArray), floorId, draw), /valid, unique room rectangles/);
+  const target = structuredClone(drawn);
+  target.floors.at(-1).sketch.rooms[0].futureWallType = 'unrecognized';
+  assert.throws(() => editSketchRoom(structuredClone(target), floorId, { kind: 'remove', roomId }), /valid, unique room rectangles/);
+  const roomArray = structuredClone(drawn);
+  roomArray.rooms.future = { protected: true };
+  assert.throws(() => editSketchRoom(structuredClone(roomArray), floorId, { ...draw, name: 'Renamed' }),
+    /room data this version cannot safely edit/);
+  const geometryOnly = editSketchRoom(roomArray, floorId, { ...draw, bounds: { ...draw.bounds, y: 120 } });
+  assert.equal(geometryOnly.rooms, roomArray.rooms);
+  assert.deepEqual(geometryOnly.rooms.future, { protected: true });
+  assert.equal(hasUnsupportedWorkspaceData(geometryOnly), true);
+
+  const current = structuredClone(drawn);
+  current.floors.at(-1).futureLabel = true;
+  current.rooms.at(-1).futureRoom = true;
+  current.points.futureData = true;
+  const renamed = editSketchRoom(current, floorId, { ...draw, name: 'Renamed' });
+  assert.equal(renamed.floors.at(-1).futureLabel, true);
+  assert.equal(renamed.rooms.at(-1).futureRoom, true);
+  assert.equal(renamed.points, current.points);
+  assert.equal(hasUnsupportedWorkspaceData(renamed), true);
+  assert.deepEqual(drawn, original);
+});
+
+
+test('sketch controls disambiguate duplicate room names using drawing coordinates and stable ordinal fallback', () => {
+  const rooms = [
+    { id: 'closet-b', name: 'Closet' }, { id: 'closet-a', name: 'Closet' }, { id: 'closet-c', name: 'Closet' },
+    { id: 'closet-d', name: 'Closet' }, { id: 'washroom', name: 'Washroom' }, { id: 'study', name: 'Study' },
+  ];
+  const sketch = { ...blankSketch(), rooms: [
+    sketchRect('closet-a', { x: 100, y: 50 }),
+    sketchRect('closet-b', { x: 500, y: 300 }),
+    sketchRect('closet-d', { x: 500, y: 300 }),
+    sketchRect('study'),
+  ] };
+  const choices = sketchRoomChoices(rooms, sketch);
+  assert.deepEqual(choices.map(({ id, label }) => [id, label]), [
+    ['closet-a', 'Closet (left 100, top 50)'],
+    ['closet-b', 'Closet (left 500, top 300; room 2)'],
+    ['closet-c', 'Closet (not drawn yet; room 3)'],
+    ['closet-d', 'Closet (left 500, top 300; room 4)'],
+    ['study', 'Study'],
+    ['washroom', 'Washroom (not drawn yet)'],
+  ]);
+  assert.deepEqual(sketchRoomChoices([...rooms].reverse(), { ...sketch, rooms: [...sketch.rooms].reverse() }), choices);
+  assert.equal(new Set(choices.map(room => room.label)).size, choices.length);
+});
+
+
+test('sketch choice labels reserve literal names and the new-room action after whitespace normalization', () => {
+  const rooms = [
+    { id: 'a', name: 'Closet' },
+    { id: 'b', name: 'Closet' },
+    { id: 'c', name: 'Closet (left 100,   top 60)' },
+    { id: 'd', name: 'New room' },
+    { id: 'e', name: 'New  room (choice 2)' },
+    { id: 'f', name: 'Closet (left 100, top 60) (choice 2)' },
+  ];
+  const sketch = { ...blankSketch(), rooms: rooms.map((room, index) =>
+    sketchRect(room.id, { x: 100 + index * 100, y: 60 })) };
+  const choices = sketchRoomChoices(rooms, sketch);
+  const label = id => choices.find(room => room.id === id).label;
+  assert.equal(label('a'), 'Closet (left 100, top 60) (choice 3)');
+  assert.equal(label('b'), 'Closet (left 200, top 60)');
+  assert.equal(label('c'), rooms[2].name);
+  assert.equal(label('d'), 'New room (choice 3)');
+  assert.equal(label('e'), rooms[4].name);
+  assert.equal(label('f'), rooms[5].name);
+  const rendered = [newSketchRoomLabel, ...choices.map(room => room.label)]
+    .map(text => text.trim().replace(/\s+/g, ' ').toLowerCase());
+  assert.equal(new Set(rendered).size, rendered.length);
+  assert.deepEqual(sketchRoomChoices([...rooms].reverse(), { ...sketch, rooms: [...sketch.rooms].reverse() }), choices);
 });
