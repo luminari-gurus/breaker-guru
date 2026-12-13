@@ -920,3 +920,32 @@ test('v3 full backups transfer sketches and still refuse lossy legacy replacemen
   assert.equal(hasUnsupportedWorkspaceData(foreign), true);
   assert.throws(() => replacementFromWorkspace(foreign, parsed), /cannot safely handle/);
 });
+
+
+test('placing or moving a pin cannot erase unknown IndexedDB point or placement fields', async () => {
+  const { directory, floorId, pointId } = await mixedSketchFixture();
+  const mixed = setPlacement(setBlankSketch(directory, floorId, true), pointId, { x: 0.56, y: 0.72 });
+  const imagePointId = mixed.points.find(point => point.placement && point.floorId === 'ground').id;
+  const arrayAnnotated = structuredClone(mixed);
+  arrayAnnotated.points.futureIndex = { ordinal: 7 };
+  const storedArray = structuredClone(arrayAnnotated);
+  validate(storedArray);
+  assert.equal(hasUnsupportedWorkspaceData(storedArray), true);
+  for (const id of [pointId, imagePointId]) {
+    assert.throws(() => setPlacement(storedArray, id, { x: 0.4, y: 0.3 }), /pin data this version cannot safely edit/);
+  }
+  assert.deepEqual(storedArray.points.futureIndex, { ordinal: 7 });
+  await assert.rejects(() => exportWorkspace(storedArray), /cannot safely handle/);
+
+  const pinAnnotated = structuredClone(mixed);
+  pinAnnotated.points.find(point => point.id === pointId).placement.futureCalibration = { frozen: true };
+  const storedPin = structuredClone(pinAnnotated);
+  validate(storedPin);
+  assert.throws(() => setPlacement(storedPin, pointId, { x: 0.12, y: 0.4 }), /pin data this version cannot safely edit/);
+  const movedImage = setPlacement(storedPin, imagePointId, { x: 0.12, y: 0.4 });
+  assert.deepEqual(movedImage.points.find(point => point.id === pointId).placement,
+    { x: 0.56, y: 0.72, futureCalibration: { frozen: true } });
+  assert.deepEqual(movedImage.points.find(point => point.id === imagePointId).placement, { x: 0.12, y: 0.4 });
+  assert.equal(hasUnsupportedWorkspaceData(movedImage), true);
+  await assert.rejects(() => exportWorkspace(movedImage), /cannot safely handle/);
+});

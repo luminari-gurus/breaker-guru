@@ -324,12 +324,19 @@ export function setupPins(
       error.textContent = 'Enter two percentages between 0 and 100.';
       return;
     }
+    let proposed: Directory;
+    try {
+      proposed = setPlacement(before, id, placement);
+    } catch (reason) {
+      error.textContent = reason instanceof Error ? reason.message : 'The previous pin location is unchanged.';
+      return;
+    }
     committing = cancel.disabled = submit.disabled = get<HTMLFieldSetElement>('placement-editor-fields').disabled = true;
     floor.disabled = true;
     error.textContent = '';
     let next: Directory;
     try {
-      next = await save(before, setPlacement(before, id, placement));
+      next = await save(before, proposed);
     } catch (reason) {
       const stale = reason instanceof StaleEdit;
       error.textContent = stale

@@ -1,7 +1,7 @@
 import { validatePanelPositions, type PhysicalSlots } from './panel-positions.js';
 import { validPlacement, type Placement } from './placement.js';
 import { validateFloorPlan, type FloorPlan } from './plan-format.js';
-import { indexedArrayOnly } from './record-shape.js';
+import { exactKeys, indexedArrayOnly } from './record-shape.js';
 import { blankSketch, validateRoomSketch, type RoomSketch } from './room-sketch.js';
 
 export const mainPanel = { id: 'main', name: 'Main panel' };
@@ -281,9 +281,14 @@ export function setPlacement(directory: Directory, id: string, placement: Placem
       !validPlacement(placement)) {
     throw new Error('Choose a valid device location on a floor that has a plan.');
   }
+  // Mapping the point array or replacing an annotated placement could drop
+  // fields that survive IndexedDB structured cloning but are not understood.
+  if (!indexedArrayOnly(directory.points) || (point.placement && !exactKeys(point.placement, ['x', 'y']))) {
+    throw new Error('This workspace contains pin data this version cannot safely edit. Open a version that supports it.');
+  }
   const next = {
     ...directory, revision: crypto.randomUUID(),
-    points: replace(directory.points, id, { ...point, placement: { ...placement } }),
+    points: replace(directory.points, id, { ...point, placement: { x: placement.x, y: placement.y } }),
   };
   validate(next);
   return next;

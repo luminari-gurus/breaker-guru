@@ -106,7 +106,8 @@ artboard keeps pins in the same relative positions as the window or zoom
 changes. Markers use the same **Place pin** controls as an image-based
 plan. Images on other floors are unchanged; an image and a sketch cannot
 replace each other on the same floor. **Remove empty room sketch** is
-available only while that sketch has no rectangles or device pins.
+available only while that sketch has no rectangles or device pins. This
+preview can move pins but cannot clear an individual pin yet.
 
 This preview can display labeled rectangles restored from a compatible full
 backup. Creating, moving and resizing those room rectangles in the app
