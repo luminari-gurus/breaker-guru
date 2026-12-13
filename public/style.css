@@ -203,7 +203,29 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   overscroll-behavior: contain;
 }
 #map-stage { position: relative; width: 100%; }
-#saved-plan { position: absolute; inset: 0; display: block; width: 100%; height: 100%; max-height: none; }
+#saved-plan, #saved-sketch { position: absolute; inset: 0; width: 100%; height: 100%; }
+#saved-plan { display: block; max-height: none; }
+#saved-plan[hidden], #saved-sketch[hidden] { display: none; }
+#saved-sketch {
+  background-color: #f3f9fc;
+  background-image: linear-gradient(#b5ccd9 1px, transparent 1px),
+    linear-gradient(90deg, #b5ccd9 1px, transparent 1px);
+  background-size: 5% 6.666667%;
+  outline: 1px solid #91aabb;
+  outline-offset: -1px;
+}
+.sketch-room {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  padding: .15rem .25rem;
+  background: #d4ecf6ba;
+  border: 2px solid #246484;
+  color: #12334e;
+  font-weight: 650;
+  font-size: .83rem;
+  overflow-wrap: anywhere;
+}
 #map-pins { position: absolute; inset: 0; pointer-events: none; }
 .map-pin {
   position: absolute;

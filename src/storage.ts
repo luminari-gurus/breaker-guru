@@ -11,15 +11,14 @@ export class StaleEdit extends Error {}
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('breaker-guru', 4);
+    const request = indexedDB.open('breaker-guru', 5);
     request.onupgradeneeded = event => {
       if (event.oldVersion === 0) {
         request.result.createObjectStore(storeName);
         return;
       }
-      // Versions 2 and 3 keep their snapshots without a rewrite. Opening v4
-      // prevents older tabs from dropping explicit panel data on an edit or
-      // restore, just as v3 fenced writers unaware of the reset revision.
+      // Versions 2–4 keep their snapshots without a rewrite. Opening v5
+      // prevents older tabs from misreading or overwriting sketch data.
       if (event.oldVersion !== 1) return;
       const tx = request.transaction!;
       const store = tx.objectStore(storeName);
