@@ -136,6 +136,11 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 .pick input { width: 1.15rem; min-height: auto; flex: none; margin: 0; }
 .breaker-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .layout-controls { padding: .65rem 1.25rem; }
+.panel-settings-summary { padding: .65rem 1.25rem 0; overflow-wrap: anywhere; }
+#view-panel-room[hidden] { display: none; }
+#panel-settings { max-height: calc(100% - 2rem); overflow: auto; overflow-wrap: anywhere; }
+#panel-settings-error { color: #a12c16; font-weight: 600; }
+#panel-settings-error:not(:empty), #panel-settings-preview:not(:empty) { margin-top: .65rem; }
 #panel-position-editor { max-height: calc(100% - 2rem); overflow: auto; overflow-wrap: anywhere; }
 #panel-position-editor [hidden] { display: none; }
 #panel-position-preview:not(:empty), #panel-position-warning:not(:empty), #panel-position-error:not(:empty) { margin-top: .55rem; }

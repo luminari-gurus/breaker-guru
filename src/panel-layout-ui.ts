@@ -1,6 +1,6 @@
 import type { Breaker, Directory } from './model.js';
 import { orderedPositions } from './query.js';
-import { maxLayoutPosition } from './panel-positions.js';
+import { panelSlotLimit } from './panel-positions.js';
 import { panelLayout, type PanelSlot } from './panel-layout.js';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, label?: string) => {
@@ -14,6 +14,8 @@ export function renderPanelLayout(view: HTMLElement, directory: Directory, activ
   const { rows, fallback } = panelLayout(directory);
   const summary = el('p', 'Numbered labels suggest positions when none were explicitly recorded. This directory is not a safety check.');
   const content: HTMLElement[] = [summary];
+  const count = directory.panelSettings?.slotCount;
+  if (count != null) content.push(el('p', 'Configured size: ' + count + (count === 1 ? ' slot.' : ' slots.')));
 
   const circuitButton = (breaker: Breaker, position: string, detail?: string) => {
     const button = el('button');
@@ -27,8 +29,12 @@ export function renderPanelLayout(view: HTMLElement, directory: Directory, activ
     button.append(el('span', breaker.amps === null ? 'Rating unknown' : breaker.amps + ' A'));
     return button;
   };
-  const renderSlot = (slot: PanelSlot) => {
+  const renderSlot = (slot: PanelSlot | null) => {
     const cell = el('td');
+    if (!slot) {
+      cell.textContent = 'No slot';
+      return cell;
+    }
     const position = 'Slot ' + slot.position;
     if (slot.kind === 'positioned') {
       const description = slot.slots.length === 2 ? 'Linked slots ' + slot.slots.join(' and ') : 'Recorded position';
@@ -73,7 +79,7 @@ export function renderPanelLayout(view: HTMLElement, directory: Directory, activ
     list.className = 'layout-fallback';
     const reasons = {
       nonstandard: 'Not a positive whole-number label',
-      outside: 'Outside the displayed range (1–' + maxLayoutPosition + ')',
+      outside: 'Outside the displayed range (1–' + panelSlotLimit(directory) + ')',
       conflict: 'Matches another entry for the same slot',
       explicit: 'Label overlaps a recorded physical position',
     };

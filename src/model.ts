@@ -1,4 +1,4 @@
-import { validatePanelPositions, type PhysicalSlots } from './panel-positions.js';
+import { validatePanelPositions, validPanelSettings, type PanelSettings, type PhysicalSlots } from './panel-positions.js';
 import { validPlacement, type Placement } from './placement.js';
 import { validateFloorPlan, type FloorPlan } from './plan-format.js';
 import { exactKeys, indexedArrayOnly } from './record-shape.js';
@@ -50,6 +50,7 @@ export type Directory = {
   rooms: Room[];
   breakers: Breaker[];
   recordedEmptySlots?: number[];
+  panelSettings?: PanelSettings;
   points: Point[];
 };
 
@@ -110,6 +111,13 @@ export function validate(value: unknown): asserts value is Directory {
     }
     if (breaker.poles !== null && (!Number.isSafeInteger(breaker.poles) || breaker.poles <= 0)) {
       throw new Error('Enter a positive whole number of poles or leave it blank.');
+    }
+  }
+  if (Object.hasOwn(data, 'panelSettings')) {
+    if (!validPanelSettings(data.panelSettings)) throw new Error('Invalid main panel settings.');
+    const roomId = data.panelSettings.roomId;
+    if (roomId !== null && !roomById.has(roomId)) {
+      throw new Error('The main panel must refer to an existing room. Unassign the panel before removing its room.');
     }
   }
   validatePanelPositions(data);

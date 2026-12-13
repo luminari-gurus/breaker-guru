@@ -1,3 +1,5 @@
+import { panelRoomChoices } from './panel-config.js';
+import { setupPanelSettings } from './panel-config-ui.js';
 import { setupPanelEditor } from './panel-edit-ui.js';
 import { setupPanelPrint } from './print-ui.js';
 import { renderPanelLayout } from './panel-layout-ui.js';
@@ -52,6 +54,8 @@ const operation = element<HTMLDialogElement>('#operation');
 const switchDialog = element<HTMLDialogElement>('#switch-editor');
 const printDialog = element<HTMLDialogElement>('#panel-print-preview');
 const panelEditor = element<HTMLDialogElement>('#panel-position-editor');
+const panelSettings = element<HTMLDialogElement>('#panel-settings');
+const viewPanelRoom = element<HTMLButtonElement>('#view-panel-room');
 const sketchEditor = element<HTMLDialogElement>('#room-sketch-editor');
 const eraseDialog = element<HTMLDialogElement>('#erase-preview');
 const operationForm = element<HTMLFormElement>('#operation form');
@@ -333,6 +337,13 @@ function renderLocations() {
 }
 
 function renderBreakers() {
+  const roomId = directory.panelSettings?.roomId;
+  const label = roomId ? panelRoomChoices(directory).find(room => room.id === roomId)?.label : null;
+  const count = directory.panelSettings?.slotCount;
+  element('#panel-settings-summary').textContent = label ? 'Panel room: ' + label : 'Panel room unassigned.';
+  if (count != null) element('#panel-settings-summary').append(' · ' + count + (count === 1 ? ' configured slot' : ' configured slots'));
+  viewPanelRoom.hidden = !label;
+  viewPanelRoom.onclick = roomId ? () => { focusRecord(roomId); } : null;
   const breakers = element('#breakers');
   breakers.replaceChildren();
   const { breaker: active } = resolveSelection(directory, activeRecord);
@@ -638,6 +649,11 @@ form.onsubmit = async event => {
 };
 
 const enablePanelPrint = setupPanelPrint(() => directory);
+const enablePanelSettings = setupPanelSettings(() => directory, next => {
+  directory = next;
+  render();
+  status.textContent = 'Main panel settings saved in this browser.';
+});
 const enablePanelEditor = setupPanelEditor(
   () => directory,
   () => resolveSelection(directory, activeRecord).breaker?.id,
@@ -667,7 +683,7 @@ const syncBackup = setupBackup(() => directory, next => {
   resetFilters();
   status.textContent = '';
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !sketchEditor.open && !element<HTMLDialogElement>('#plan-preview').open);
+}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !element<HTMLDialogElement>('#plan-preview').open);
 
 const pinControls = setupPins(() => directory, next => {
   directory = next;
@@ -694,7 +710,7 @@ const openSketchEditor = setupSketchEditor(() => directory, next => {
 const planControls = setupFloorPlans(() => directory, next => {
   directory = next;
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !sketchEditor.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins, openSketchEditor);
+}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins, openSketchEditor);
 
 try {
   directory = await load();
@@ -705,6 +721,7 @@ try {
   for (const control of [...editButtons, filters, layoutToggle]) control.disabled = false;
   enablePanelPrint();
   enablePanelEditor();
+  enablePanelSettings();
 } catch {
   status.className = 'failure';
   status.textContent = 'Cannot open local data. Close any other directory tabs, check browser storage and reload. Editing is disabled.';
