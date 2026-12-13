@@ -880,7 +880,8 @@ test('local directory persists, protects edits, and hands off records between is
   const roomSave = roomEditor.getByRole('button', { name: 'Save rectangle' });
   await button('Edit room sketch').tap();
   await roomEditor.getByRole('textbox', { name: 'Room name' }).fill('Fixture workshop');
-  await roomEditor.locator('#room-sketch-preview').tap({ position: { x: 18, y: 18 } });
+  const sketchPreview = roomEditor.locator('#room-sketch-preview');
+  await sketchPreview.tap({ position: { x: 150, y: 90 } });
   assert.notEqual(await roomEditor.getByRole('spinbutton', { name: 'Left', exact: true }).inputValue(), '100');
   await roomSave.tap();
   await roomEditor.waitFor({ state: 'hidden' });
@@ -889,6 +890,42 @@ test('local directory persists, protects edits, and hands off records between is
   await roomEditor.getByRole('spinbutton', { name: 'Left', exact: true }).fill('310');
   await roomEditor.getByRole('spinbutton', { name: 'Top', exact: true }).fill('130');
   await roomEditor.getByRole('spinbutton', { name: 'Width', exact: true }).fill('375');
+  const drawing = async () => Promise.all(['Left', 'Top', 'Width', 'Height'].map(async name =>
+    Number(await roomEditor.getByRole('spinbutton', { name, exact: true }).inputValue())));
+  const lowerRight = roomEditor.locator('[data-room-corner="bottom-right"]');
+  assert.equal(await roomEditor.locator('[data-room-corner]:visible').count(), 4);
+  await sketchPreview.evaluate(preview => preview.scrollIntoView({ block: 'center' }));
+  const board = await sketchPreview.boundingBox();
+  const initialTarget = await lowerRight.boundingBox();
+  assert.deepEqual([initialTarget.width, initialTarget.height], [44, 44]);
+  await page.mouse.move(initialTarget.x + 22, initialTarget.y + 22);
+  await page.mouse.down();
+  // Releasing beyond the canvas clamps to its edge, not a new position.
+  await page.mouse.move(board.x + board.width + 28, board.y + board.height + 28, { steps: 3 });
+  await page.mouse.up();
+  const dragged = [310, 130, 690, 620];
+  assert.deepEqual(await drawing(), dragged);
+
+  const cornerPoint = async () => {
+    const target = await lowerRight.boundingBox();
+    return { x: target.x + 18, y: target.y + 18 };
+  };
+  const touch = await context.newCDPSession(page);
+  const contact = await cornerPoint();
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [contact] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: contact.x - 30, y: contact.y - 25 }] });
+  assert.ok((await drawing())[2] < dragged[2], 'A touch drag updates the draft.');
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await touch.detach();
+  assert.deepEqual(await drawing(), dragged, 'Pointer cancellation restores the previous draft.');
+
+  const escapePoint = await cornerPoint();
+  await page.mouse.move(escapePoint.x, escapePoint.y);
+  await page.mouse.down();
+  await page.mouse.move(escapePoint.x - 30, escapePoint.y - 25);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.deepEqual(await drawing(), dragged, 'Escape cancels the gesture without closing the draft.');
   await roomSave.click();
   await roomEditor.waitFor({ state: 'hidden' });
   await page.reload();
@@ -909,7 +946,7 @@ test('local directory persists, protects edits, and hands off records between is
   const exportedRoom = workspaceWire.records.rooms.find(room => room.name === 'Fixture workshop');
   assert.equal(exportedRoom.floorId, exportedSketch.id);
   assert.deepEqual(exportedSketch.sketch,
-    { width: 1000, height: 750, rooms: [{ roomId: exportedRoom.id, x: 310, y: 130, width: 375, height: 225 }] });
+    { width: 1000, height: 750, rooms: [{ roomId: exportedRoom.id, x: 310, y: 130, width: 690, height: 620 }] });
   assert.deepEqual(workspaceWire.records.points.find(point => point.name === 'Sketch fixture outlet').placement, { x: 0.45, y: 0.72 });
   const workspaceIds = workspaceWire.records.points.map(point => 'record-' + point.id).sort();
 
@@ -996,12 +1033,12 @@ test('local directory persists, protects edits, and hands off records between is
   await button('Edit rectangle: Fixture workshop', fullTarget).click();
   const restoredRoom = fullTarget.getByRole('dialog', { name: 'Edit room sketch: Sketch fixture floor' });
   const restoredWidth = restoredRoom.getByRole('spinbutton', { name: 'Width', exact: true });
-  assert.equal(await restoredWidth.inputValue(), '375');
+  assert.equal(await restoredWidth.inputValue(), '690');
   await restoredWidth.fill('575');
   await fullTarget.keyboard.press('Escape');
   await restoredRoom.waitFor({ state: 'hidden' });
   const shape = fullTarget.locator('#saved-sketch .sketch-room');
-  assert.deepEqual(await shape.evaluate(room => [room.style.left, room.style.width]), ['31%', '37.5%']);
+  assert.deepEqual(await shape.evaluate(room => [room.style.left, room.style.width]), ['31%', '69%']);
   assert.deepEqual(await restoredSketchPin.evaluate(pin => [pin.style.left, pin.style.top]), ['45%', '72%']);
   await fullTarget.setViewportSize({ width: 1280, height: 800 });
   await combobox('View floor plan', fullTarget).selectOption({ label: 'Upstairs' });

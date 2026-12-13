@@ -257,9 +257,15 @@
               <label>Width <input id="sketch-room-width" type="number" min="40" step="1" inputmode="numeric"></label>
               <label>Height <input id="sketch-room-height" type="number" min="40" step="1" inputmode="numeric"></label>
             </div>
-            <p>Tap the preview to move the top-left corner, or use the fields above to position and resize the room.</p>
+            <p>Drag a corner to resize. Tap elsewhere on the grid to move the room, or use the fields above. Save to apply any changes.</p>
             <div id="room-sketch-preview" aria-hidden="true">
               <div id="room-sketch-draft" class="sketch-room" hidden></div>
+              <div id="room-sketch-handles" hidden>
+                <span data-room-corner="top-left"></span>
+                <span data-room-corner="top-right"></span>
+                <span data-room-corner="bottom-left"></span>
+                <span data-room-corner="bottom-right"></span>
+              </div>
             </div>
           </fieldset>
           <button id="sketch-room-remove" type="button" class="secondary" hidden>Remove rectangle…</button>
