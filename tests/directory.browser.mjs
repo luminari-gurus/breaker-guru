@@ -13,18 +13,29 @@ const legacy = { revision: 'legacy',
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png' };
 
 test('local directory persists, protects edits, and hands off records between isolated browsers', async t => {
-  const server = createServer(async (req, res) => {
-    if (req.url === '/fixture') return res.end('Fixture origin');
-    const path = req.url === '/' ? '/index.html' : req.url;
+  let phaseStarted = performance.now();
+  const finishPhase = name => {
+    const now = performance.now();
+    console.log('Workspace pilot phase: ' + name + ' (' + ((now - phaseStarted) / 1000).toFixed(1) + 's)');
+    phaseStarted = now;
+  };
+  // A build is immutable for this run. Serve the same bytes on each local
+  // request without repeating disk reads for every module and reload.
+  const builtPaths = (await readdir('dist', { withFileTypes: true }))
+    .filter(entry => entry.isFile()).map(entry => '/' + entry.name);
+  const assets = new Map();
+  await Promise.all(builtPaths.map(async path => {
     const match = /^\/[a-z-]+\.(html|js|css|png)$/.exec(path);
-    if (match) {
-      const data = await readFile('dist' + path).catch(() => null);
-      if (data) {
-        res.setHeader('Content-Type', types[match[1]]);
-        return res.end(data);
-      }
-    }
-    res.writeHead(404).end();
+    if (!match) return;
+    const data = await readFile('dist' + path).catch(() => null);
+    if (data) assets.set(path, { data, type: types[match[1]] });
+  }));
+  const server = createServer((req, res) => {
+    if (req.url === '/fixture') return res.end('Fixture origin');
+    const asset = assets.get(req.url === '/' ? '/index.html' : req.url);
+    if (!asset) return res.writeHead(404).end();
+    res.setHeader('Content-Type', asset.type);
+    res.end(asset.data);
   });
   server.listen(0, '127.0.0.1');
   t.after(() => server.close());
@@ -34,9 +45,7 @@ test('local directory persists, protects edits, and hands off records between is
   t.after(() => browser.close());
   // Passive only: do not reroute requests or add service-worker, CORS or
   // connection blocks that could mask the behavior of the shipped app.
-  const staticPaths = new Set(['/', '/fixture', ...(
-    await readdir('dist', { withFileTypes: true })
-  ).filter(entry => entry.isFile()).map(entry => '/' + entry.name)]);
+  const staticPaths = new Set(['/', '/fixture', ...builtPaths]);
   let staticRequests = 0;
   const unexpected = [];
   const observedContext = async options => {
@@ -247,6 +256,7 @@ test('local directory persists, protects edits, and hands off records between is
   assert.equal(await button('Delete breaker: 10 · Auxiliary').count(), 0);
   await button('West wall · Ground floor · Inferred').waitFor();
 
+  finishPhase('directory entry and operations');
   // Transfer a real downloaded file to a clean context without a shared DB.
   await button('Edit device: Hall light').click();
   await combobox('Breaker').selectOption({ label: '2, 4 · Study' });
@@ -445,6 +455,7 @@ test('local directory persists, protects edits, and hands off records between is
   await blocked.getByText(/This is a partial backup/).waitFor();
   assert.equal(await blocked.getByRole('button', { name: 'Replace directory' }).isDisabled(), true);
 
+  finishPhase('directory backups and switch controls');
   // Generate two abstract test images locally. JPEG also carries a synthetic
   // EXIF orientation so the saved image must turn pixels and discard metadata.
   const encodedImage = async (mime, width, height) => Buffer.from(await page.evaluate(
@@ -862,6 +873,7 @@ test('local directory persists, protects edits, and hands off records between is
   assert.deepEqual(workspaceWire.records.floors.map(f => [f.plan.width, f.plan.height]), [[48, 80], [96, 60]]);
   const workspaceIds = workspaceWire.records.points.map(point => 'record-' + point.id).sort();
 
+  finishPhase('images, pins, and panel editor');
   // Two independent profiles never share storage. A separate empty tab
   // is left holding a draft to also verify that deletion is not an ABA reset.
   const fullContext = await observedContext({ viewport: { width: 1280, height: 800 } });
@@ -1138,6 +1150,7 @@ test('local directory persists, protects edits, and hands off records between is
   await page.getByText(/Cannot open local data/).waitFor();
   assert.equal(await button('Add device').isDisabled(), true);
 
+  finishPhase('workspace handoff and recovery');
   // An overflowing preview opens at the decision heading, not at Delete.
   const tallPage = await (await observedContext({ viewport: { width: 360, height: 640 } })).newPage();
   tallPage.setDefaultTimeout(5_000);
@@ -1286,6 +1299,7 @@ test('local directory persists, protects edits, and hands off records between is
   assert.deepEqual(unchanged, invalid);
   assert.ok(staticRequests > 0, 'The observer must see actual app requests.');
   assert.deepEqual(unexpected, [], 'No non-static, external, query-bearing, body-bearing, or WebSocket requests.');
+  finishPhase('delete preview, layout fallback, and print');
   console.log('Workspace pilot: Chrome ' + browser.version() + ', 360×740 touch → 1280×800 desktop; ' +
     staticRequests + ' local static GET requests, zero unexpected network requests.');
 });
