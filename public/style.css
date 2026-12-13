@@ -217,8 +217,43 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #room-sketch-editor { max-height: calc(100% - 2rem); overflow: auto; overflow-wrap: anywhere; }
 #sketch-room-error { color: #a12c16; font-weight: 600; }
 .room-sketch-dimensions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .3rem .75rem; }
-#room-sketch-preview { position: relative; width: min(100%, 14rem); aspect-ratio: 4 / 3; margin-block: .5rem; }
+#room-sketch-preview {
+  position: relative;
+  width: min(calc(100% - 2.6rem), 14rem);
+  aspect-ratio: 4 / 3;
+  margin: 2.6rem auto;
+}
 #room-sketch-draft { background: #acdaeb; outline: 2px dashed #246484; }
+#room-sketch-handles { position: absolute; inset: 0; pointer-events: none; }
+[data-room-corner] {
+  /* Stretch the hit targets outwards so all four remain usable on a tiny room. */
+  --hot-x: 3px;
+  --hot-y: 3px;
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  transform: translate(calc(-1 * var(--hot-x)), calc(-1 * var(--hot-y)));
+  pointer-events: auto;
+  touch-action: none;
+  cursor: nwse-resize;
+}
+[data-room-corner^="top"] { --hot-y: 41px; }
+[data-room-corner$="left"] { --hot-x: 41px; }
+[data-room-corner="top-right"], [data-room-corner="bottom-left"] { cursor: nesw-resize; }
+[data-room-corner]::before {
+  content: "";
+  position: absolute;
+  left: var(--hot-x);
+  top: var(--hot-y);
+  width: 11px;
+  height: 11px;
+  transform: translate(-50%, -50%);
+  border: 2px solid white;
+  border-radius: 50%;
+  background: #0b5275;
+  box-shadow: 0 0 0 1px #0b5275;
+  pointer-events: none;
+}
 #sketch-room-list li { margin-block: .3rem; overflow-wrap: anywhere; }
 #sketch-room-list button { max-width: 100%; overflow-wrap: anywhere; }
 .sketch-room {

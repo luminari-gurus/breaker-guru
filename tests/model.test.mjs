@@ -7,7 +7,7 @@ import { circuitView, resolveSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls } from '../dist/switches.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
 import { editSketchRoom } from '../dist/sketch-edit.js';
-import { artboardHeight, artboardWidth, blankSketch, newSketchRoomLabel, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
+import { artboardHeight, artboardWidth, blankSketch, newSketchRoomLabel, resizeRoomCorner, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
 import { panelLayout } from '../dist/panel-layout.js';
 import { previewPanelEdit } from '../dist/panel-edit.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
@@ -1074,4 +1074,36 @@ test('sketch choice labels reserve literal names and the new-room action after w
     .map(text => text.trim().replace(/\s+/g, ' ').toLowerCase());
   assert.equal(new Set(rendered).size, rendered.length);
   assert.deepEqual(sketchRoomChoices([...rooms].reverse(), { ...sketch, rooms: [...sketch.rooms].reverse() }), choices);
+});
+
+
+test('each dragged corner moves in drawing units while the opposite corner stays fixed', () => {
+  const start = { x: 200, y: 150, width: 300, height: 250 };
+  for (const [corner, expected] of [
+    ['top-left', { x: 235, y: 130, width: 265, height: 270 }],
+    ['top-right', { x: 200, y: 130, width: 335, height: 270 }],
+    ['bottom-left', { x: 235, y: 150, width: 265, height: 230 }],
+    ['bottom-right', { x: 200, y: 150, width: 335, height: 230 }],
+  ]) assert.deepEqual(resizeRoomCorner(start, corner, 35.25, -20.25), expected);
+  assert.deepEqual(resizeRoomCorner(start, 'top-left', 0, 0), start);
+  assert.deepEqual(resizeRoomCorner(start, 'bottom-right', Infinity, 50), start);
+  assert.deepEqual(start, { x: 200, y: 150, width: 300, height: 250 });
+});
+
+test('corner drags clamp independently to the artboard and minimum size without crossing', () => {
+  const start = { x: 200, y: 150, width: 300, height: 250 };
+  for (const [corner, dx, dy, expected] of [
+    ['top-left', -2000, -2000, { x: 0, y: 0, width: 500, height: 400 }],
+    ['top-right', 2000, -2000, { x: 200, y: 0, width: 800, height: 400 }],
+    ['bottom-left', -2000, 2000, { x: 0, y: 150, width: 500, height: 600 }],
+    ['bottom-right', 2000, 2000, { x: 200, y: 150, width: 800, height: 600 }],
+    ['top-left', 2000, 2000, { x: 460, y: 360, width: 40, height: 40 }],
+    ['top-right', -2000, 2000, { x: 200, y: 360, width: 40, height: 40 }],
+    ['bottom-left', 2000, -2000, { x: 460, y: 150, width: 40, height: 40 }],
+    ['bottom-right', -2000, -2000, { x: 200, y: 150, width: 40, height: 40 }],
+  ]) {
+    const bounds = resizeRoomCorner(start, corner, dx, dy);
+    assert.deepEqual(bounds, expected);
+    validateRoomSketch({ ...blankSketch(), rooms: [{ roomId: 'room', ...bounds }] });
+  }
 });

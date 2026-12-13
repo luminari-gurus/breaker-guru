@@ -8,6 +8,9 @@ export const minRoomSize = 40;
 export const maxSketchRooms = 100;
 export const newSketchRoomLabel = 'New room';
 
+export const roomCorners = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
+export type RoomCorner = typeof roomCorners[number];
+
 export type RoomBounds = { x: number; y: number; width: number; height: number };
 export type RoomRect = RoomBounds & { roomId: string };
 export type RoomSketch = { width: typeof artboardWidth; height: typeof artboardHeight; rooms: RoomRect[] };
@@ -31,6 +34,20 @@ export function validateRoomSketch(value: unknown): asserts value is RoomSketch 
       new Set(rooms.map(room => room.roomId)).size !== rooms.length) {
     throw new Error('A room sketch must use the fixed artboard with valid, unique room rectangles inside its bounds.');
   }
+}
+
+export function resizeRoomCorner(bounds: RoomBounds, corner: RoomCorner, deltaX: number, deltaY: number): RoomBounds {
+  if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return bounds;
+  const clamp = (value: number, minimum: number, maximum: number) => Math.max(minimum, Math.min(maximum, value));
+  let left = bounds.x;
+  let right = left + bounds.width;
+  let top = bounds.y;
+  let bottom = top + bounds.height;
+  if (corner.endsWith('left')) left = clamp(left + Math.round(deltaX), 0, right - minRoomSize);
+  else right = clamp(right + Math.round(deltaX), left + minRoomSize, artboardWidth);
+  if (corner.startsWith('top')) top = clamp(top + Math.round(deltaY), 0, bottom - minRoomSize);
+  else bottom = clamp(bottom + Math.round(deltaY), top + minRoomSize, artboardHeight);
+  return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 export function rectangleStyle(rectangle: RoomBounds) {
