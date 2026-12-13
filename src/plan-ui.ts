@@ -1,6 +1,7 @@
 import { floorSurface, setBlankSketch, setFloorPlan, type Directory, type Floor, type ReplacementPolicy } from './model.js';
 import { type FloorPlan } from './plan-format.js';
 import { normalizePlan } from './plan-image.js';
+import { rectangleStyle } from './room-sketch.js';
 import { byName } from './query.js';
 import { save, StaleEdit } from './storage.js';
 
@@ -26,10 +27,12 @@ export function setupFloorPlans(
   committed: (next: Directory) => void,
   mayOpenPreview: () => boolean,
   syncPins: () => void,
+  openSketchEditor: (roomId?: string) => void,
 ) {
   const floors = get<HTMLSelectElement>('plan-floor');
   const choose = get<HTMLButtonElement>('choose-plan');
   const sketchAction = get<HTMLButtonElement>('blank-sketch-action');
+  const editSketch = get<HTMLButtonElement>('edit-room-sketch');
   const sketchSurface = get('saved-sketch');
   const sketchList = get('sketch-room-list');
   const file = get<HTMLInputElement>('plan-file');
@@ -62,14 +65,17 @@ export function setupFloorPlans(
       const name = named.get(rectangle.roomId) ?? '';
       const shape = document.createElement('div');
       shape.className = 'sketch-room';
-      shape.style.left = rectangle.x / sketch.width * 100 + '%';
-      shape.style.top = rectangle.y / sketch.height * 100 + '%';
-      shape.style.width = rectangle.width / sketch.width * 100 + '%';
-      shape.style.height = rectangle.height / sketch.height * 100 + '%';
+      Object.assign(shape.style, rectangleStyle(rectangle));
       shape.textContent = name;
       sketchSurface.append(shape);
       const row = document.createElement('li');
-      row.textContent = name;
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'secondary';
+      edit.dataset.sketchRoom = rectangle.roomId;
+      edit.textContent = 'Edit rectangle: ' + name;
+      edit.onclick = () => openSketchEditor(rectangle.roomId);
+      row.append(edit);
       list.append(row);
     }
   }
@@ -90,6 +96,8 @@ export function setupFloorPlans(
     choose.textContent = plan ? 'Choose replacement image' : 'Choose floor-plan image';
     get('image-plan-help').hidden = Boolean(sketch);
     get('sketch-plan-help').hidden = !sketch;
+    editSketch.hidden = !sketch;
+    editSketch.disabled = sketchSaving || reading || preview.open;
     const canRemoveSketch = sketch && !sketch.rooms.length &&
       !current().points.some(point => point.floorId === selected?.id && point.placement);
     sketchAction.hidden = Boolean(plan || (sketch && !canRemoveSketch));

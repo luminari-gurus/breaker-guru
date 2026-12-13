@@ -6,7 +6,8 @@ export const artboardHeight = 750;
 export const minRoomSize = 40;
 export const maxSketchRooms = 100;
 
-export type RoomRect = { roomId: string; x: number; y: number; width: number; height: number };
+export type RoomBounds = { x: number; y: number; width: number; height: number };
+export type RoomRect = RoomBounds & { roomId: string };
 export type RoomSketch = { width: typeof artboardWidth; height: typeof artboardHeight; rooms: RoomRect[] };
 
 export const blankSketch = (): RoomSketch => ({ width: artboardWidth, height: artboardHeight, rooms: [] });
@@ -28,4 +29,11 @@ export function validateRoomSketch(value: unknown): asserts value is RoomSketch 
       new Set(rooms.map(room => room.roomId)).size !== rooms.length) {
     throw new Error('A room sketch must use the fixed artboard with valid, unique room rectangles inside its bounds.');
   }
+}
+
+export function rectangleStyle(rectangle: RoomBounds) {
+  return {
+    left: rectangle.x / artboardWidth * 100 + '%', top: rectangle.y / artboardHeight * 100 + '%',
+    width: rectangle.width / artboardWidth * 100 + '%', height: rectangle.height / artboardHeight * 100 + '%',
+  };
 }

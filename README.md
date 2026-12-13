@@ -109,10 +109,13 @@ replace each other on the same floor. **Remove empty room sketch** is
 available only while that sketch has no rectangles or device pins. This
 preview can move pins but cannot clear an individual pin yet.
 
-This preview can display labeled rectangles restored from a compatible full
-backup. Creating, moving and resizing those room rectangles in the app
-comes in the next slice. Artboard positions are not real dimensions, and a
-rectangle does not own or move nearby devices.
+Choose **Edit room sketch** to draw and name a new room or select an
+existing room on that floor. Use the fields to reposition or resize its
+rectangle. You can also tap the preview to position its top-left corner.
+Choose a room’s **Edit rectangle** button to select it directly. Cancel
+leaves the saved geometry alone. **Remove rectangle…** removes only the
+shape after confirmation. Device pins, circuit links, and the room record
+remain; the drawing is not a measurement or a source of device assignments.
 
 ## Switch controls
 
