@@ -1,3 +1,4 @@
+import { setupPanelEditor } from './panel-edit-ui.js';
 import { setupPanelPrint } from './print-ui.js';
 import { renderPanelLayout } from './panel-layout-ui.js';
 import { setupSwitchEditor } from './switch-ui.js';
@@ -49,6 +50,7 @@ const clearSelection = element<HTMLButtonElement>('#clear-selection');
 const operation = element<HTMLDialogElement>('#operation');
 const switchDialog = element<HTMLDialogElement>('#switch-editor');
 const printDialog = element<HTMLDialogElement>('#panel-print-preview');
+const panelEditor = element<HTMLDialogElement>('#panel-position-editor');
 const eraseDialog = element<HTMLDialogElement>('#erase-preview');
 const operationForm = element<HTMLFormElement>('#operation form');
 const confirm = element<HTMLButtonElement>('#operation-confirm');
@@ -634,6 +636,15 @@ form.onsubmit = async event => {
 };
 
 const enablePanelPrint = setupPanelPrint(() => directory);
+const enablePanelEditor = setupPanelEditor(
+  () => directory,
+  () => resolveSelection(directory, activeRecord).breaker?.id,
+  next => {
+    directory = next;
+    render();
+    status.textContent = 'Panel positions saved in this browser.';
+  },
+);
 
 const openSwitchEditor = setupSwitchEditor(() => directory, next => {
   directory = next;
@@ -654,7 +665,7 @@ const syncBackup = setupBackup(() => directory, next => {
   resetFilters();
   status.textContent = '';
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !element<HTMLDialogElement>('#plan-preview').open);
+}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !element<HTMLDialogElement>('#plan-preview').open);
 
 const pinControls = setupPins(() => directory, next => {
   directory = next;
@@ -675,7 +686,7 @@ const syncPins = pinControls.sync;
 const planControls = setupFloorPlans(() => directory, next => {
   directory = next;
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins);
+}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins);
 
 try {
   directory = await load();
@@ -685,6 +696,7 @@ try {
   status.textContent = '';
   for (const control of [...editButtons, filters, layoutToggle]) control.disabled = false;
   enablePanelPrint();
+  enablePanelEditor();
 } catch {
   status.className = 'failure';
   status.textContent = 'Cannot open local data. Close any other directory tabs, check browser storage and reload. Editing is disabled.';
