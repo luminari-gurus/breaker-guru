@@ -1,6 +1,9 @@
 import type { Directory } from './model.js';
 import { pointOnImage } from './placement.js';
-import { artboardHeight, artboardWidth, minRoomSize, newSketchRoomLabel, rectangleStyle, sketchRoomChoices, validRoomRect, type RoomBounds } from './room-sketch.js';
+import {
+  artboardHeight, artboardWidth, minRoomSize, newSketchRoomLabel, rectangleStyle, resizeRoomCorner, roomCorners,
+  sketchRoomChoices, validRoomRect, type RoomBounds, type RoomCorner,
+} from './room-sketch.js';
 import { type SketchRoomEdit } from './sketch-edit.js';
 import { saveSketchRoom, StaleEdit } from './storage.js';
 
@@ -22,6 +25,10 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
   const height = get<HTMLInputElement>('sketch-room-height');
   const canvas = get('room-sketch-preview');
   const draftShape = get('room-sketch-draft');
+  const handles = get('room-sketch-handles');
+  const corners = roomCorners.map(corner => ({
+    corner, handle: handles.querySelector<HTMLElement>('[data-room-corner="' + corner + '"]')!,
+  }));
   const note = get('sketch-room-preview-note');
   const problem = get('sketch-room-error');
   const cancel = get<HTMLButtonElement>('sketch-room-cancel');
@@ -33,6 +40,21 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
   let saving = false;
   let stale = false;
   let openedFromRoom: string | undefined;
+  let drag: {
+    pointer: number; handle: HTMLElement; corner: RoomCorner; bounds: RoomBounds;
+    clientX: number; clientY: number; scaleX: number; scaleY: number;
+  } | null = null;
+  let suppressDragClick = false;
+
+  const readBounds = (): RoomBounds => ({
+    x: x.valueAsNumber, y: y.valueAsNumber, width: width.valueAsNumber, height: height.valueAsNumber,
+  });
+  function writeBounds(bounds: RoomBounds) {
+    x.value = String(bounds.x);
+    y.value = String(bounds.y);
+    width.value = String(bounds.width);
+    height.value = String(bounds.height);
+  }
 
   const roomId = () => selector.value === 'new' ? undefined : selector.value.slice('room:'.length);
   const rectangle = () => before?.floors.find(floor => floor.id === floorId)?.sketch?.rooms
@@ -40,7 +62,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
 
   function update() {
     const exists = rectangle();
-    const bounds = { x: x.valueAsNumber, y: y.valueAsNumber, width: width.valueAsNumber, height: height.valueAsNumber };
+    const bounds = readBounds();
     const validBounds = validRoomRect({ roomId: 'draft', ...bounds });
     const cleanName = name.value.trim();
     remove.hidden = !exists;
@@ -51,12 +73,19 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     if (!draftShape.hidden) {
       Object.assign(draftShape.style, rectangleStyle(bounds));
       draftShape.textContent = cleanName || 'Room preview';
+      for (const { corner, handle } of corners) {
+        const horizontal = bounds.x + (corner.endsWith('right') ? bounds.width : 0);
+        const vertical = bounds.y + (corner.startsWith('bottom') ? bounds.height : 0);
+        handle.style.left = horizontal / artboardWidth * 100 + '%';
+        handle.style.top = vertical / artboardHeight * 100 + '%';
+      }
     }
     confirm.disabled = true;
     problem.textContent = '';
     if (!before || current().revision !== before.revision || get<HTMLSelectElement>('plan-floor').value !== floorId) {
       stale = true;
     }
+    handles.hidden = draftShape.hidden || saving || stale;
     if (stale) {
       note.textContent = '';
       problem.textContent = 'Not saved. The workspace or selected floor changed. Cancel and reopen the editor.';
@@ -66,7 +95,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
       note.textContent = 'This removes the rectangle only. The named room, device assignments, and pins stay in place.';
       const id = roomId();
       if (!id || !exists) return null;
-      confirm.disabled = saving;
+      confirm.disabled = saving || Boolean(drag);
       return { kind: 'remove', roomId: id } as const;
     }
     if (!validBounds) {
@@ -77,19 +106,17 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
       ? 'Preview: left ' + bounds.x + ', top ' + bounds.y + ', width ' + bounds.width + ', height ' + bounds.height + '.'
       : 'Enter a name to save this room.';
     if (!cleanName || cleanName.length > 80) return null;
-    confirm.disabled = saving;
+    confirm.disabled = saving || Boolean(drag);
     return { kind: 'draw', bounds, name: cleanName } as const;
   }
 
   function loadChoice() {
+    finishDrag(false, false);
     removing = false;
     const selected = roomId();
     const bounds = rectangle() ?? startingBounds;
     name.value = before?.rooms.find(room => room.id === selected)?.name ?? '';
-    x.value = String(bounds.x);
-    y.value = String(bounds.y);
-    width.value = String(bounds.width);
-    height.value = String(bounds.height);
+    writeBounds(bounds);
     canvas.querySelectorAll('.sketch-preview-existing').forEach(shape => shape.remove());
     const shapes = before?.floors.find(floor => floor.id === floorId)?.sketch?.rooms ?? [];
     const named = new Map(before?.rooms.filter(room => room.floorId === floorId).map(room => [room.id, room.name]));
@@ -126,12 +153,68 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     dialog.scrollTop = 0;
   }
 
+  function finishDrag(restore: boolean, repaint = true) {
+    if (!drag) return;
+    const active = drag;
+    drag = null;
+    if (active.handle.hasPointerCapture(active.pointer)) active.handle.releasePointerCapture(active.pointer);
+    if (restore) writeBounds(active.bounds);
+    if (repaint) update();
+  }
+
+  function dragTo(event: PointerEvent) {
+    if (!drag || event.pointerId !== drag.pointer) return;
+    writeBounds(resizeRoomCorner(drag.bounds, drag.corner,
+      (event.clientX - drag.clientX) * drag.scaleX, (event.clientY - drag.clientY) * drag.scaleY));
+    update();
+  }
+
+  // A captured pointer can synthesize a click as it is released. Keep it
+  // out of both placement and dialog buttons, but allow the next real tap.
+  dialog.addEventListener('pointerdown', event => {
+    if (event.isPrimary && !drag) suppressDragClick = false;
+  }, true);
+  dialog.addEventListener('click', event => {
+    if (!suppressDragClick || event.detail === 0) return;
+    suppressDragClick = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+
+  canvas.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0 || drag || removing || stale || saving || handles.hidden) return;
+    const target = corners.find(({ handle }) => handle === event.target);
+    if (!target) return;
+    const bounds = readBounds();
+    const view = canvas.getBoundingClientRect();
+    if (!validRoomRect({ roomId: 'draft', ...bounds }) || view.width <= 0 || view.height <= 0) return;
+    // Keep the same handle DOM node through updates and use deltas so grabbing
+    // its enlarged touch target never jumps the rectangle to the pointer.
+    target.handle.setPointerCapture(event.pointerId);
+    drag = {
+      ...target, pointer: event.pointerId, bounds, clientX: event.clientX, clientY: event.clientY,
+      scaleX: artboardWidth / view.width, scaleY: artboardHeight / view.height,
+    };
+    suppressDragClick = true;
+    event.preventDefault();
+    update();
+  };
+  canvas.onpointermove = dragTo;
+  canvas.onpointerup = event => {
+    if (event.pointerId !== drag?.pointer) return;
+    dragTo(event);
+    finishDrag(false);
+  };
+  canvas.onpointercancel = canvas.onlostpointercapture = event => {
+    if (event.pointerId === drag?.pointer) finishDrag(true);
+  };
+
   trigger.onclick = () => open();
   selector.onchange = loadChoice;
-  for (const field of [name, x, y, width, height]) field.oninput = update;
-  remove.onclick = () => { removing = !removing; update(); };
+  for (const field of [name, x, y, width, height]) field.oninput = () => { finishDrag(false, false); update(); };
+  remove.onclick = () => { finishDrag(true, false); removing = !removing; update(); };
   canvas.onclick = event => {
-    if (removing || stale || saving) return;
+    if (event.target !== canvas || drag || removing || stale || saving) return;
     const point = pointOnImage(event.clientX, event.clientY, canvas.getBoundingClientRect());
     if (!point) return;
     const w = width.valueAsNumber;
@@ -143,9 +226,19 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     update();
   };
   cancel.onclick = () => dialog.close();
-  dialog.oncancel = event => { if (saving) event.preventDefault(); };
+  dialog.onkeydown = event => {
+    if (event.key === 'Escape' && drag) {
+      event.preventDefault();
+      finishDrag(true);
+    }
+  };
+  dialog.oncancel = event => {
+    if (saving || drag) event.preventDefault();
+    if (drag) finishDrag(true);
+  };
   dialog.onclose = () => {
     if (dialog.open) return;
+    finishDrag(false, false);
     before = null;
     const source = openedFromRoom
       ? Array.from(document.querySelectorAll<HTMLButtonElement>('[data-sketch-room]'))
@@ -155,7 +248,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
   };
   form.onsubmit = async event => {
     event.preventDefault();
-    if (saving || confirm.disabled || !before) return;
+    if (saving || drag || confirm.disabled || !before) return;
     const preview = update();
     if (!preview) return;
     const selected = roomId();
