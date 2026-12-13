@@ -1,5 +1,8 @@
+import { validatePanelPositions, type PhysicalSlots } from './panel-positions.js';
 import { validPlacement, type Placement } from './placement.js';
 import { validateFloorPlan, type FloorPlan } from './plan-format.js';
+import { exactKeys, indexedArrayOnly } from './record-shape.js';
+import { blankSketch, validateRoomSketch, type RoomSketch } from './room-sketch.js';
 
 export const mainPanel = { id: 'main', name: 'Main panel' };
 export const groundFloor = { id: 'ground', name: 'Ground floor' };
@@ -16,12 +19,14 @@ export type SwitchDetails = {
   targets: string[];
 };
 export type Confidence = 'inferred' | 'verified';
-export type Floor = { id: string; name: string; plan?: FloorPlan };
+export type Floor = { id: string; name: string; plan?: FloorPlan; sketch?: RoomSketch };
+export const floorSurface = (floor: Floor | undefined) => floor?.plan ?? floor?.sketch;
 export type Room = { id: string; floorId: string; name: string };
 export type Breaker = {
   id: string;
   panelId: string;
   positions: string[];
+  physicalSlots?: PhysicalSlots;
   name: string;
   panelLabel: string | null;
   amps: number | null;
@@ -44,6 +49,7 @@ export type Directory = {
   floors: Floor[];
   rooms: Room[];
   breakers: Breaker[];
+  recordedEmptySlots?: number[];
   points: Point[];
 };
 
@@ -74,9 +80,15 @@ export function validate(value: unknown): asserts value is Directory {
     if (!validText(record.name, 80)) throw new Error('Enter a name.');
     ids.add(record.id);
   }
-  for (const floor of data.floors) if (Object.hasOwn(floor, 'plan')) validateFloorPlan(floor.plan);
+  for (const floor of data.floors) {
+    if (Object.hasOwn(floor, 'plan')) validateFloorPlan(floor.plan);
+    if (Object.hasOwn(floor, 'sketch')) {
+      validateRoomSketch(floor.sketch);
+      if (floor.plan) throw new Error('A floor cannot use a sketch and an image at the same time.');
+    }
+  }
   const floorIds = new Set(data.floors.map(floor => floor.id));
-  const plans = new Set(data.floors.filter(floor => floor.plan).map(floor => floor.id));
+  const plans = new Set(data.floors.filter(floorSurface).map(floor => floor.id));
   const roomById = new Map(data.rooms.map(room => [room.id, room]));
   const pointById = new Map(data.points.map(point => [point.id, point]));
   const breakerIds = new Set(data.breakers.map(breaker => breaker.id));
@@ -100,7 +112,13 @@ export function validate(value: unknown): asserts value is Directory {
       throw new Error('Enter a positive whole number of poles or leave it blank.');
     }
   }
+  validatePanelPositions(data);
   for (const room of data.rooms) if (!floorIds.has(room.floorId)) throw new Error('Unknown floor.');
+  for (const floor of data.floors) {
+    if (floor.sketch?.rooms.some(rect => roomById.get(rect.roomId)?.floorId !== floor.id)) {
+      throw new Error('A sketch rectangle must refer to a directory room on the same floor.');
+    }
+  }
   for (const point of data.points) {
     if (!floorIds.has(point.floorId)) throw new Error('Unknown floor.');
     if (point.roomId !== null && roomById.get(point.roomId)?.floorId !== point.floorId) {
@@ -108,7 +126,7 @@ export function validate(value: unknown): asserts value is Directory {
     }
     if (!deviceKinds.includes(point.kind)) throw new Error('Unknown device type.');
     if (Object.hasOwn(point, 'placement') && (!plans.has(point.floorId) || !validPlacement(point.placement))) {
-      throw new Error('Device placement must be within its floor-plan image.');
+      throw new Error('Device placement must be within its floor plan or sketch.');
     }
     if (Object.hasOwn(point, 'switchDetails')) {
       const details = point.switchDetails;
@@ -182,12 +200,14 @@ export function applyEdit(directory: Directory, edit: Edit): Directory {
       next.rooms = replace(directory.rooms, edit.id, { id, name, floorId: edit.floorId });
       break;
     }
-    case 'breaker':
+    case 'breaker': {
+      const existing = directory.breakers.find(breaker => breaker.id === edit.id);
       next.breakers = replace(directory.breakers, edit.id, {
-        id, name, panelId: mainPanel.id, positions: edit.positions.map(position => position.trim()),
+        ...existing, id, name, panelId: mainPanel.id, positions: edit.positions.map(position => position.trim()),
         amps: edit.amps, poles: edit.poles, panelLabel: edit.panelLabel.trim() || null,
       });
       break;
+    }
     case 'point': {
       const previous = directory.points.find(point => point.id === edit.id);
       const unchanged = previous?.assignment?.breakerId === edit.breakerId;
@@ -218,6 +238,7 @@ export function setFloorPlan(
 ): Directory {
   const floor = directory.floors.find(record => record.id === floorId);
   if (!floor) throw new Error('Choose an existing floor.');
+  if (floor.sketch) throw new Error('Choose a floor without a room sketch for this image.');
   if (floor.plan && policy !== 'keep' && policy !== 'clear') {
     throw new Error('Choose how to handle placements for a replacement.');
   }
@@ -234,15 +255,40 @@ export function setFloorPlan(
   return next;
 }
 
-export function setPlacement(directory: Directory, id: string, placement: Placement): Directory {
-  const point = directory.points.find(item => item.id === id);
-  if (!point || !directory.floors.some(item => item.id === point.floorId && item.plan) ||
-      !validPlacement(placement)) {
-    throw new Error('Choose a valid device location on a floor that has a plan.');
+export function setBlankSketch(directory: Directory, floorId: string, create: boolean): Directory {
+  const floor = directory.floors.find(record => record.id === floorId);
+  if (!floor) throw new Error('Choose an existing floor.');
+  if (!indexedArrayOnly(directory.floors)) {
+    throw new Error('This workspace contains floor data this version cannot safely edit.');
+  }
+  const { sketch, ...withoutSketch } = floor;
+  if (create && (floor.plan || sketch)) throw new Error('Choose a blank floor for a new room sketch.');
+  if (!create && (!sketch || sketch.rooms.length ||
+      directory.points.some(point => point.floorId === floorId && point.placement))) {
+    throw new Error('Only an empty sketch without rooms or pins can be removed.');
   }
   const next = {
     ...directory, revision: crypto.randomUUID(),
-    points: replace(directory.points, id, { ...point, placement: { ...placement } }),
+    floors: replace(directory.floors, floorId, create ? { ...withoutSketch, sketch: blankSketch() } : withoutSketch),
+  };
+  validate(next);
+  return next;
+}
+
+export function setPlacement(directory: Directory, id: string, placement: Placement): Directory {
+  const point = directory.points.find(item => item.id === id);
+  if (!point || !directory.floors.some(item => item.id === point.floorId && floorSurface(item)) ||
+      !validPlacement(placement)) {
+    throw new Error('Choose a valid device location on a floor that has a plan.');
+  }
+  // Mapping the point array or replacing an annotated placement could drop
+  // fields that survive IndexedDB structured cloning but are not understood.
+  if (!indexedArrayOnly(directory.points) || (point.placement && !exactKeys(point.placement, ['x', 'y']))) {
+    throw new Error('This workspace contains pin data this version cannot safely edit. Open a version that supports it.');
+  }
+  const next = {
+    ...directory, revision: crypto.randomUUID(),
+    points: replace(directory.points, id, { ...point, placement: { x: placement.x, y: placement.y } }),
   };
   validate(next);
   return next;

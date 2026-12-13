@@ -1,8 +1,11 @@
+import { setupPanelEditor } from './panel-edit-ui.js';
 import { setupPanelPrint } from './print-ui.js';
+import { renderPanelLayout } from './panel-layout-ui.js';
 import { setupSwitchEditor } from './switch-ui.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch } from './switches.js';
 import { circuitView, resolveSelection, type Selection } from './circuits.js';
 import { setupPins } from './pins-ui.js';
+import { setupSketchEditor } from './sketch-edit-ui.js';
 import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
 import { applyEdit, canBeControlled, deviceKinds, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
@@ -32,6 +35,8 @@ const error = element('#error');
 const cancel = element<HTMLButtonElement>('#cancel');
 const submit = element<HTMLButtonElement>('#save');
 const filters = element<HTMLFieldSetElement>('#filters');
+const layoutToggle = element<HTMLButtonElement>('#panel-layout-toggle');
+const layoutView = element('#panel-layout');
 const search = element<HTMLInputElement>('#search');
 const filterFloor = element<HTMLSelectElement>('#filter-floor');
 const filterRoom = element<HTMLSelectElement>('#filter-room');
@@ -46,6 +51,8 @@ const clearSelection = element<HTMLButtonElement>('#clear-selection');
 const operation = element<HTMLDialogElement>('#operation');
 const switchDialog = element<HTMLDialogElement>('#switch-editor');
 const printDialog = element<HTMLDialogElement>('#panel-print-preview');
+const panelEditor = element<HTMLDialogElement>('#panel-position-editor');
+const sketchEditor = element<HTMLDialogElement>('#room-sketch-editor');
 const eraseDialog = element<HTMLDialogElement>('#erase-preview');
 const operationForm = element<HTMLFormElement>('#operation form');
 const confirm = element<HTMLButtonElement>('#operation-confirm');
@@ -210,10 +217,15 @@ function showOnMap(pointId: string) {
   marker?.focus();
 }
 
+function selectCircuit(id: string) {
+  selectRecord({ kind: 'breaker', id });
+  focusRecord(id);
+}
+
 function link(id: string, name: string, target: 'device' | 'breaker') {
   return button(name, 'link', () => {
     if (target === 'device') showDevice(id);
-    else { selectRecord({ kind: 'breaker', id }); focusRecord(id); }
+    else selectCircuit(id);
   });
 }
 
@@ -328,10 +340,7 @@ function renderBreakers() {
     textOrder.compare(orderedPositions(a)[0]!, orderedPositions(b)[0]!) || byName(a, b));
   for (const b of order) {
     const card = row('breaker', b.id, breakerName(b));
-    const select = button('Select circuit: ' + breakerName(b), 'secondary', () => {
-      selectRecord({ kind: 'breaker', id: b.id });
-      focusRecord(b.id);
-    });
+    const select = button('Select circuit: ' + breakerName(b), 'secondary', () => selectCircuit(b.id));
     select.setAttribute('aria-pressed', String(active?.id === b.id));
     if (active?.id === b.id) {
       card.classList.add('selected-record');
@@ -350,7 +359,15 @@ function renderBreakers() {
     breakers.append(card);
   }
   if (!breakers.childElementCount) breakers.append(text('p', 'Add a breaker to start the panel directory.'));
+  if (!layoutView.hidden) renderPanelLayout(layoutView, directory, active?.id, selectCircuit);
 }
+
+layoutToggle.onclick = () => {
+  layoutView.hidden = !layoutView.hidden;
+  layoutToggle.setAttribute('aria-expanded', String(!layoutView.hidden));
+  layoutToggle.textContent = layoutView.hidden ? 'Show panel layout' : 'Hide panel layout';
+  if (!layoutView.hidden) renderPanelLayout(layoutView, directory, resolveSelection(directory, activeRecord).breaker?.id, selectCircuit);
+};
 
 function confidenceLabel(value: string) {
   return value !== 'unassigned' ? value === 'verified' ? 'Verified' : 'Inferred' : 'Unassigned';
@@ -621,6 +638,15 @@ form.onsubmit = async event => {
 };
 
 const enablePanelPrint = setupPanelPrint(() => directory);
+const enablePanelEditor = setupPanelEditor(
+  () => directory,
+  () => resolveSelection(directory, activeRecord).breaker?.id,
+  next => {
+    directory = next;
+    render();
+    status.textContent = 'Panel positions saved in this browser.';
+  },
+);
 
 const openSwitchEditor = setupSwitchEditor(() => directory, next => {
   directory = next;
@@ -641,7 +667,7 @@ const syncBackup = setupBackup(() => directory, next => {
   resetFilters();
   status.textContent = '';
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !element<HTMLDialogElement>('#plan-preview').open);
+}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !sketchEditor.open && !element<HTMLDialogElement>('#plan-preview').open);
 
 const pinControls = setupPins(() => directory, next => {
   directory = next;
@@ -659,10 +685,16 @@ const pinControls = setupPins(() => directory, next => {
 
 const syncPins = pinControls.sync;
 
+const openSketchEditor = setupSketchEditor(() => directory, next => {
+  directory = next;
+  render();
+  element('#plan-status').textContent = 'Room sketch saved in this browser.';
+});
+
 const planControls = setupFloorPlans(() => directory, next => {
   directory = next;
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins);
+}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !sketchEditor.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins, openSketchEditor);
 
 try {
   directory = await load();
@@ -670,8 +702,9 @@ try {
   options(filterConfidence, [['', 'Any confidence'], ...confidenceOptions, ['unassigned', 'Unassigned']]);
   render();
   status.textContent = '';
-  for (const control of [...editButtons, filters]) control.disabled = false;
+  for (const control of [...editButtons, filters, layoutToggle]) control.disabled = false;
   enablePanelPrint();
+  enablePanelEditor();
 } catch {
   status.className = 'failure';
   status.textContent = 'Cannot open local data. Close any other directory tabs, check browser storage and reload. Editing is disabled.';

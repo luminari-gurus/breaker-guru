@@ -135,6 +135,29 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 .pick { display: flex; gap: .5rem; align-items: center; font-size: .9rem; min-height: 44px; }
 .pick input { width: 1.15rem; min-height: auto; flex: none; margin: 0; }
 .breaker-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.layout-controls { padding: .65rem 1.25rem; }
+#panel-position-editor { max-height: calc(100% - 2rem); overflow: auto; overflow-wrap: anywhere; }
+#panel-position-editor [hidden] { display: none; }
+#panel-position-preview:not(:empty), #panel-position-warning:not(:empty), #panel-position-error:not(:empty) { margin-top: .55rem; }
+#panel-position-error { color: #a12c16; font-weight: 600; }
+.panel-layout { padding: 0 1.25rem 1rem; overflow-wrap: anywhere; }
+.panel-layout > p, .panel-layout > h3 { margin-block: .5rem; }
+.layout-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: .35rem; }
+.layout-table caption { text-align: left; font-weight: 700; }
+.layout-table th { text-align: left; }
+.layout-table td {
+  vertical-align: top;
+  border: 1px solid #c8d9e4;
+  border-radius: .55rem;
+  padding: .3rem;
+  font-size: .9rem;
+}
+.layout-circuit { display: block; width: 100%; text-align: left; padding: .5rem; overflow-wrap: anywhere; }
+.layout-circuit > * { display: block; }
+.layout-circuit[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #14747e; background: #effbfd; }
+.layout-fallback { padding-inline-start: 1.25rem; margin: .5rem 0; }
+.layout-fallback li { margin-block: .5rem; }
+
 .danger { background: #952e1b; }
 .danger:hover { background: #75200f; }
 #operation { max-height: calc(100% - 2rem); overflow: auto; }
@@ -180,7 +203,36 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   overscroll-behavior: contain;
 }
 #map-stage { position: relative; width: 100%; }
-#saved-plan { position: absolute; inset: 0; display: block; width: 100%; height: 100%; max-height: none; }
+#saved-plan, #saved-sketch { position: absolute; inset: 0; width: 100%; height: 100%; }
+#saved-plan { display: block; max-height: none; }
+#saved-plan[hidden], #saved-sketch[hidden] { display: none; }
+#saved-sketch, #room-sketch-preview {
+  background-color: #f3f9fc;
+  background-image: linear-gradient(#b5ccd9 1px, transparent 1px),
+    linear-gradient(90deg, #b5ccd9 1px, transparent 1px);
+  background-size: 5% 6.666667%;
+  outline: 1px solid #91aabb;
+  outline-offset: -1px;
+}
+#room-sketch-editor { max-height: calc(100% - 2rem); overflow: auto; overflow-wrap: anywhere; }
+#sketch-room-error { color: #a12c16; font-weight: 600; }
+.room-sketch-dimensions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .3rem .75rem; }
+#room-sketch-preview { position: relative; width: min(100%, 14rem); aspect-ratio: 4 / 3; margin-block: .5rem; }
+#room-sketch-draft { background: #acdaeb; outline: 2px dashed #246484; }
+#sketch-room-list li { margin-block: .3rem; overflow-wrap: anywhere; }
+#sketch-room-list button { max-width: 100%; overflow-wrap: anywhere; }
+.sketch-room {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  padding: .15rem .25rem;
+  background: #d4ecf6ba;
+  border: 2px solid #246484;
+  color: #12334e;
+  font-weight: 650;
+  font-size: .83rem;
+  overflow-wrap: anywhere;
+}
 #map-pins { position: absolute; inset: 0; pointer-events: none; }
 .map-pin {
   position: absolute;

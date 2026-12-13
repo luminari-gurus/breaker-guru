@@ -12,6 +12,12 @@ and [MVP roadmap](docs/mvp-plan.md).
 
 ## Try it locally
 
+When previewing the `post-mvp` branch, use a separate localhost port or
+browser profile from the MVP. This branch upgrades its origin's IndexedDB
+to version 5, so an older build cannot open that workspace afterward.
+The commands below use port 4173; choose an unused port for the preview if
+the MVP already used that origin.
+
 With Node.js 24+ and Python 3:
 
 ```sh
@@ -43,6 +49,26 @@ tabs open, close them and reload. If another tab saves first, reload
 before editing again to avoid overwriting newer changes. Unsaved drafts
 do not survive reload.
 
+## Physical panel view
+
+The breaker directory is the default. Choose **Show panel layout** to see
+recorded numbered positions with odds on the left and evens on the right.
+The view shows positions 1–42 and summarizes long stretches without records.
+Non-numeric labels, out-of-range positions, and collisions (like `2` and
+`02`) remain available below the grid and in the directory. Select a
+position to open its circuit and navigate to connected devices. A blank
+position means there is no record, not that a physical slot is empty.
+Numbered labels suggest positions only until a position is explicitly recorded.
+Choose **Edit panel positions** to record one slot or two linked slots.
+For a linked pair, enter the upper slot; the next slot down in the same
+column is two numbers higher. Choose **No recorded position** to clear a
+breaker's placement without changing its entered labels. Use **Mark a slot
+empty** or **Clear an empty mark** for a separate empty-slot observation.
+Review the change before saving. Explicit records take precedence over
+suggestions, and overlapping entered labels stay in the list. A linked pair describes recorded placement only,
+not electrical pole count, wiring, or whether a position is safe.
+The table and printout continue to use the original entered labels.
+
 ## Floor-plan images
 
 Under **Floor plans**, choose a floor and then a fictional PNG or JPEG.
@@ -72,6 +98,24 @@ opening a filtered-out device's details does not clear those filters.
 A directory backup omits the image and is marked partial; the app blocks a
 directory restore that would replace a workspace with a stored plan. Use
 the full workspace backup to transfer plans. Keep test data fictional.
+
+## Room sketches
+
+Choose a floor with no image, then **Start blank room sketch**. Its fixed
+artboard keeps pins in the same relative positions as the window or zoom
+changes. Markers use the same **Place pin** controls as an image-based
+plan. Images on other floors are unchanged; an image and a sketch cannot
+replace each other on the same floor. **Remove empty room sketch** is
+available only while that sketch has no rectangles or device pins. This
+preview can move pins but cannot clear an individual pin yet.
+
+Choose **Edit room sketch** to draw and name a new room or select an
+existing room on that floor. Use the fields to reposition or resize its
+rectangle. You can also tap the preview to position its top-left corner.
+Choose a room’s **Edit rectangle** button to select it directly. Cancel
+leaves the saved geometry alone. **Remove rectangle…** removes only the
+shape after confirmation. Device pins, circuit links, and the room record
+remain; the drawing is not a measurement or a source of device assignments.
 
 ## Switch controls
 
@@ -103,19 +147,25 @@ records. The sheet is not an indication of live power or electrical safety.
 ## Workspace backups and local deletion
 
 **Download full workspace backup** saves a local JSON file with directory
-records and IDs, floor plans, placements, switch controls, and evidence.
+records and IDs, floor-plan images, room sketches, placements, switch controls, panel layout
+annotations, and evidence.
 It is not a panel printout and can contain sensitive details. Keep it
 private; the app does not upload it. Move it to another browser by choosing
 **Choose backup file**, reviewing the counts, and confirming replacement.
 Restore does not merge. Imported image pixels are re-encoded locally to
 discard incoming metadata, while preserving normalized dimensions.
-The full format limits files to 32 MiB and images to 24 MiB total.
+The full format limits files to 32 MiB and images to 24 MiB total. New full
+backups use version 3. Full v1 and v2 files remain readable, but neither
+can replace a workspace that contains a room sketch. A v1 file also cannot
+replace explicit panel positions. The restore preview includes counts for
+room sketches, rectangles, recorded breaker slots and slots marked empty.
 For smaller record-only exports, the independently versioned legacy format
-is still readable and limited to 1 MB. It omits floor plans, pins and switch
-controls; replacement is refused if those or unrecognized data would be lost.
+is still readable and limited to 1 MB. It omits images, room sketches, pins, switch
+controls and panel layout annotations. Replacement is refused if those or
+unrecognized data would be lost.
 
 **Delete local workspace** requires typing DELETE in a confirmation. It
-removes the directory and its images in one local transaction, without
+removes the directory, images and sketches in one local transaction, without
 deleting files you previously downloaded. Keep a backup if you may want
 to restore later. This version refuses full export, replacement or deletion
 when it cannot account for data from an unsupported workspace version.

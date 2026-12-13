@@ -42,6 +42,11 @@
               <button type="button" id="open-print-preview" class="secondary" disabled>Preview panel print</button>
             </div>
           </div>
+          <div class="layout-controls inline">
+            <button type="button" id="panel-layout-toggle" class="secondary" aria-expanded="false" aria-controls="panel-layout" disabled>Show panel layout</button>
+            <button type="button" id="edit-panel-positions" class="secondary" aria-haspopup="dialog" disabled>Edit panel positions</button>
+          </div>
+          <div id="panel-layout" class="panel-layout" role="region" aria-label="Panel layout" hidden></div>
           <div id="breakers"></div>
         </section>
         <section id="device-view" aria-labelledby="outlet-title">
@@ -106,6 +111,7 @@
               aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight">
               <div id="map-stage">
                 <img id="saved-plan" draggable="false" alt="">
+                <div id="saved-sketch" aria-hidden="true" hidden></div>
                 <div id="map-pins" aria-label="Map pins"></div>
                 <span id="map-draft-pin" aria-hidden="true" hidden></span>
               </div>
@@ -114,9 +120,16 @@
           <p id="saved-plan-size" hidden></p>
           <div class="inline">
             <button id="choose-plan" type="button" disabled>Choose floor-plan image</button>
+            <button id="blank-sketch-action" type="button" class="secondary" disabled>Start blank room sketch</button>
+            <button id="edit-room-sketch" type="button" class="secondary" aria-haspopup="dialog" hidden>Edit room sketch</button>
             <input id="plan-file" type="file" accept="image/png,image/jpeg" hidden>
           </div>
-          <p>Use a fictional PNG or JPEG, up to 8 MiB and 8 megapixels. Images stay in this browser.</p>
+          <p id="image-plan-help">Use a fictional PNG or JPEG, up to 8 MiB and 8 megapixels. Images stay in this browser.</p>
+          <p id="sketch-plan-help" hidden>This sketch uses a fixed artboard, not real-world measurements. Room rectangles do not move or assign device pins. Image files cannot replace a sketch.</p>
+          <div id="sketch-room-list" hidden>
+            <h3>Rooms drawn on this sketch</h3>
+            <ul></ul>
+          </div>
           <p id="plan-status" role="status"></p>
           <section id="map-directory" aria-labelledby="map-directory-title">
             <div class="section-head">
@@ -147,8 +160,8 @@
       <section id="backup-tools" aria-labelledby="backup-title">
         <div class="section-head"><h2 id="backup-title">Workspace backups</h2></div>
         <div class="backup-content">
-          <p>A full backup includes private floor plans, pins, switch controls, labels, and evidence notes. Store it somewhere private. This app never uploads it.</p>
-          <p>Browser profiles and devices do not share records automatically. Directory-only backups omit floor plans, pins, and switch controls.</p>
+          <p>A full backup includes private floor plans, room sketches, pins, switch controls, panel layout annotations, labels, and evidence notes. Store it somewhere private. This app never uploads it.</p>
+          <p>Browser profiles and devices do not share records automatically. Directory-only backups omit images, room sketches, pins, switch controls, and panel layout annotations.</p>
           <p id="workspace-backup-guard" hidden>This workspace contains data this version does not understand. Full export and local deletion are unavailable; open a version that supports the data.</p>
           <div class="inline">
             <button id="download-full-backup" type="button" disabled>Download full workspace backup</button>
@@ -230,6 +243,35 @@
         </div>
       </form>
     </dialog>
+    <dialog id="room-sketch-editor" aria-labelledby="room-sketch-editor-title" aria-describedby="room-sketch-editor-note">
+      <form novalidate>
+        <h2 id="room-sketch-editor-title" tabindex="-1" autofocus>Edit room sketch</h2>
+        <p id="room-sketch-editor-note">Add a named room or choose an existing room. The artboard is 1000 × 750 drawing units, not real measurements. Naming an existing room updates its directory label; pins and links stay in place.</p>
+        <fieldset id="sketch-room-fields">
+          <label>Room to draw <select id="sketch-room-choice"></select></label>
+          <fieldset id="sketch-room-geometry">
+            <label>Room name <input id="sketch-room-name" maxlength="80"></label>
+            <div class="room-sketch-dimensions">
+              <label>Left <input id="sketch-room-x" type="number" min="0" step="1" inputmode="numeric"></label>
+              <label>Top <input id="sketch-room-y" type="number" min="0" step="1" inputmode="numeric"></label>
+              <label>Width <input id="sketch-room-width" type="number" min="40" step="1" inputmode="numeric"></label>
+              <label>Height <input id="sketch-room-height" type="number" min="40" step="1" inputmode="numeric"></label>
+            </div>
+            <p>Tap the preview to move the top-left corner, or use the fields above to position and resize the room.</p>
+            <div id="room-sketch-preview" aria-hidden="true">
+              <div id="room-sketch-draft" class="sketch-room" hidden></div>
+            </div>
+          </fieldset>
+          <button id="sketch-room-remove" type="button" class="secondary" hidden>Remove rectangle…</button>
+        </fieldset>
+        <p id="sketch-room-preview-note" role="status"></p>
+        <p id="sketch-room-error" role="alert"></p>
+        <div class="actions">
+          <button id="sketch-room-cancel" type="button" class="secondary">Cancel</button>
+          <button id="sketch-room-save" type="submit" disabled>Save rectangle</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="plan-preview" aria-labelledby="plan-preview-title" aria-describedby="plan-preview-note">
       <form>
         <h2 id="plan-preview-title" tabindex="-1" autofocus></h2>
@@ -277,6 +319,42 @@
         </div>
       </form>
     </dialog>
+    <dialog id="panel-position-editor" aria-labelledby="panel-position-title" aria-describedby="panel-position-note">
+      <form novalidate>
+        <h2 id="panel-position-title" tabindex="-1" autofocus>Edit panel positions</h2>
+        <p id="panel-position-note">Record physical locations independently of entered labels, ratings, and device links. Records do not establish electrical safety.</p>
+        <fieldset id="panel-position-fields">
+          <label>Change
+            <select id="panel-position-change">
+              <option value="breaker">Breaker position</option>
+              <option value="mark">Mark a slot empty</option>
+              <option value="unmark">Clear an empty mark</option>
+            </select>
+          </label>
+          <div id="panel-breaker-fields">
+            <label>Breaker <select id="panel-position-breaker"></select></label>
+            <label>Recorded placement
+              <select id="panel-position-placement">
+                <option value="none">No recorded position</option>
+                <option value="single">One slot</option>
+                <option value="pair">Two linked slots</option>
+              </select>
+            </label>
+            <label id="panel-position-start-field" hidden>Starting slot <input id="panel-position-start" type="number" min="1" step="1" inputmode="numeric"></label>
+          </div>
+          <label id="panel-position-empty-field" hidden>Slot number <input id="panel-position-empty" type="number" min="1" step="1" inputmode="numeric"></label>
+        </fieldset>
+        <div role="status">
+          <p id="panel-position-preview"></p>
+          <p id="panel-position-warning"></p>
+        </div>
+        <p id="panel-position-error" role="alert"></p>
+        <div class="actions">
+          <button type="button" id="panel-position-cancel" class="secondary">Cancel</button>
+          <button type="submit" id="panel-position-save" disabled>Save panel positions</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="panel-print-preview" aria-labelledby="panel-print-title" aria-describedby="panel-print-note">
       <h2 id="panel-print-title" tabindex="-1" autofocus>Panel print preview</h2>
       <p id="panel-print-note">The printout includes the recorded labels and device areas below. Review them before sharing. Floor plans, photos, evidence notes and other workspace details are omitted.</p>
@@ -290,7 +368,7 @@
     <dialog id="erase-preview" aria-labelledby="erase-title" aria-describedby="erase-description">
       <form>
         <h2 id="erase-title" tabindex="-1" autofocus>Delete local workspace?</h2>
-        <p id="erase-description">This removes all local directory records, images, pins, and switch controls for this browser. It cannot be undone except from a separate backup. Downloaded files and other browser profiles are not changed.</p>
+        <p id="erase-description">This removes all local directory records, images, sketches, pins, and switch controls for this browser. It cannot be undone except from a separate backup. Downloaded files and other browser profiles are not changed.</p>
         <label>Type DELETE to confirm <input id="erase-phrase" autocomplete="off" spellcheck="false" required></label>
         <p id="erase-error" role="alert"></p>
         <div class="actions">

@@ -1,6 +1,7 @@
-import { type Directory, type ReplacementPolicy, setFloorPlan } from './model.js';
+import { floorSurface, setBlankSketch, setFloorPlan, type Directory, type Floor, type ReplacementPolicy } from './model.js';
 import { type FloorPlan } from './plan-format.js';
 import { normalizePlan } from './plan-image.js';
+import { rectangleStyle, sketchRoomChoices } from './room-sketch.js';
 import { byName } from './query.js';
 import { save, StaleEdit } from './storage.js';
 
@@ -26,9 +27,14 @@ export function setupFloorPlans(
   committed: (next: Directory) => void,
   mayOpenPreview: () => boolean,
   syncPins: () => void,
+  openSketchEditor: (roomId?: string) => void,
 ) {
   const floors = get<HTMLSelectElement>('plan-floor');
   const choose = get<HTMLButtonElement>('choose-plan');
+  const sketchAction = get<HTMLButtonElement>('blank-sketch-action');
+  const editSketch = get<HTMLButtonElement>('edit-room-sketch');
+  const sketchSurface = get('saved-sketch');
+  const sketchList = get('sketch-room-list');
   const file = get<HTMLInputElement>('plan-file');
   const preview = get<HTMLDialogElement>('plan-preview');
   const confirm = get<HTMLButtonElement>('plan-confirm');
@@ -41,22 +47,64 @@ export function setupFloorPlans(
   const setOldImage = imageSlot('old-plan-image');
   const setNewImage = imageSlot('new-plan-image');
   let reading = false;
+  let sketchSaving = false;
   let saving = false;
   let stale = false;
   let pending: { before: Directory; floorId: string; plan: FloorPlan } | null = null;
 
+  function displaySketch(floor: Floor | undefined) {
+    const sketch = floor?.sketch;
+    sketchSurface.hidden = !sketch;
+    sketchList.hidden = !sketch?.rooms.length;
+    const list = sketchList.querySelector('ul')!;
+    sketchSurface.replaceChildren();
+    list.replaceChildren();
+    if (!sketch) return;
+    const rooms = current().rooms.filter(room => room.floorId === floor.id);
+    const named = new Map(sketchRoomChoices(rooms, sketch).map(room => [room.id, room]));
+    for (const rectangle of sketch.rooms) {
+      const room = named.get(rectangle.roomId);
+      const shape = document.createElement('div');
+      shape.className = 'sketch-room';
+      Object.assign(shape.style, rectangleStyle(rectangle));
+      shape.textContent = room?.name ?? '';
+      sketchSurface.append(shape);
+      const row = document.createElement('li');
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'secondary';
+      edit.dataset.sketchRoom = rectangle.roomId;
+      edit.textContent = 'Edit rectangle: ' + (room?.label ?? 'Unnamed room');
+      edit.onclick = () => openSketchEditor(rectangle.roomId);
+      row.append(edit);
+      list.append(row);
+    }
+  }
+
   function refreshFloor() {
     const selected = current().floors.find(floor => floor.id === floors.value);
     const plan = selected?.plan;
+    const sketch = selected?.sketch;
     setSavedImage(plan?.blob ?? null);
     savedImage.hidden = !plan;
     savedImage.alt = plan && selected ? 'Floor plan for ' + selected.name : '';
-    get('plan-blank').hidden = Boolean(plan);
+    get('plan-blank').hidden = Boolean(floorSurface(selected));
     const size = get('saved-plan-size');
     size.hidden = !plan;
     size.textContent = plan ? dimensions(plan) : '';
-    choose.disabled = !selected || reading || preview.open;
+    choose.hidden = Boolean(sketch);
+    choose.disabled = !selected || reading || sketchSaving || preview.open || Boolean(sketch);
     choose.textContent = plan ? 'Choose replacement image' : 'Choose floor-plan image';
+    get('image-plan-help').hidden = Boolean(sketch);
+    get('sketch-plan-help').hidden = !sketch;
+    editSketch.hidden = !sketch;
+    editSketch.disabled = sketchSaving || reading || preview.open;
+    const canRemoveSketch = sketch && !sketch.rooms.length &&
+      !current().points.some(point => point.floorId === selected?.id && point.placement);
+    sketchAction.hidden = Boolean(plan || (sketch && !canRemoveSketch));
+    sketchAction.disabled = !selected || sketchSaving || reading || preview.open;
+    sketchAction.textContent = sketch ? 'Remove empty room sketch' : 'Start blank room sketch';
+    displaySketch(selected);
   }
 
   function sync() {
@@ -79,14 +127,42 @@ export function setupFloorPlans(
 
   floors.onchange = () => { status.textContent = ''; refreshFloor(); syncPins(); };
   choose.onclick = () => { file.value = ''; file.click(); };
+  sketchAction.onclick = async () => {
+    if (sketchSaving || reading || preview.open) return;
+    if (!get('placement-editor').hidden) {
+      status.textContent = 'Finish or cancel the pin edit before removing this sketch.';
+      return;
+    }
+    const before = current();
+    const floor = before.floors.find(record => record.id === floors.value);
+    if (!floor) return;
+    const create = !floor.sketch;
+    let next: Directory;
+    sketchSaving = sketchAction.disabled = choose.disabled = true;
+    status.textContent = '';
+    try {
+      next = await save(before, setBlankSketch(before, floor.id, create));
+    } catch (reason) {
+      status.textContent = 'Not saved. ' + (reason instanceof StaleEdit
+        ? 'The directory changed in another tab. Reload before editing again.'
+        : 'The selected floor is unchanged. Check browser storage or choose a different floor.');
+      return;
+    } finally {
+      sketchSaving = false;
+      refreshFloor();
+    }
+    committed(next);
+    status.textContent = create ? 'Blank room sketch saved in this browser.' : 'Empty room sketch removed.';
+    if (!sketchAction.hidden) sketchAction.focus();
+  };
   file.onchange = async () => {
     const selected = file.files?.[0];
     file.value = '';
-    if (!selected || reading || preview.open) return;
+    if (!selected || reading || sketchSaving || preview.open) return;
     const before = current();
     const floor = before.floors.find(item => item.id === floors.value);
-    if (!floor) return;
-    reading = choose.disabled = true;
+    if (!floor || floor.sketch) return;
+    reading = choose.disabled = sketchAction.disabled = true;
     status.textContent = 'Processing the floor-plan image locally…';
     try {
       const plan = await normalizePlan(selected);
@@ -119,7 +195,7 @@ export function setupFloorPlans(
       if (!preview.open) { setOldImage(null); setNewImage(null); pending = null; }
     } finally {
       reading = false;
-      choose.disabled = preview.open;
+      refreshFloor();
     }
   };
 
@@ -130,8 +206,8 @@ export function setupFloorPlans(
     pending = null;
     setOldImage(null);
     setNewImage(null);
-    choose.disabled = false;
-    choose.focus();
+    refreshFloor();
+    if (!choose.hidden) choose.focus();
   };
   preview.querySelector('form')!.onsubmit = async event => {
     event.preventDefault();

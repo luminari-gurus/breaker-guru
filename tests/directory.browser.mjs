@@ -13,18 +13,29 @@ const legacy = { revision: 'legacy',
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png' };
 
 test('local directory persists, protects edits, and hands off records between isolated browsers', async t => {
-  const server = createServer(async (req, res) => {
-    if (req.url === '/fixture') return res.end('Fixture origin');
-    const path = req.url === '/' ? '/index.html' : req.url;
+  let phaseStarted = performance.now();
+  const finishPhase = name => {
+    const now = performance.now();
+    console.log('Workspace pilot phase: ' + name + ' (' + ((now - phaseStarted) / 1000).toFixed(1) + 's)');
+    phaseStarted = now;
+  };
+  // A build is immutable for this run. Serve the same bytes on each local
+  // request without repeating disk reads for every module and reload.
+  const builtPaths = (await readdir('dist', { withFileTypes: true }))
+    .filter(entry => entry.isFile()).map(entry => '/' + entry.name);
+  const assets = new Map();
+  await Promise.all(builtPaths.map(async path => {
     const match = /^\/[a-z-]+\.(html|js|css|png)$/.exec(path);
-    if (match) {
-      const data = await readFile('dist' + path).catch(() => null);
-      if (data) {
-        res.setHeader('Content-Type', types[match[1]]);
-        return res.end(data);
-      }
-    }
-    res.writeHead(404).end();
+    if (!match) return;
+    const data = await readFile('dist' + path).catch(() => null);
+    if (data) assets.set(path, { data, type: types[match[1]] });
+  }));
+  const server = createServer((req, res) => {
+    if (req.url === '/fixture') return res.end('Fixture origin');
+    const asset = assets.get(req.url === '/' ? '/index.html' : req.url);
+    if (!asset) return res.writeHead(404).end();
+    res.setHeader('Content-Type', asset.type);
+    res.end(asset.data);
   });
   server.listen(0, '127.0.0.1');
   t.after(() => server.close());
@@ -34,9 +45,7 @@ test('local directory persists, protects edits, and hands off records between is
   t.after(() => browser.close());
   // Passive only: do not reroute requests or add service-worker, CORS or
   // connection blocks that could mask the behavior of the shipped app.
-  const staticPaths = new Set(['/', '/fixture', ...(
-    await readdir('dist', { withFileTypes: true })
-  ).filter(entry => entry.isFile()).map(entry => '/' + entry.name)]);
+  const staticPaths = new Set(['/', '/fixture', ...builtPaths]);
   let staticRequests = 0;
   const unexpected = [];
   const observedContext = async options => {
@@ -98,7 +107,7 @@ test('local directory persists, protects edits, and hands off records between is
     };
     open.onerror = () => reject(open.error);
   }));
-  assert.deepEqual(upgraded, [3, 2, 'legacy']);
+  assert.deepEqual(upgraded, [5, 2, 'legacy']);
 
   await button('Add floor').click();
   await page.getByLabel('Name', { exact: true }).fill('Upstairs');
@@ -247,6 +256,7 @@ test('local directory persists, protects edits, and hands off records between is
   assert.equal(await button('Delete breaker: 10 · Auxiliary').count(), 0);
   await button('West wall · Ground floor · Inferred').waitFor();
 
+  finishPhase('directory entry and operations');
   // Transfer a real downloaded file to a clean context without a shared DB.
   await button('Edit device: Hall light').click();
   await combobox('Breaker').selectOption({ label: '2, 4 · Study' });
@@ -445,6 +455,7 @@ test('local directory persists, protects edits, and hands off records between is
   await blocked.getByText(/This is a partial backup/).waitFor();
   assert.equal(await blocked.getByRole('button', { name: 'Replace directory' }).isDisabled(), true);
 
+  finishPhase('directory backups and switch controls');
   // Generate two abstract test images locally. JPEG also carries a synthetic
   // EXIF orientation so the saved image must turn pixels and discard metadata.
   const encodedImage = async (mime, width, height) => Buffer.from(await page.evaluate(
@@ -692,7 +703,35 @@ test('local directory persists, protects edits, and hands off records between is
   await button('Edit device: Lower outlet').click();
   await combobox('Breaker').selectOption({ label: '2, 4 · Study' });
   await submit();
-  await button('Select circuit: 2, 4 · Study').click();
+  // The optional panel layout reuses directory/circuit selection on narrow touch screens.
+  const layout = page.getByRole('region', { name: 'Panel layout', exact: true });
+  const layoutToggle = page.locator('#panel-layout-toggle');
+  assert.equal(await layout.isVisible(), false);
+  assert.equal(await layoutToggle.getAttribute('aria-expanded'), 'false');
+  await layoutToggle.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await layoutToggle.getAttribute('aria-expanded'), 'true');
+  const table = layout.getByRole('table', { name: 'Recorded panel layout' });
+  assert.deepEqual(await table.getByRole('columnheader').allTextContents(), ['Odd positions (left)', 'Even positions (right)']);
+  await table.getByText('Slot 1 · No record', { exact: true }).waitFor();
+  const slot2 = table.getByRole('button', { name: /^Slot 2/ });
+  const slot4 = table.getByRole('button', { name: /^Slot 4/ });
+  await slot2.getByText('Panel label: Persisted while preview was open', { exact: true }).waitFor();
+  await slot2.getByText('15 A', { exact: true }).waitFor();
+  await slot2.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'record-legacy-breaker');
+  assert.equal(await slot2.getAttribute('aria-pressed'), 'true');
+  assert.equal(await slot4.getAttribute('aria-pressed'), 'true');
+  await button('Hall light · Upstairs · Verified').click();
+  await page.getByRole('region', { name: 'Device details: Hall light' }).waitFor();
+  assert.equal(await slot2.getAttribute('aria-pressed'), 'true');
+  await slot4.tap();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'record-legacy-breaker');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await layoutToggle.click();
+  assert.equal(await layout.isVisible(), false);
+  assert.equal(await button('Select circuit: 2, 4 · Study').getAttribute('aria-pressed'), 'true');
   await page.getByRole('link', { name: 'Map', exact: true }).click();
   await page.getByText('Selected circuit: 2, 4 · Study · 3 linked devices').waitFor();
   await page.getByText(/Ground floor · 1 placed · 1 unplaced/).waitFor();
@@ -792,6 +831,68 @@ test('local directory persists, protects edits, and hands off records between is
   await button('Save switch controls').click();
   await workspaceSwitch.waitFor({ state: 'hidden' });
 
+  // Author an empty observation and a linked footprint in the touch-width UI.
+  // A suggested label may move to the fallback, but an explicit claim blocks save.
+  const panelEditTrigger = button('Edit panel positions');
+  const panelEdit = page.getByRole('dialog', { name: 'Edit panel positions', exact: true });
+  const panelSave = panelEdit.getByRole('button', { name: 'Save panel positions' });
+  const panelChange = panelEdit.getByRole('combobox', { name: 'Change', exact: true });
+  const panelPlacement = panelEdit.getByRole('combobox', { name: 'Recorded placement' });
+  const panelSlot = panelEdit.getByRole('spinbutton', { name: 'Starting slot' });
+  await panelEditTrigger.tap();
+  await panelChange.selectOption('mark');
+  await panelEdit.getByRole('spinbutton', { name: 'Slot number' }).fill('2');
+  await panelEdit.getByText(/Overlapping labels will remain available below the layout.*Study/).waitFor();
+  await panelSave.tap();
+  await panelEdit.waitFor({ state: 'hidden' });
+  await panelEditTrigger.focus();
+  await page.keyboard.press('Enter');
+  await panelEdit.getByRole('combobox', { name: 'Breaker', exact: true }).selectOption({ label: '2, 4 · Study' });
+  assert.equal(await panelPlacement.inputValue(), 'none');
+  assert.equal(await panelSlot.isVisible(), false);
+  await panelPlacement.selectOption('pair');
+  await panelSlot.fill('2');
+  await panelEdit.getByText('Slot 2 is marked empty. Clear the empty mark first.', { exact: true }).waitFor();
+  assert.equal(await panelSave.isDisabled(), true);
+  await panelSlot.fill('1');
+  await panelEdit.getByText('Record linked slots 1 and 3 for 2, 4 · Study.', { exact: true }).waitFor();
+  await panelSave.tap();
+  await panelEdit.waitFor({ state: 'hidden' });
+
+  await button('Add floor').click();
+  await page.getByLabel('Name', { exact: true }).fill('Sketch fixture floor');
+  await submit();
+  await combobox('View floor plan').selectOption({ label: 'Sketch fixture floor' });
+  await button('Start blank room sketch').tap();
+  await button('Remove empty room sketch').waitFor();
+  assert.equal(await button('Choose floor-plan image').isVisible(), false);
+  await button('Add device on this floor').click();
+  await page.getByLabel('Name', { exact: true }).fill('Sketch fixture outlet');
+  await combobox('Breaker').selectOption({ label: '2, 4 · Study' });
+  await submit();
+  await button('Place pin: Sketch fixture outlet').click();
+  await xField.fill('45');
+  await yField.fill('72');
+  await button('Save pin location').click();
+  await button('Sketch fixture outlet pin · Outlet · Inferred').waitFor();
+  assert.equal(await button('Remove empty room sketch').isVisible(), false);
+  const roomEditor = page.getByRole('dialog', { name: 'Edit room sketch: Sketch fixture floor' });
+  const roomSave = roomEditor.getByRole('button', { name: 'Save rectangle' });
+  await button('Edit room sketch').tap();
+  await roomEditor.getByRole('textbox', { name: 'Room name' }).fill('Fixture workshop');
+  await roomEditor.locator('#room-sketch-preview').tap({ position: { x: 18, y: 18 } });
+  assert.notEqual(await roomEditor.getByRole('spinbutton', { name: 'Left', exact: true }).inputValue(), '100');
+  await roomSave.tap();
+  await roomEditor.waitFor({ state: 'hidden' });
+  await button('Edit rectangle: Fixture workshop').focus();
+  await page.keyboard.press('Enter');
+  await roomEditor.getByRole('spinbutton', { name: 'Left', exact: true }).fill('310');
+  await roomEditor.getByRole('spinbutton', { name: 'Top', exact: true }).fill('130');
+  await roomEditor.getByRole('spinbutton', { name: 'Width', exact: true }).fill('375');
+  await roomSave.click();
+  await roomEditor.waitFor({ state: 'hidden' });
+  await page.reload();
+
   const workspaceDownloadReady = page.waitForEvent('download');
   await button('Download full workspace backup').click();
   const workspaceDownload = await workspaceDownloadReady;
@@ -799,9 +900,20 @@ test('local directory persists, protects edits, and hands off records between is
   const workspaceFile = await readFile(await workspaceDownload.path());
   const workspaceWire = JSON.parse(workspaceFile);
   assert.equal(workspaceWire.format, 'breaker-guru-workspace');
-  assert.deepEqual(workspaceWire.records.floors.map(f => [f.plan.width, f.plan.height]), [[48, 80], [96, 60]]);
+  assert.deepEqual(workspaceWire.records.recordedEmptySlots, [2]);
+  assert.deepEqual(workspaceWire.records.breakers[0].physicalSlots, [1, 3]);
+  assert.deepEqual(workspaceWire.records.breakers[0].positions, ['2', '4']);
+  assert.equal(workspaceWire.version, 3);
+  assert.deepEqual(workspaceWire.records.floors.filter(floor => floor.plan).map(f => [f.plan.width, f.plan.height]), [[48, 80], [96, 60]]);
+  const exportedSketch = workspaceWire.records.floors.find(f => f.name === 'Sketch fixture floor');
+  const exportedRoom = workspaceWire.records.rooms.find(room => room.name === 'Fixture workshop');
+  assert.equal(exportedRoom.floorId, exportedSketch.id);
+  assert.deepEqual(exportedSketch.sketch,
+    { width: 1000, height: 750, rooms: [{ roomId: exportedRoom.id, x: 310, y: 130, width: 375, height: 225 }] });
+  assert.deepEqual(workspaceWire.records.points.find(point => point.name === 'Sketch fixture outlet').placement, { x: 0.45, y: 0.72 });
   const workspaceIds = workspaceWire.records.points.map(point => 'record-' + point.id).sort();
 
+  finishPhase('images, pins, and panel editor');
   // Two independent profiles never share storage. A separate empty tab
   // is left holding a draft to also verify that deletion is not an ABA reset.
   const fullContext = await observedContext({ viewport: { width: 1280, height: 800 } });
@@ -822,15 +934,33 @@ test('local directory persists, protects edits, and hands off records between is
     await img.decode();
     return [img.naturalWidth, img.naturalHeight];
   });
-  await pickFile(fullTarget, workspaceFile);
+  const chooseWorkspaceFile = async () => {
+    // Use the real chooser: it stays disabled until a previous dialog's
+    // queued close handler has cleared its pending state.
+    const [chooser] = await Promise.all([
+      fullTarget.waitForEvent('filechooser', { timeout: 5_000 }),
+      button('Choose backup file', fullTarget).click(),
+    ]);
+    await chooser.setFiles({ name: workspaceDownload.suggestedFilename(), mimeType: 'application/json', buffer: workspaceFile });
+  };
+  await chooseWorkspaceFile();
   await fullDialog.getByText('Floor plans: 0 now → 2 after restore').waitFor();
-  await fullDialog.getByText('Placed pins: 0 now → 2 after restore').waitFor();
+  await fullDialog.getByText('Placed pins: 0 now → 3 after restore').waitFor();
+  await fullDialog.getByText('Room sketches: 0 now → 1 after restore').waitFor();
+  await fullDialog.getByText('Sketched room rectangles: 0 now → 1 after restore').waitFor();
   await fullDialog.getByText('Switch records with settings or links: 0 now → 1 after restore').waitFor();
+  await fullDialog.getByText('Recorded breaker slots: 0 now → 2 after restore').waitFor();
+  await fullDialog.getByText('Slots recorded empty: 0 now → 1 after restore').waitFor();
   await fullTarget.keyboard.press('Escape');
   await fullDialog.waitFor({ state: 'hidden' });
   await fullTarget.getByText('0 of 0 devices').waitFor();
-  await pickFile(fullTarget, workspaceFile);
+  await chooseWorkspaceFile();
+  await fullDialog.getByText('Floor plans: 0 now → 2 after restore').waitFor();
   await replaceFull.click();
+  const restoredWorkspace = fullTarget.getByText('Workspace restored in this browser.', { exact: true });
+  const restoreError = fullDialog.locator('#restore-error:not(:empty)');
+  await restoredWorkspace.or(restoreError).waitFor();
+  assert.equal(await fullTarget.locator('#restore-error').textContent(), '');
   await fullDialog.waitFor({ state: 'hidden' });
   await fullTarget.reload();
   await button('West wall pin · Outlet · Inferred', fullTarget).waitFor();
@@ -849,6 +979,48 @@ test('local directory persists, protects edits, and hands off records between is
   const restoredHall = fullTarget.getByRole('region', { name: 'Device details: Hall light' });
   await restoredHall.getByText('Assignment evidence: Fictional observation').waitFor();
 
+  await combobox('View floor plan', fullTarget).selectOption({ label: 'Sketch fixture floor' });
+  const restoredSketchPin = button('Sketch fixture outlet pin · Outlet · Inferred', fullTarget);
+  await restoredSketchPin.waitFor();
+  const mapGeometry = () => fullTarget.locator('#map-stage').evaluate(stage => {
+    const { width, height } = stage.getBoundingClientRect();
+    return { width, height };
+  });
+  const desktopGeometry = await mapGeometry();
+  await fullTarget.setViewportSize({ width: 360, height: 740 });
+  const compactGeometry = await mapGeometry();
+  assert.ok(compactGeometry.width < desktopGeometry.width);
+  assert.ok(Math.abs(compactGeometry.width / compactGeometry.height - 4 / 3) < 0.01);
+  assert.deepEqual(await restoredSketchPin.evaluate(pin => [pin.style.left, pin.style.top]), ['45%', '72%']);
+  assert.equal(await restoredSketchPin.getAttribute('aria-description'), 'On selected circuit');
+  await button('Edit rectangle: Fixture workshop', fullTarget).click();
+  const restoredRoom = fullTarget.getByRole('dialog', { name: 'Edit room sketch: Sketch fixture floor' });
+  const restoredWidth = restoredRoom.getByRole('spinbutton', { name: 'Width', exact: true });
+  assert.equal(await restoredWidth.inputValue(), '375');
+  await restoredWidth.fill('575');
+  await fullTarget.keyboard.press('Escape');
+  await restoredRoom.waitFor({ state: 'hidden' });
+  const shape = fullTarget.locator('#saved-sketch .sketch-room');
+  assert.deepEqual(await shape.evaluate(room => [room.style.left, room.style.width]), ['31%', '37.5%']);
+  assert.deepEqual(await restoredSketchPin.evaluate(pin => [pin.style.left, pin.style.top]), ['45%', '72%']);
+  await fullTarget.setViewportSize({ width: 1280, height: 800 });
+  await combobox('View floor plan', fullTarget).selectOption({ label: 'Upstairs' });
+
+  await button('Show panel layout', fullTarget).click();
+  const restoredLayout = fullTarget.getByRole('region', { name: 'Panel layout', exact: true });
+  await restoredLayout.getByText('Slot 2 · Recorded empty', { exact: true }).waitFor();
+  await restoredLayout.getByRole('button', { name: /^Slot 3 · Linked slots 1 and 3/ }).focus();
+  await fullTarget.keyboard.press('Enter');
+  assert.equal(await fullTarget.evaluate(() => document.activeElement.id), 'record-legacy-breaker');
+  await button('Edit panel positions', fullTarget).click();
+  const restoredEditor = fullTarget.getByRole('dialog', { name: 'Edit panel positions', exact: true });
+  assert.equal(await restoredEditor.getByRole('combobox', { name: 'Recorded placement' }).inputValue(), 'pair');
+  assert.equal(await restoredEditor.getByRole('spinbutton', { name: 'Starting slot' }).inputValue(), '1');
+  await restoredEditor.getByRole('combobox', { name: 'Recorded placement' }).selectOption('none');
+  await fullTarget.keyboard.press('Escape');
+  await restoredEditor.waitFor({ state: 'hidden' });
+  await restoredLayout.getByRole('button', { name: /^Slot 3 · Linked slots 1 and 3/ }).waitFor();
+
   const corruptWorkspace = structuredClone(workspaceWire);
   const badImage = corruptWorkspace.records.floors[1].plan;
   badImage.data = Buffer.from(badImage.data, 'base64').subarray(0, 33).toString('base64');
@@ -859,6 +1031,14 @@ test('local directory persists, protects edits, and hands off records between is
 
   // Incoming JPEG metadata is not retained, even in a hand-carried archive.
   const taggedWorkspace = structuredClone(workspaceWire);
+  const taggedSketchFloor = taggedWorkspace.records.floors.find(floor => floor.sketch);
+  for (const [roomId, name, x, y] of [
+    ['closet-a', 'Closet', 100, 60], ['closet-b', 'Closet', 650, 390],
+    ['literal-closet', 'Closet (left 100,   top 60)', 350, 250], ['literal-new-room', 'New room', 50, 420],
+  ]) {
+    taggedWorkspace.records.rooms.push({ id: roomId, floorId: taggedSketchFloor.id, name });
+    taggedSketchFloor.sketch.rooms.push({ roomId, x, y, width: 120, height: 100 });
+  }
   const taggedPlan = taggedWorkspace.records.floors[0].plan;
   const identityExif = Buffer.from(exif);
   identityExif[28] = 1;
@@ -881,6 +1061,24 @@ test('local directory persists, protects edits, and hands off records between is
   const normalizedDownload = await normalizedDownloadReady;
   const normalized = JSON.parse(await readFile(await normalizedDownload.path()));
   assert.equal(Buffer.from(normalized.records.floors[0].plan.data, 'base64').includes(Buffer.from('Exif\u0000\u0000')), false);
+  assert.deepEqual(normalized.records.floors.find(floor => floor.sketch).sketch, taggedSketchFloor.sketch);
+
+  // Identical visible names remain separate keyboard targets, including in the picker.
+  await combobox('View floor plan', fullTarget).selectOption({ label: 'Sketch fixture floor' });
+  await button('Edit rectangle: Closet (left 100, top 60)', fullTarget).waitFor();
+  await button('Edit rectangle: Closet (left 100, top 60) (choice 2)', fullTarget).waitFor();
+  await button('Edit rectangle: Closet (left 650, top 390)', fullTarget).focus();
+  await fullTarget.keyboard.press('Enter');
+  const duplicateChoice = restoredRoom.getByRole('combobox', { name: 'Room to draw' });
+  assert.equal(await duplicateChoice.inputValue(), 'room:closet-b');
+  assert.deepEqual(await duplicateChoice.getByRole('option', { name: /^Closet/ }).allTextContents(),
+    ['Closet (left 100, top 60) (choice 2)', 'Closet (left 650, top 390)', 'Closet (left 100,   top 60)']);
+  assert.equal(await duplicateChoice.getByRole('option', { name: 'New room', exact: true }).getAttribute('value'), 'new');
+  assert.equal(await duplicateChoice.getByRole('option', { name: 'New room (choice 2)', exact: true }).getAttribute('value'),
+    'room:literal-new-room');
+  assert.equal(await restoredRoom.getByRole('spinbutton', { name: 'Left', exact: true }).inputValue(), '650');
+  await fullTarget.keyboard.press('Escape');
+  await restoredRoom.waitFor({ state: 'hidden' });
 
   // Unknown future state cannot be overwritten or deleted as if it were a
   // known workspace, even when the incoming full backup itself is valid.
@@ -1047,10 +1245,15 @@ test('local directory persists, protects edits, and hands off records between is
   await page.getByText(/Cannot open local data/).waitFor();
   assert.equal(await button('Add device').isDisabled(), true);
 
+  finishPhase('workspace handoff and recovery');
   // An overflowing preview opens at the decision heading, not at Delete.
   const tallPage = await (await observedContext({ viewport: { width: 360, height: 640 } })).newPage();
   tallPage.setDefaultTimeout(5_000);
-  await seedSnapshot(tallPage, { ...legacy, outlets: Array.from({ length: 30 }, (_, index) => ({
+  await seedSnapshot(tallPage, { ...legacy, breakers: [
+    ...legacy.breakers,
+    { id: 'fixture-ambiguous', panelId: 'main', name: 'Fixture alias', position: '02', amps: 20 },
+    { id: 'fixture-custom', panelId: 'main', name: 'Fixture custom', position: 'A-3', amps: null },
+  ], outlets: Array.from({ length: 30 }, (_, index) => ({
     id: 'long-' + index, name: 'Fixture ' + String(index + 1).padStart(2, '0'),
     floorId: 'ground', breakerId: 'legacy-breaker',
   })) });
@@ -1083,6 +1286,20 @@ test('local directory persists, protects edits, and hands off records between is
   await longPreview.getByRole('button', { name: 'Cancel', exact: true }).click();
   await longPreview.waitFor({ state: 'hidden' });
   await button('Delete breaker: 2 · Study', tallPage).waitFor();
+  await button('Show panel layout', tallPage).click();
+  const tallLayout = tallPage.getByRole('region', { name: 'Panel layout', exact: true });
+  await tallLayout.getByText('Slot 2 · Conflicting entries', { exact: true }).waitFor();
+  assert.equal(await tallLayout.getByText('Matches another entry for the same slot').count(), 2);
+  await tallLayout.getByText('Not a positive whole-number label').waitFor();
+  await tallLayout.getByRole('button', { name: /^Entered position: 2/ }).click();
+  assert.equal(await tallPage.evaluate(() => document.activeElement.id), 'record-legacy-breaker');
+  assert.equal(await button('Select circuit: 2 · Study', tallPage).getAttribute('aria-pressed'), 'true');
+
+  assert.equal(await tallPage.evaluate(() => new Promise(resolve => {
+    const older = indexedDB.open('breaker-guru', 4);
+    older.onerror = () => resolve(older.error.name);
+    older.onsuccess = () => { older.result.close(); resolve('unexpectedly opened'); };
+  })), 'VersionError');
 
   const printPage = await (await observedContext({ viewport: { width: 360, height: 640 } })).newPage();
   printPage.setDefaultTimeout(5_000);
@@ -1104,7 +1321,7 @@ test('local directory persists, protects edits, and hands off records between is
     ],
     points: [...printRows, { id: 'print-unassigned', floorId: 'ground', roomId: null, kind: 'Outlet',
       name: 'PRIVATE-UNASSIGNED-DEVICE', assignment: null }],
-  }, 2, [...png]);
+  }, 3, [...png]);
   // Printing without opening the dedicated preview must not expose the app.
   await printPage.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
   await printPage.emulateMedia({ media: 'print' });
@@ -1177,6 +1394,7 @@ test('local directory persists, protects edits, and hands off records between is
   assert.deepEqual(unchanged, invalid);
   assert.ok(staticRequests > 0, 'The observer must see actual app requests.');
   assert.deepEqual(unexpected, [], 'No non-static, external, query-bearing, body-bearing, or WebSocket requests.');
+  finishPhase('delete preview, layout fallback, and print');
   console.log('Workspace pilot: Chrome ' + browser.version() + ', 360×740 touch → 1280×800 desktop; ' +
     staticRequests + ' local static GET requests, zero unexpected network requests.');
 });

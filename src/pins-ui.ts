@@ -1,4 +1,4 @@
-import { setPlacement, type DeviceKind, type Directory, type Point } from './model.js';
+import { floorSurface, setPlacement, type DeviceKind, type Directory, type Point } from './model.js';
 import { percentPosition, pointOnImage, type Placement } from './placement.js';
 import { type circuitView } from './circuits.js';
 import { breakerName, byName, confidenceOf } from './query.js';
@@ -29,6 +29,8 @@ export function setupPins(
   const viewport = get('map-viewport');
   const stage = get('map-stage');
   const image = get<HTMLImageElement>('saved-plan');
+  const sketch = get('saved-sketch');
+  const activeSurface = () => !sketch.hidden ? sketch : !image.hidden ? image : null;
   const pins = get('map-pins');
   const draftPin = get('map-draft-pin');
   const list = get('map-device-lists');
@@ -46,6 +48,7 @@ export function setupPins(
   const status = get('map-status');
   let lastFloor = '';
   let lastImage: Blob | null = null;
+  let hadSketch = false;
   let level = 0;
   let editing: { before: Directory; id: string } | null = null;
   let committing = false;
@@ -76,7 +79,7 @@ export function setupPins(
   function begin(point: Point) {
     const before = current();
     if (committing || point.floorId !== floor.value ||
-        !before.floors.some(record => record.id === point.floorId && record.plan)) return;
+        !before.floors.some(record => record.id === point.floorId && floorSurface(record))) return;
     editing = { before, id: point.id };
     get('placement-title').textContent = 'Edit pin location: ' + point.name;
     x.value = point.placement ? String(point.placement.x * 100) : '';
@@ -166,7 +169,7 @@ export function setupPins(
     note.textContent = explanation;
     pins.replaceChildren();
     list.replaceChildren();
-    const floorHasPlan = directory.floors.some(record => record.id === floor.value && record.plan);
+    const floorHasPlan = directory.floors.some(record => record.id === floor.value && floorSurface(record));
     for (const type of ['placed', 'unplaced'] as const) {
       const heading = document.createElement('h4');
       heading.textContent = type === 'placed' ? 'Placed on plan' : 'Not on plan';
@@ -234,19 +237,22 @@ export function setupPins(
 
   function sync() {
     const directory = current();
-    const plan = directory.floors.find(record => record.id === floor.value)?.plan;
-    const blob = plan?.blob ?? null;
+    const selected = directory.floors.find(record => record.id === floor.value);
+    const surface = floorSurface(selected);
+    const blob = selected?.plan?.blob ?? null;
+    const usesSketch = Boolean(selected?.sketch);
     if (lastFloor !== floor.value) {
       if (editing) status.textContent = 'Pin edit canceled when the floor changed.';
       stopEditing();
     }
-    if (lastFloor !== floor.value || lastImage !== blob) updateZoom(0, false);
+    if (lastFloor !== floor.value || lastImage !== blob || hadSketch !== usesSketch) updateZoom(0, false);
     lastFloor = floor.value;
     lastImage = blob;
+    hadSketch = usesSketch;
     // Use the validated stored dimensions, not asynchronously decoded intrinsic
     // dimensions, to reserve the viewport geometry before exposing the pins.
-    stage.style.aspectRatio = plan ? plan.width + ' / ' + plan.height : '';
-    get('map-explore').hidden = !plan;
+    stage.style.aspectRatio = surface ? surface.width + ' / ' + surface.height : '';
+    get('map-explore').hidden = !surface;
     add.disabled = !floor.value;
     if (editing && directory.revision !== editing.before.revision) {
       error.textContent = 'The directory changed. Cancel this pin edit and try again; nothing was moved.';
@@ -271,7 +277,7 @@ export function setupPins(
   };
 
   stage.onpointerdown = event => {
-    down = event.target === image ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+    down = event.target === activeSurface() ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
     dragged = false;
   };
   stage.onpointermove = event => {
@@ -279,9 +285,10 @@ export function setupPins(
   };
   stage.onpointercancel = () => { dragged = true; down = null; };
   stage.onclick = event => {
-    if (!editing || committing || submit.disabled || event.target !== image || dragged ||
-        !image.complete || image.naturalWidth === 0) return;
-    const point = pointOnImage(event.clientX, event.clientY, image.getBoundingClientRect());
+    const surface = activeSurface();
+    if (!editing || committing || submit.disabled || !surface || event.target !== surface || dragged ||
+        (surface === image && (!image.complete || image.naturalWidth === 0))) return;
+    const point = pointOnImage(event.clientX, event.clientY, surface.getBoundingClientRect());
     if (!point) return;
     x.value = String(point.x * 100);
     y.value = String(point.y * 100);
@@ -317,12 +324,19 @@ export function setupPins(
       error.textContent = 'Enter two percentages between 0 and 100.';
       return;
     }
+    let proposed: Directory;
+    try {
+      proposed = setPlacement(before, id, placement);
+    } catch (reason) {
+      error.textContent = reason instanceof Error ? reason.message : 'The previous pin location is unchanged.';
+      return;
+    }
     committing = cancel.disabled = submit.disabled = get<HTMLFieldSetElement>('placement-editor-fields').disabled = true;
     floor.disabled = true;
     error.textContent = '';
     let next: Directory;
     try {
-      next = await save(before, setPlacement(before, id, placement));
+      next = await save(before, proposed);
     } catch (reason) {
       const stale = reason instanceof StaleEdit;
       error.textContent = stale

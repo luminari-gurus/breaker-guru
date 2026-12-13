@@ -1,0 +1,145 @@
+import type { Directory } from './model.js';
+import { previewPanelEdit, type PanelEdit } from './panel-edit.js';
+import { maxLayoutPosition } from './panel-positions.js';
+import { breakerName, byName } from './query.js';
+import { save, StaleEdit } from './storage.js';
+
+const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+export function setupPanelEditor(current: () => Directory, selectedBreaker: () => string | undefined,
+  committed: (next: Directory) => void) {
+  const trigger = get<HTMLButtonElement>('edit-panel-positions');
+  const dialog = get<HTMLDialogElement>('panel-position-editor');
+  const form = dialog.querySelector('form')!;
+  const fields = get<HTMLFieldSetElement>('panel-position-fields');
+  const change = get<HTMLSelectElement>('panel-position-change');
+  const breakerFields = get('panel-breaker-fields');
+  const breaker = get<HTMLSelectElement>('panel-position-breaker');
+  const placement = get<HTMLSelectElement>('panel-position-placement');
+  const start = get<HTMLInputElement>('panel-position-start');
+  const startField = get('panel-position-start-field');
+  const emptyField = get('panel-position-empty-field');
+  const empty = get<HTMLInputElement>('panel-position-empty');
+  const preview = get('panel-position-preview');
+  const warning = get('panel-position-warning');
+  const error = get('panel-position-error');
+  const cancel = get<HTMLButtonElement>('panel-position-cancel');
+  const confirm = get<HTMLButtonElement>('panel-position-save');
+  let before: Directory;
+  let saving = false;
+  let stale = false;
+
+  const setBreakerFields = () => {
+    const slots = before.breakers.find(item => item.id === breaker.value)?.physicalSlots;
+    placement.value = slots?.length === 2 ? 'pair' : slots ? 'single' : 'none';
+    start.value = slots ? String(slots[0]) : '';
+  };
+
+  function updatePreview() {
+    const editingBreaker = change.value === 'breaker';
+    breakerFields.hidden = !editingBreaker;
+    emptyField.hidden = editingBreaker;
+    const hasStart = editingBreaker && placement.value !== 'none';
+    startField.hidden = !hasStart;
+    start.max = String(placement.value === 'pair' ? maxLayoutPosition - 2 : maxLayoutPosition);
+    empty.max = String(maxLayoutPosition);
+    confirm.disabled = true;
+    preview.textContent = warning.textContent = error.textContent = '';
+    if (stale || before.revision !== current().revision) {
+      stale = true;
+      error.textContent = 'Not saved. The workspace changed. Cancel and reload before editing again.';
+      return null;
+    }
+    let edit: PanelEdit;
+    if (editingBreaker) {
+      if (!breaker.value) {
+        preview.textContent = 'Choose a breaker. You can add one in the directory.';
+        return null;
+      }
+      if (hasStart && start.value === '') {
+        preview.textContent = placement.value === 'pair'
+          ? 'Enter the upper slot. The second slot is directly below it in the same column (two numbers higher).'
+          : 'Enter the slot you want to record.';
+        return null;
+      }
+      const slot = start.valueAsNumber;
+      edit = { kind: 'breaker', breakerId: breaker.value, slots: !hasStart ? null
+        : placement.value === 'pair' ? [slot, slot + 2] : [slot] };
+    } else {
+      if (empty.value === '') {
+        preview.textContent = 'Enter the slot number.';
+        return null;
+      }
+      edit = { kind: 'empty', slot: empty.valueAsNumber, marked: change.value === 'mark' };
+    }
+
+    try {
+      const { next, displaced } = previewPanelEdit(before, edit);
+      if (!next) {
+        preview.textContent = edit.kind === 'empty'
+          ? (edit.marked ? 'This slot is already marked empty.' : 'This slot is not marked empty.')
+          : 'No change to the recorded breaker positions.';
+        return null;
+      }
+      preview.textContent = edit.kind === 'breaker'
+        ? edit.slots === null ? 'Remove the recorded position. Numbered labels may still appear as suggestions.'
+          : 'Record ' + (edit.slots.length === 2 ? 'linked slots ' + edit.slots.join(' and ') : 'slot ' + edit.slots[0]) +
+            ' for ' + breaker.selectedOptions[0]!.textContent + '.'
+        : 'Slot ' + edit.slot + (edit.marked ? ' will be marked empty.' : ' will no longer be marked empty.');
+      if (displaced.length) {
+        warning.textContent = 'Overlapping labels will remain available below the layout. No breaker or device links will change: ' +
+          displaced.map(item => item.breaker.name + ' (' + item.label + ')').join(', ') + '.';
+      }
+      confirm.disabled = saving;
+      return next;
+    } catch (reason) {
+      error.textContent = reason instanceof Error ? reason.message : 'Check the panel positions.';
+      return null;
+    }
+  }
+
+  trigger.onclick = () => {
+    if (dialog.open || saving) return;
+    before = current();
+    form.reset();
+    stale = false;
+    breaker.replaceChildren(new Option('Choose a breaker', ''), ...[...before.breakers].sort(byName)
+      .map(item => new Option(breakerName(item), item.id)));
+    breaker.value = selectedBreaker() ?? '';
+    setBreakerFields();
+    updatePreview();
+    dialog.showModal();
+    dialog.scrollTop = 0;
+  };
+  breaker.onchange = () => { setBreakerFields(); updatePreview(); };
+  change.onchange = () => updatePreview();
+  placement.onchange = () => updatePreview();
+  start.oninput = () => updatePreview();
+  empty.oninput = () => updatePreview();
+  cancel.onclick = () => dialog.close();
+  dialog.oncancel = event => { if (saving) event.preventDefault(); };
+  dialog.onclose = () => { if (!dialog.open) trigger.focus(); };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (saving || confirm.disabled) return;
+    const proposed = updatePreview();
+    if (!proposed) return;
+    saving = fields.disabled = cancel.disabled = confirm.disabled = true;
+    let next: Directory;
+    try {
+      next = await save(before, { ...proposed, revision: crypto.randomUUID() });
+    } catch (reason) {
+      stale = reason instanceof StaleEdit;
+      error.textContent = stale
+        ? 'Not saved. The workspace changed in another tab. Cancel and reload before editing again.'
+        : 'Not saved. Panel positions are unchanged. Check browser storage and try again.';
+      confirm.disabled = stale;
+      return;
+    } finally {
+      saving = fields.disabled = cancel.disabled = false;
+    }
+    dialog.close();
+    committed(next);
+  };
+  return () => { trigger.disabled = false; };
+}

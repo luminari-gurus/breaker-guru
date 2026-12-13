@@ -4,7 +4,7 @@ import { normalizeBackupPlan } from './plan-image.js';
 import { clearWorkspace, restore, StaleEdit } from './storage.js';
 import {
   decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes,
-  UnsupportedWorkspaceData, type PortableBackup,
+  OlderWorkspaceBackupError, UnsupportedWorkspaceData, workspaceRestoreBlocker, type PortableBackup,
 } from './workspace-backup.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) =>
@@ -21,12 +21,16 @@ function requestDownload(text: string, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-function countsFor(directory: Pick<Directory, 'floors' | 'rooms' | 'breakers' | 'points'>) {
+function countsFor(directory: Pick<Directory, 'floors' | 'rooms' | 'breakers' | 'points' | 'recordedEmptySlots'>) {
   return [
     directory.floors.length, directory.rooms.length, directory.breakers.length, directory.points.length,
     directory.floors.filter(floor => floor.plan).length,
     directory.points.filter(point => point.placement).length,
     directory.points.filter(point => point.switchDetails).length,
+    directory.breakers.reduce((sum, breaker) => sum + (breaker.physicalSlots?.length ?? 0), 0),
+    directory.recordedEmptySlots?.length ?? 0,
+    directory.floors.filter(floor => floor.sketch).length,
+    directory.floors.reduce((sum, floor) => sum + (floor.sketch?.rooms.length ?? 0), 0),
   ];
 }
 
@@ -120,11 +124,12 @@ export function setupBackup(
       const incoming = backup.kind === 'directory' ? backup.backup.records : backup.directory;
       const currentCounts = countsFor(before);
       const incomingCounts = countsFor(incoming);
-      const names = ['Floors', 'Rooms', 'Breakers', 'Devices', 'Floor plans', 'Placed pins', 'Switch records with settings or links'];
+      const names = ['Floors', 'Rooms', 'Breakers', 'Devices', 'Floor plans', 'Placed pins', 'Switch records with settings or links',
+        'Recorded breaker slots', 'Slots recorded empty', 'Room sketches', 'Sketched room rectangles'];
       get('restore-title').textContent = backup.kind === 'directory' ? 'Replace this directory?' : 'Replace this workspace?';
       get('restore-description').textContent = backup.kind === 'directory'
         ? 'Restoring replaces all current directory records in this browser. This does not merge records.'
-        : 'Restoring replaces the current workspace in this browser, including its floor plans, pins and switch controls. This does not merge records.';
+        : 'Restoring replaces the current workspace in this browser, including its floor-plan images, room sketches, pins, switch controls and recorded panel positions. This does not merge records.';
       const counts = get('restore-counts');
       counts.replaceChildren(...names.map((name, index) => {
         const item = document.createElement('li');
@@ -132,10 +137,12 @@ export function setupBackup(
         return item;
       }));
       get('restore-partial').hidden = backup.kind !== 'directory' || !backup.backup.partial;
-      const blocked = backup.kind === 'directory' ? hasNonDirectoryData(before) : hasUnsupportedWorkspaceData(before);
+      const blocker = backup.kind === 'directory'
+        ? (hasNonDirectoryData(before) ? new LossyRestoreError() : null)
+        : workspaceRestoreBlocker(before, backup);
       confirm.textContent = backup.kind === 'directory' ? 'Replace directory' : 'Replace workspace';
-      confirm.disabled = blocked;
-      error.textContent = !blocked ? '' : backup.kind === 'directory' ? new LossyRestoreError().message : new UnsupportedWorkspaceData().message;
+      confirm.disabled = Boolean(blocker);
+      error.textContent = blocker?.message ?? '';
       pending = { backup, before };
       status.textContent = '';
       preview.showModal();
@@ -167,7 +174,8 @@ export function setupBackup(
     try {
       next = await restore(command.before, command.backup);
     } catch (reason) {
-      const refused = reason instanceof LossyRestoreError || reason instanceof UnsupportedWorkspaceData;
+      const refused = reason instanceof LossyRestoreError || reason instanceof UnsupportedWorkspaceData ||
+        reason instanceof OlderWorkspaceBackupError;
       error.textContent = reason instanceof StaleEdit
         ? 'Not restored. The directory changed in another tab. Cancel, reload and choose the file again.'
         : refused ? reason.message
