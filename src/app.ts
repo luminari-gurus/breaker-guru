@@ -1,4 +1,5 @@
 import { setupPanelPrint } from './print-ui.js';
+import { renderPanelLayout } from './panel-layout-ui.js';
 import { setupSwitchEditor } from './switch-ui.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch } from './switches.js';
 import { circuitView, resolveSelection, type Selection } from './circuits.js';
@@ -32,6 +33,8 @@ const error = element('#error');
 const cancel = element<HTMLButtonElement>('#cancel');
 const submit = element<HTMLButtonElement>('#save');
 const filters = element<HTMLFieldSetElement>('#filters');
+const layoutToggle = element<HTMLButtonElement>('#panel-layout-toggle');
+const layoutView = element('#panel-layout');
 const search = element<HTMLInputElement>('#search');
 const filterFloor = element<HTMLSelectElement>('#filter-floor');
 const filterRoom = element<HTMLSelectElement>('#filter-room');
@@ -210,10 +213,15 @@ function showOnMap(pointId: string) {
   marker?.focus();
 }
 
+function selectCircuit(id: string) {
+  selectRecord({ kind: 'breaker', id });
+  focusRecord(id);
+}
+
 function link(id: string, name: string, target: 'device' | 'breaker') {
   return button(name, 'link', () => {
     if (target === 'device') showDevice(id);
-    else { selectRecord({ kind: 'breaker', id }); focusRecord(id); }
+    else selectCircuit(id);
   });
 }
 
@@ -328,10 +336,7 @@ function renderBreakers() {
     textOrder.compare(orderedPositions(a)[0]!, orderedPositions(b)[0]!) || byName(a, b));
   for (const b of order) {
     const card = row('breaker', b.id, breakerName(b));
-    const select = button('Select circuit: ' + breakerName(b), 'secondary', () => {
-      selectRecord({ kind: 'breaker', id: b.id });
-      focusRecord(b.id);
-    });
+    const select = button('Select circuit: ' + breakerName(b), 'secondary', () => selectCircuit(b.id));
     select.setAttribute('aria-pressed', String(active?.id === b.id));
     if (active?.id === b.id) {
       card.classList.add('selected-record');
@@ -350,7 +355,15 @@ function renderBreakers() {
     breakers.append(card);
   }
   if (!breakers.childElementCount) breakers.append(text('p', 'Add a breaker to start the panel directory.'));
+  if (!layoutView.hidden) renderPanelLayout(layoutView, directory, active?.id, selectCircuit);
 }
+
+layoutToggle.onclick = () => {
+  layoutView.hidden = !layoutView.hidden;
+  layoutToggle.setAttribute('aria-expanded', String(!layoutView.hidden));
+  layoutToggle.textContent = layoutView.hidden ? 'Show panel layout' : 'Hide panel layout';
+  if (!layoutView.hidden) renderPanelLayout(layoutView, directory, resolveSelection(directory, activeRecord).breaker?.id, selectCircuit);
+};
 
 function confidenceLabel(value: string) {
   return value !== 'unassigned' ? value === 'verified' ? 'Verified' : 'Inferred' : 'Unassigned';
@@ -670,7 +683,7 @@ try {
   options(filterConfidence, [['', 'Any confidence'], ...confidenceOptions, ['unassigned', 'Unassigned']]);
   render();
   status.textContent = '';
-  for (const control of [...editButtons, filters]) control.disabled = false;
+  for (const control of [...editButtons, filters, layoutToggle]) control.disabled = false;
   enablePanelPrint();
 } catch {
   status.className = 'failure';

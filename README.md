@@ -43,6 +43,16 @@ tabs open, close them and reload. If another tab saves first, reload
 before editing again to avoid overwriting newer changes. Unsaved drafts
 do not survive reload.
 
+## Physical panel view
+
+The breaker directory is the default. Choose **Show panel layout** to see
+recorded numbered positions with odds on the left and evens on the right.
+The view shows positions 1–42 and summarizes long stretches without records.
+Non-numeric labels, out-of-range positions, and collisions (like `2` and
+`02`) remain available below the grid and in the directory. Select a
+position to open its circuit and navigate to connected devices. A blank
+position means there is no record, not that a physical slot is empty.
+
 ## Floor-plan images
 
 Under **Floor plans**, choose a floor and then a fictional PNG or JPEG.

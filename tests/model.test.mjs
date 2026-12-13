@@ -6,6 +6,7 @@ import { percentPosition, pointOnImage } from '../dist/placement.js';
 import { circuitView, resolveSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls } from '../dist/switches.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
+import { maxLayoutPosition, panelLayout } from '../dist/panel-layout.js';
 import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, replacementFromWorkspace } from '../dist/workspace-backup.js';
 import { query } from '../dist/query.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
@@ -592,4 +593,52 @@ test('nested array metadata survives structured cloning but is never treated as 
   const old = await decodePortableBackup(exportBackup(directory).text, fixtureImageDecoder);
   assert.equal(old.kind, 'directory');
   assert.deepEqual(old.backup.records.breakers[0].positions, directory.breakers[0].positions);
+});
+
+
+const layoutFixture = (id, positions, props = {}) => ({
+  id, panelId: 'main', name: id, positions, panelLabel: null, amps: null, poles: null, ...props,
+});
+
+test('physical panel pairs odd/even positions, keeps blanks and preserves literal records', () => {
+  const odd = layoutFixture('Study', ['1', '05'], { panelLabel: 'Reading nook', amps: 15, poles: 2 });
+  const even = layoutFixture('Outdoor', ['6']);
+  const directory = { ...emptyDirectory(), breakers: [even, odd] };
+  const original = structuredClone(directory);
+  assert.deepEqual(panelLayout(directory), { rows: [
+    { kind: 'pair', odd: { position: 1, kind: 'recorded', entry: { breaker: odd, label: '1' } },
+      even: { position: 2, kind: 'blank' } },
+    { kind: 'pair', odd: { position: 3, kind: 'blank' }, even: { position: 4, kind: 'blank' } },
+    { kind: 'pair', odd: { position: 5, kind: 'recorded', entry: { breaker: odd, label: '05' } },
+      even: { position: 6, kind: 'recorded', entry: { breaker: even, label: '6' } } },
+  ], fallback: [] });
+  assert.deepEqual(directory, original);
+  assert.deepEqual(panelLayout(emptyDirectory()), { rows: [], fallback: [] });
+});
+
+test('physical panel surfaces conflicts and nonstandard positions instead of guessing', () => {
+  const primary = layoutFixture('First', ['2', '4', '04', 'A-1', '2.0', '0', '+3', '１']);
+  const duplicate = layoutFixture('Second', ['02', '99999999999999999999']);
+  const { rows, fallback } = panelLayout({ ...emptyDirectory(), breakers: [primary, duplicate] });
+  assert.deepEqual(rows, [
+    { kind: 'pair', odd: { position: 1, kind: 'blank' }, even: { position: 2, kind: 'conflict' } },
+    { kind: 'pair', odd: { position: 3, kind: 'blank' }, even: { position: 4, kind: 'conflict' } },
+  ]);
+  assert.deepEqual(fallback.filter(item => item.reason === 'conflict').map(item => [item.breaker.id, item.label]),
+    [['First', '2'], ['Second', '02'], ['First', '4'], ['First', '04']]);
+  assert.deepEqual(new Set(fallback.filter(item => item.reason === 'nonstandard').map(item => item.label)),
+    new Set(['A-1', '2.0', '0', '+3', '１']));
+  assert.deepEqual(fallback.filter(item => item.reason === 'outside').map(item => item.label), ['99999999999999999999']);
+});
+
+test('sparse panel labels do not sprawl and unshown positions are still listed', () => {
+  const edge = layoutFixture('Edge', [String(maxLayoutPosition - 1), String(maxLayoutPosition + 1)]);
+  const layout = panelLayout({ ...emptyDirectory(), breakers: [edge] });
+  assert.deepEqual(layout.rows, [
+    { kind: 'gap', from: 1, through: maxLayoutPosition - 2 },
+    { kind: 'pair', odd: { position: maxLayoutPosition - 1, kind: 'recorded',
+      entry: { breaker: edge, label: String(maxLayoutPosition - 1) } },
+      even: { position: maxLayoutPosition, kind: 'blank' } },
+  ]);
+  assert.deepEqual(layout.fallback, [{ breaker: edge, label: String(maxLayoutPosition + 1), reason: 'outside' }]);
 });
