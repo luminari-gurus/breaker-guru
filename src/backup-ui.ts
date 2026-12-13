@@ -29,6 +29,8 @@ function countsFor(directory: Pick<Directory, 'floors' | 'rooms' | 'breakers' | 
     directory.points.filter(point => point.switchDetails).length,
     directory.breakers.reduce((sum, breaker) => sum + (breaker.physicalSlots?.length ?? 0), 0),
     directory.recordedEmptySlots?.length ?? 0,
+    directory.floors.filter(floor => floor.sketch).length,
+    directory.floors.reduce((sum, floor) => sum + (floor.sketch?.rooms.length ?? 0), 0),
   ];
 }
 
@@ -123,11 +125,11 @@ export function setupBackup(
       const currentCounts = countsFor(before);
       const incomingCounts = countsFor(incoming);
       const names = ['Floors', 'Rooms', 'Breakers', 'Devices', 'Floor plans', 'Placed pins', 'Switch records with settings or links',
-        'Recorded breaker slots', 'Slots recorded empty'];
+        'Recorded breaker slots', 'Slots recorded empty', 'Room sketches', 'Sketched room rectangles'];
       get('restore-title').textContent = backup.kind === 'directory' ? 'Replace this directory?' : 'Replace this workspace?';
       get('restore-description').textContent = backup.kind === 'directory'
         ? 'Restoring replaces all current directory records in this browser. This does not merge records.'
-        : 'Restoring replaces the current workspace in this browser, including its floor plans, pins, switch controls and recorded panel positions. This does not merge records.';
+        : 'Restoring replaces the current workspace in this browser, including its floor-plan images, room sketches, pins, switch controls and recorded panel positions. This does not merge records.';
       const counts = get('restore-counts');
       counts.replaceChildren(...names.map((name, index) => {
         const item = document.createElement('li');

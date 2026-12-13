@@ -111,6 +111,7 @@
               aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight">
               <div id="map-stage">
                 <img id="saved-plan" draggable="false" alt="">
+                <div id="saved-sketch" aria-hidden="true" hidden></div>
                 <div id="map-pins" aria-label="Map pins"></div>
                 <span id="map-draft-pin" aria-hidden="true" hidden></span>
               </div>
@@ -119,9 +120,15 @@
           <p id="saved-plan-size" hidden></p>
           <div class="inline">
             <button id="choose-plan" type="button" disabled>Choose floor-plan image</button>
+            <button id="blank-sketch-action" type="button" class="secondary" disabled>Start blank room sketch</button>
             <input id="plan-file" type="file" accept="image/png,image/jpeg" hidden>
           </div>
-          <p>Use a fictional PNG or JPEG, up to 8 MiB and 8 megapixels. Images stay in this browser.</p>
+          <p id="image-plan-help">Use a fictional PNG or JPEG, up to 8 MiB and 8 megapixels. Images stay in this browser.</p>
+          <p id="sketch-plan-help" hidden>This sketch uses a fixed artboard, not real-world measurements. Room rectangles can be viewed from a full backup; drawing rooms is not available in this preview. Image files cannot replace a sketch.</p>
+          <div id="sketch-room-list" hidden>
+            <h3>Rooms drawn on this sketch</h3>
+            <ul></ul>
+          </div>
           <p id="plan-status" role="status"></p>
           <section id="map-directory" aria-labelledby="map-directory-title">
             <div class="section-head">
@@ -152,8 +159,8 @@
       <section id="backup-tools" aria-labelledby="backup-title">
         <div class="section-head"><h2 id="backup-title">Workspace backups</h2></div>
         <div class="backup-content">
-          <p>A full backup includes private floor plans, pins, switch controls, panel layout annotations, labels, and evidence notes. Store it somewhere private. This app never uploads it.</p>
-          <p>Browser profiles and devices do not share records automatically. Directory-only backups omit floor plans, pins, switch controls, and panel layout annotations.</p>
+          <p>A full backup includes private floor plans, room sketches, pins, switch controls, panel layout annotations, labels, and evidence notes. Store it somewhere private. This app never uploads it.</p>
+          <p>Browser profiles and devices do not share records automatically. Directory-only backups omit images, room sketches, pins, switch controls, and panel layout annotations.</p>
           <p id="workspace-backup-guard" hidden>This workspace contains data this version does not understand. Full export and local deletion are unavailable; open a version that supports the data.</p>
           <div class="inline">
             <button id="download-full-backup" type="button" disabled>Download full workspace backup</button>
@@ -331,7 +338,7 @@
     <dialog id="erase-preview" aria-labelledby="erase-title" aria-describedby="erase-description">
       <form>
         <h2 id="erase-title" tabindex="-1" autofocus>Delete local workspace?</h2>
-        <p id="erase-description">This removes all local directory records, images, pins, and switch controls for this browser. It cannot be undone except from a separate backup. Downloaded files and other browser profiles are not changed.</p>
+        <p id="erase-description">This removes all local directory records, images, sketches, pins, and switch controls for this browser. It cannot be undone except from a separate backup. Downloaded files and other browser profiles are not changed.</p>
         <label>Type DELETE to confirm <input id="erase-phrase" autocomplete="off" spellcheck="false" required></label>
         <p id="erase-error" role="alert"></p>
         <div class="actions">

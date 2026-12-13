@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyEdit, emptyDirectory, migrateLegacy, setFloorPlan, setPlacement, validate } from '../dist/model.js';
+import { applyEdit, emptyDirectory, migrateLegacy, setBlankSketch, setFloorPlan, setPlacement, validate } from '../dist/model.js';
 import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dist/plan-format.js';
 import { percentPosition, pointOnImage } from '../dist/placement.js';
 import { circuitView, resolveSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls } from '../dist/switches.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
+import { artboardHeight, artboardWidth, blankSketch, validateRoomSketch } from '../dist/room-sketch.js';
 import { panelLayout } from '../dist/panel-layout.js';
 import { previewPanelEdit } from '../dist/panel-edit.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
@@ -331,7 +332,7 @@ test('valid placements survive same-floor edits, and moving floors never leaves 
   assert.deepEqual(renamed.points[0].placement, location);
   const moved = applyEdit(renamed, { ...point, id: low.id, name: 'Renamed', floorId: high.floorId, breakerId: bulk.id });
   assert.equal(Object.hasOwn(moved.points[0], 'placement'), false);
-  assert.throws(() => validate({ ...directory, points: [{ ...low, placement: location }] }), /within its floor-plan/);
+  assert.throws(() => validate({ ...directory, points: [{ ...low, placement: location }] }), /within its floor plan or sketch/);
 });
 
 test('image replacement keeps or clears only that floor’s placements; partial export omits all pin data', () => {
@@ -549,7 +550,7 @@ test('full workspace restore rejects invalid formats, image bytes, dims and link
     ...wire.records, floors: [{ ...floors[0], plan: { ...floors[0].plan, ...plan } }, floors[1]],
   } });
   for (const invalid of [
-    { ...wire, version: 3 },
+    { ...wire, version: 4 },
     { ...wire, records: { ...wire.records, workspaceSecret: 'unknown' } },
     corruptImage({ width: 0 }),
     corruptImage({ width: 90 }),
@@ -711,13 +712,16 @@ test('ordinary label/rating edits preserve layout, and deletion frees only that 
   assert.equal(panelLayout(deleted).rows[0].odd.kind, 'recorded');
 });
 
-test('full v2 annotations round-trip; legacy full/directory restore cannot erase those records', async () => {
+test('full panel annotations round-trip; legacy full/directory restore cannot erase those records', async () => {
   const { directory } = panelRecordsFixture();
   const wire = JSON.parse(await exportWorkspace(directory));
-  assert.equal(wire.version, 2);
+  assert.equal(wire.version, 3);
   const decoded = await decodePortableBackup(JSON.stringify(wire), fixtureImageDecoder);
   assert.deepEqual(decoded.directory.breakers, directory.breakers);
   assert.deepEqual(decoded.directory.recordedEmptySlots, [2]);
+  const v2 = await decodePortableBackup(JSON.stringify({ ...wire, version: 2 }), fixtureImageDecoder);
+  assert.deepEqual(v2.directory.breakers, directory.breakers);
+  assert.deepEqual(v2.directory.recordedEmptySlots, [2]);
   const restored = replacementFromWorkspace(emptyDirectory(), decoded);
   assert.deepEqual(restored.breakers, directory.breakers);
   assert.deepEqual(restored.recordedEmptySlots, [2]);
@@ -820,4 +824,128 @@ test('panel edits refuse to discard unknown IndexedDB fields attached to the bre
   assert.equal(marked.breakers, persisted.breakers);
   assert.deepEqual(marked.breakers.futureLayout, directory.breakers.futureLayout);
   assert.equal(hasUnsupportedWorkspaceData(marked), true);
+});
+
+
+const sketchRect = (roomId, fields = {}) => ({ roomId, x: 100, y: 150, width: 250, height: 230, ...fields });
+
+test('sketch geometry validates the fixed artboard, bounded rectangles and same-floor room IDs', () => {
+  const rect = sketchRect('r');
+  validateRoomSketch({ ...blankSketch(), rooms: [rect] });
+  for (const shape of [
+    { ...blankSketch(), width: 999 },
+    { ...blankSketch(), rooms: [rect, rect] },
+    { ...blankSketch(), rooms: [sketchRect('r', { width: 39 })] },
+    { ...blankSketch(), rooms: [sketchRect('r', { x: 750, width: 251 })] },
+    { ...blankSketch(), rooms: [sketchRect('r', { y: 740, height: 40 })] },
+    { ...blankSketch(), rooms: [sketchRect('r', { x: -1 })] },
+    { ...blankSketch(), rooms: [sketchRect('r', { y: 1.5 })] },
+    { ...blankSketch(), rooms: [sketchRect('r', { future: 1 })] },
+    { ...blankSketch(), rooms: Array.from({ length: 101 }, (_, i) => sketchRect('r' + i)) },
+  ]) assert.throws(() => validateRoomSketch(shape), /fixed artboard/);
+  const directory = { ...emptyDirectory(), floors: [
+    { id: 'ground', name: 'Ground floor', sketch: { ...blankSketch(), rooms: [rect] } },
+    { id: 'other', name: 'Other' },
+  ], rooms: [{ id: 'r', floorId: 'other', name: 'Other-room label' }] };
+  assert.throws(() => validate(directory), /same floor/);
+  assert.throws(() => validate({ ...directory, rooms: [] }), /same floor/);
+});
+
+async function mixedSketchFixture() {
+  let directory = applyEdit(await backupFixture(), { type: 'floor', name: 'Fictional sketch' });
+  const floorId = directory.floors.at(-1).id;
+  directory = applyEdit(directory, { type: 'room', floorId, name: 'Workshop' });
+  const roomId = directory.rooms.at(-1).id;
+  directory = applyEdit(directory, { ...point, floorId, roomId, name: 'Sketch outlet', breakerId: directory.breakers[0].id });
+  return { directory, floorId, roomId, pointId: directory.points.at(-1).id };
+}
+
+test('blank sketches and independent pins leave neighboring image plans and their links unchanged', async () => {
+  const { directory, floorId, pointId } = await mixedSketchFixture();
+  const initial = setBlankSketch(directory, floorId, true);
+  assert.deepEqual(initial.floors.at(-1).sketch, { width: artboardWidth, height: artboardHeight, rooms: [] });
+  assert.equal(initial.floors[0], directory.floors[0]);
+  assert.equal(initial.points, directory.points);
+  assert.equal(setBlankSketch(initial, floorId, false).floors.at(-1).sketch, undefined);
+  assert.throws(() => setBlankSketch(initial, floorId, true), /blank floor/);
+  assert.throws(() => setBlankSketch(initial, 'ground', true), /blank floor/);
+  assert.throws(() => setFloorPlan(initial, floorId, initial.floors[0].plan, null), /without a room sketch/);
+  const placed = setPlacement(initial, pointId, { x: 0.64, y: 0.21 });
+  assert.deepEqual(placed.points.at(-1).assignment, directory.points.at(-1).assignment);
+  assert.throws(() => setBlankSketch(placed, floorId, false), /without rooms or pins/);
+  const foreign = structuredClone(directory);
+  foreign.floors.future = { futureData: true };
+  assert.throws(() => setBlankSketch(foreign, floorId, true), /cannot safely edit/);
+});
+
+test('v3 full backups transfer sketches and still refuse lossy legacy replacement', async () => {
+  const { directory, floorId, roomId, pointId } = await mixedSketchFixture();
+  const blank = setBlankSketch(directory, floorId, true);
+  const filled = {
+    ...blank, floors: blank.floors.map(floor => floor.id === floorId
+      ? { ...floor, sketch: { ...floor.sketch, rooms: [sketchRect(roomId)] } } : floor),
+  };
+  assert.throws(() => setBlankSketch(filled, floorId, false), /without rooms or pins/);
+  const pinned = setPlacement(filled, pointId, { x: 0.67, y: 0.29 });
+  const resized = { ...pinned, floors: pinned.floors.map(floor => floor.id === floorId
+    ? { ...floor, sketch: { ...floor.sketch, rooms: [sketchRect(roomId, { x: 300, width: 500 })] } } : floor) };
+  validate(resized);
+  assert.equal(resized.points, pinned.points);
+  assert.equal(resized.floors[0], pinned.floors[0]);
+  const text = await exportWorkspace(resized);
+  const parsed = await decodePortableBackup(text, fixtureImageDecoder);
+  const restored = replacementFromWorkspace(emptyDirectory(), parsed);
+  assert.equal(parsed.version, 3);
+  assert.deepEqual(restored.floors.at(-1).sketch, resized.floors.at(-1).sketch);
+  assert.deepEqual(restored.points, pinned.points);
+  assert.deepEqual(restored.floors.slice(0, 2).map(floor => [floor.id, floor.plan.width, floor.plan.height, floor.plan.blob.type]),
+    resized.floors.slice(0, 2).map(floor => [floor.id, floor.plan.width, floor.plan.height, floor.plan.blob.type]));
+  const oldWire = JSON.parse(await exportWorkspace(directory));
+  for (const version of [1, 2]) {
+    const old = await decodePortableBackup(JSON.stringify({ ...oldWire, version }), fixtureImageDecoder);
+    assert.equal(old.version, version);
+    assert.throws(() => replacementFromWorkspace(blank, old), /older workspace backup cannot replace room sketches/);
+    await assert.rejects(() => decodePortableBackup(JSON.stringify({ ...JSON.parse(text), version }), fixtureImageDecoder),
+      /Invalid room sketch/);
+  }
+  assert.throws(() => replacementFromBackup(blank, decodeBackup(exportBackup(directory).text)), /cannot replace/);
+  const partial = exportBackup(resized);
+  assert.equal(partial.partial, true);
+  assert.doesNotMatch(partial.text, /"sketch":/);
+  const corrupted = JSON.parse(text);
+  corrupted.records.floors.at(-1).plan = corrupted.records.floors[0].plan;
+  await assert.rejects(() => decodePortableBackup(JSON.stringify(corrupted), fixtureImageDecoder), /Invalid room sketch/);
+  const foreign = structuredClone(resized);
+  foreign.floors.at(-1).sketch.rooms.future = true;
+  assert.equal(hasUnsupportedWorkspaceData(foreign), true);
+  assert.throws(() => replacementFromWorkspace(foreign, parsed), /cannot safely handle/);
+});
+
+
+test('placing or moving a pin cannot erase unknown IndexedDB point or placement fields', async () => {
+  const { directory, floorId, pointId } = await mixedSketchFixture();
+  const mixed = setPlacement(setBlankSketch(directory, floorId, true), pointId, { x: 0.56, y: 0.72 });
+  const imagePointId = mixed.points.find(point => point.placement && point.floorId === 'ground').id;
+  const arrayAnnotated = structuredClone(mixed);
+  arrayAnnotated.points.futureIndex = { ordinal: 7 };
+  const storedArray = structuredClone(arrayAnnotated);
+  validate(storedArray);
+  assert.equal(hasUnsupportedWorkspaceData(storedArray), true);
+  for (const id of [pointId, imagePointId]) {
+    assert.throws(() => setPlacement(storedArray, id, { x: 0.4, y: 0.3 }), /pin data this version cannot safely edit/);
+  }
+  assert.deepEqual(storedArray.points.futureIndex, { ordinal: 7 });
+  await assert.rejects(() => exportWorkspace(storedArray), /cannot safely handle/);
+
+  const pinAnnotated = structuredClone(mixed);
+  pinAnnotated.points.find(point => point.id === pointId).placement.futureCalibration = { frozen: true };
+  const storedPin = structuredClone(pinAnnotated);
+  validate(storedPin);
+  assert.throws(() => setPlacement(storedPin, pointId, { x: 0.12, y: 0.4 }), /pin data this version cannot safely edit/);
+  const movedImage = setPlacement(storedPin, imagePointId, { x: 0.12, y: 0.4 });
+  assert.deepEqual(movedImage.points.find(point => point.id === pointId).placement,
+    { x: 0.56, y: 0.72, futureCalibration: { frozen: true } });
+  assert.deepEqual(movedImage.points.find(point => point.id === imagePointId).placement, { x: 0.12, y: 0.4 });
+  assert.equal(hasUnsupportedWorkspaceData(movedImage), true);
+  await assert.rejects(() => exportWorkspace(movedImage), /cannot safely handle/);
 });

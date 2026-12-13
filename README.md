@@ -14,7 +14,7 @@ and [MVP roadmap](docs/mvp-plan.md).
 
 When previewing the `post-mvp` branch, use a separate localhost port or
 browser profile from the MVP. This branch upgrades its origin's IndexedDB
-to version 4, so an older build cannot open that workspace afterward.
+to version 5, so an older build cannot open that workspace afterward.
 The commands below use port 4173; choose an unused port for the preview if
 the MVP already used that origin.
 
@@ -99,6 +99,21 @@ A directory backup omits the image and is marked partial; the app blocks a
 directory restore that would replace a workspace with a stored plan. Use
 the full workspace backup to transfer plans. Keep test data fictional.
 
+## Room sketches
+
+Choose a floor with no image, then **Start blank room sketch**. Its fixed
+artboard keeps pins in the same relative positions as the window or zoom
+changes. Markers use the same **Place pin** controls as an image-based
+plan. Images on other floors are unchanged; an image and a sketch cannot
+replace each other on the same floor. **Remove empty room sketch** is
+available only while that sketch has no rectangles or device pins. This
+preview can move pins but cannot clear an individual pin yet.
+
+This preview can display labeled rectangles restored from a compatible full
+backup. Creating, moving and resizing those room rectangles in the app
+comes in the next slice. Artboard positions are not real dimensions, and a
+rectangle does not own or move nearby devices.
+
 ## Switch controls
 
 Create a **Switch** device and choose **Manage switch controls** in its
@@ -129,7 +144,7 @@ records. The sheet is not an indication of live power or electrical safety.
 ## Workspace backups and local deletion
 
 **Download full workspace backup** saves a local JSON file with directory
-records and IDs, floor plans, placements, switch controls, panel layout
+records and IDs, floor-plan images, room sketches, placements, switch controls, panel layout
 annotations, and evidence.
 It is not a panel printout and can contain sensitive details. Keep it
 private; the app does not upload it. Move it to another browser by choosing
@@ -137,16 +152,17 @@ private; the app does not upload it. Move it to another browser by choosing
 Restore does not merge. Imported image pixels are re-encoded locally to
 discard incoming metadata, while preserving normalized dimensions.
 The full format limits files to 32 MiB and images to 24 MiB total. New full
-backups use version 2. Old (version 1) full files are still readable, but
-cannot replace a workspace that has explicit panel positions. The preview
-shows recorded breaker slots and slots marked empty before you restore.
+backups use version 3. Full v1 and v2 files remain readable, but neither
+can replace a workspace that contains a room sketch. A v1 file also cannot
+replace explicit panel positions. The restore preview includes counts for
+room sketches, rectangles, recorded breaker slots and slots marked empty.
 For smaller record-only exports, the independently versioned legacy format
-is still readable and limited to 1 MB. It omits floor plans, pins, switch
+is still readable and limited to 1 MB. It omits images, room sketches, pins, switch
 controls and panel layout annotations. Replacement is refused if those or
 unrecognized data would be lost.
 
 **Delete local workspace** requires typing DELETE in a confirmation. It
-removes the directory and its images in one local transaction, without
+removes the directory, images and sketches in one local transaction, without
 deleting files you previously downloaded. Keep a backup if you may want
 to restore later. This version refuses full export, replacement or deletion
 when it cannot account for data from an unsupported workspace version.
