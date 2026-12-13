@@ -1,0 +1,53 @@
+import { validate, type Directory } from './model.js';
+import { panelLayout } from './panel-layout.js';
+import { maxLayoutPosition, validPhysicalSlots, type PhysicalSlots } from './panel-positions.js';
+import { indexedArrayOnly } from './record-shape.js';
+
+export type PanelEdit =
+  | { kind: 'breaker'; breakerId: string; slots: PhysicalSlots | null }
+  | { kind: 'empty'; slot: number; marked: boolean };
+
+export function previewPanelEdit(directory: Directory, edit: PanelEdit) {
+  const noChange = { next: null, displaced: [] };
+  const empty = directory.recordedEmptySlots ?? [];
+  const rejectOccupied = (slot: number, except?: string) => {
+    const occupying = directory.breakers.find(breaker => breaker.id !== except && breaker.physicalSlots?.includes(slot));
+    if (occupying) throw new Error('Slot ' + slot + ' is already recorded for ' + occupying.name + '. Clear or move that breaker first.');
+    if (empty.includes(slot) && edit.kind === 'breaker') {
+      throw new Error('Slot ' + slot + ' is marked empty. Clear the empty mark first.');
+    }
+  };
+  let next: Directory;
+  if (edit.kind === 'breaker') {
+    const breaker = directory.breakers.find(item => item.id === edit.breakerId);
+    if (!breaker) throw new Error('Choose an existing breaker.');
+    if (edit.slots && !validPhysicalSlots(edit.slots)) {
+      throw new Error('Enter a slot from 1 to ' + maxLayoutPosition +
+        ', or start a linked pair from 1 to ' + (maxLayoutPosition - 2) + '.');
+    }
+    if ((breaker.physicalSlots ?? []).join(',') === (edit.slots ?? []).join(',')) return noChange;
+    // IndexedDB can preserve non-index fields attached to the breaker array.
+    // Mapping to a new array would silently discard those unknown fields.
+    if (!indexedArrayOnly(directory.breakers)) {
+      throw new Error('This workspace contains breaker data this version cannot safely edit. Open a version that supports it.');
+    }
+    edit.slots?.forEach(slot => rejectOccupied(slot, breaker.id));
+    const { physicalSlots: _old, ...unchanged } = breaker;
+    const placed = edit.slots ? { ...unchanged, physicalSlots: [...edit.slots] as PhysicalSlots } : unchanged;
+    next = { ...directory, breakers: directory.breakers.map(item => item.id === breaker.id ? placed : item) };
+  } else {
+    if (!Number.isInteger(edit.slot) || edit.slot < 1 || edit.slot > maxLayoutPosition) {
+      throw new Error('Enter a slot from 1 to ' + maxLayoutPosition + '.');
+    }
+    if (empty.includes(edit.slot) === edit.marked) return noChange;
+    if (edit.marked) rejectOccupied(edit.slot);
+    const remaining = edit.marked ? [...empty, edit.slot].sort((a, b) => a - b) : empty.filter(slot => slot !== edit.slot);
+    const { recordedEmptySlots: _old, ...unchanged } = directory;
+    next = remaining.length ? { ...unchanged, recordedEmptySlots: remaining } : unchanged;
+  }
+  validate(next);
+  const key = ({ breaker, label }: { breaker: { id: string }; label: string }) => JSON.stringify([breaker.id, label]);
+  const before = new Set(panelLayout(directory).fallback.filter(item => item.reason === 'explicit').map(key));
+  const displaced = panelLayout(next).fallback.filter(item => item.reason === 'explicit' && !before.has(key(item)));
+  return { next, displaced };
+}

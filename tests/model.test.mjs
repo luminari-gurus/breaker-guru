@@ -7,6 +7,7 @@ import { circuitView, resolveSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls } from '../dist/switches.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
 import { panelLayout } from '../dist/panel-layout.js';
+import { previewPanelEdit } from '../dist/panel-edit.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
 import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, replacementFromWorkspace } from '../dist/workspace-backup.js';
 import { breakerName, query } from '../dist/query.js';
@@ -755,4 +756,68 @@ test('unknown data attached to panel slot arrays is never silently exported or r
     assert.throws(() => replacementFromWorkspace(persisted,
       { kind: 'workspace', version: 2, directory: emptyDirectory() }), /cannot safely handle/);
   }
+});
+
+
+test('panel edits preview conflict reasons and advisory labels without moving other breakers', () => {
+  const { directory, linked, contender } = panelRecordsFixture();
+  assert.throws(() => previewPanelEdit(directory, { kind: 'breaker', breakerId: contender.id, slots: [3, 5] }),
+    /Slot 3 is already recorded for Panel pair/);
+  assert.throws(() => previewPanelEdit(directory, { kind: 'breaker', breakerId: contender.id, slots: [2] }),
+    /Slot 2 is marked empty/);
+  assert.throws(() => previewPanelEdit(directory, { kind: 'empty', slot: 1, marked: true }),
+    /Slot 1 is already recorded for Panel pair/);
+  assert.throws(() => previewPanelEdit(directory, { kind: 'empty', slot: 42.5, marked: true }), /Enter a slot/);
+  assert.throws(() => previewPanelEdit(directory, { kind: 'breaker', breakerId: 'unknown', slots: null }), /existing breaker/);
+  assert.throws(() => previewPanelEdit(directory, { kind: 'breaker', breakerId: linked.id, slots: [41, 43] }),
+    /start a linked pair from 1 to 40/);
+  const snapshot = structuredClone(directory);
+  const reserved = previewPanelEdit(directory, { kind: 'empty', slot: 20, marked: true });
+  assert.deepEqual(reserved.displaced.map(item => [item.breaker.id, item.label]), [[contender.id, '20']]);
+  assert.equal(reserved.next.breakers, directory.breakers);
+  const moved = previewPanelEdit(directory, { kind: 'breaker', breakerId: linked.id, slots: [18, 20] });
+  assert.deepEqual(moved.displaced.map(item => [item.breaker.id, item.label]), [[contender.id, '20']]);
+  assert.equal(moved.next.breakers[1], contender);
+  assert.deepEqual(directory, snapshot);
+});
+
+test('clearing and changing panel slots preserve all labels, existing links, and unrelated observations', () => {
+  const { directory, linked, contender } = panelRecordsFixture();
+  const linkedDevices = applyEdit(directory, { ...point, breakerId: linked.id });
+  const noChange = { next: null, displaced: [] };
+  assert.deepEqual(previewPanelEdit(linkedDevices, { kind: 'breaker', breakerId: contender.id, slots: null }), noChange);
+  assert.deepEqual(previewPanelEdit(linkedDevices, { kind: 'breaker', breakerId: linked.id, slots: [1, 3] }), noChange);
+  assert.deepEqual(previewPanelEdit(linkedDevices, { kind: 'empty', slot: 2, marked: true }), noChange);
+  const clear = previewPanelEdit(linkedDevices, { kind: 'breaker', breakerId: linked.id, slots: null });
+  assert.equal(Object.hasOwn(clear.next.breakers[0], 'physicalSlots'), false);
+  assert.equal(breakerName(clear.next.breakers[0]), breakerName(linked));
+  assert.equal(clear.next.breakers[0].amps, linked.amps);
+  assert.equal(clear.next.points, linkedDevices.points);
+  assert.equal(clear.next.recordedEmptySlots, linkedDevices.recordedEmptySlots);
+  assert.equal(clear.next.revision, linkedDevices.revision, 'A preview is not a new storage revision.');
+  const placed = previewPanelEdit(linkedDevices, { kind: 'breaker', breakerId: linked.id, slots: [3] });
+  assert.deepEqual(placed.next.breakers[0].physicalSlots, [3], 'The breaker can reuse part of its own footprint.');
+  const cleared = previewPanelEdit(placed.next, { kind: 'empty', slot: 2, marked: false });
+  assert.equal(Object.hasOwn(cleared.next, 'recordedEmptySlots'), false);
+  assert.equal(cleared.next.breakers, placed.next.breakers);
+  assert.equal(cleared.next.points, placed.next.points);
+  assert.deepEqual(previewPanelEdit(cleared.next, { kind: 'empty', slot: 2, marked: false }), noChange);
+  assert.equal(panelLayout(cleared.next).rows[0].even.kind, 'recorded', 'Clearing the observation restores the label suggestion.');
+});
+
+
+test('panel edits refuse to discard unknown IndexedDB fields attached to the breaker array', () => {
+  const { directory, linked } = panelRecordsFixture();
+  directory.breakers.futureLayout = { marker: 'not addressed by the current editor' };
+  const persisted = structuredClone(directory);
+  validate(persisted);
+  assert.equal(hasUnsupportedWorkspaceData(persisted), true);
+  for (const slots of [[5, 7], null]) {
+    assert.throws(() => previewPanelEdit(persisted, { kind: 'breaker', breakerId: linked.id, slots }),
+      /breaker data this version cannot safely edit/);
+  }
+  const marked = previewPanelEdit(persisted, { kind: 'empty', slot: 4, marked: true }).next;
+  assert.equal(marked.breakers, persisted.breakers);
+  assert.deepEqual(marked.breakers.futureLayout, directory.breakers.futureLayout);
+  assert.equal(hasUnsupportedWorkspaceData(marked), true);
 });

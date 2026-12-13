@@ -42,8 +42,9 @@
               <button type="button" id="open-print-preview" class="secondary" disabled>Preview panel print</button>
             </div>
           </div>
-          <div class="layout-controls">
+          <div class="layout-controls inline">
             <button type="button" id="panel-layout-toggle" class="secondary" aria-expanded="false" aria-controls="panel-layout" disabled>Show panel layout</button>
+            <button type="button" id="edit-panel-positions" class="secondary" aria-haspopup="dialog" disabled>Edit panel positions</button>
           </div>
           <div id="panel-layout" class="panel-layout" role="region" aria-label="Panel layout" hidden></div>
           <div id="breakers"></div>
@@ -278,6 +279,42 @@
         <div class="actions">
           <button type="button" class="secondary" id="switch-cancel">Cancel</button>
           <button type="submit" id="switch-save">Save switch controls</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="panel-position-editor" aria-labelledby="panel-position-title" aria-describedby="panel-position-note">
+      <form novalidate>
+        <h2 id="panel-position-title" tabindex="-1" autofocus>Edit panel positions</h2>
+        <p id="panel-position-note">Record physical locations independently of entered labels, ratings, and device links. Records do not establish electrical safety.</p>
+        <fieldset id="panel-position-fields">
+          <label>Change
+            <select id="panel-position-change">
+              <option value="breaker">Breaker position</option>
+              <option value="mark">Mark a slot empty</option>
+              <option value="unmark">Clear an empty mark</option>
+            </select>
+          </label>
+          <div id="panel-breaker-fields">
+            <label>Breaker <select id="panel-position-breaker"></select></label>
+            <label>Recorded placement
+              <select id="panel-position-placement">
+                <option value="none">No recorded position</option>
+                <option value="single">One slot</option>
+                <option value="pair">Two linked slots</option>
+              </select>
+            </label>
+            <label id="panel-position-start-field" hidden>Starting slot <input id="panel-position-start" type="number" min="1" step="1" inputmode="numeric"></label>
+          </div>
+          <label id="panel-position-empty-field" hidden>Slot number <input id="panel-position-empty" type="number" min="1" step="1" inputmode="numeric"></label>
+        </fieldset>
+        <div role="status">
+          <p id="panel-position-preview"></p>
+          <p id="panel-position-warning"></p>
+        </div>
+        <p id="panel-position-error" role="alert"></p>
+        <div class="actions">
+          <button type="button" id="panel-position-cancel" class="secondary">Cancel</button>
+          <button type="submit" id="panel-position-save" disabled>Save panel positions</button>
         </div>
       </form>
     </dialog>

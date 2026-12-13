@@ -13,18 +13,29 @@ const legacy = { revision: 'legacy',
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png' };
 
 test('local directory persists, protects edits, and hands off records between isolated browsers', async t => {
-  const server = createServer(async (req, res) => {
-    if (req.url === '/fixture') return res.end('Fixture origin');
-    const path = req.url === '/' ? '/index.html' : req.url;
+  let phaseStarted = performance.now();
+  const finishPhase = name => {
+    const now = performance.now();
+    console.log('Workspace pilot phase: ' + name + ' (' + ((now - phaseStarted) / 1000).toFixed(1) + 's)');
+    phaseStarted = now;
+  };
+  // A build is immutable for this run. Serve the same bytes on each local
+  // request without repeating disk reads for every module and reload.
+  const builtPaths = (await readdir('dist', { withFileTypes: true }))
+    .filter(entry => entry.isFile()).map(entry => '/' + entry.name);
+  const assets = new Map();
+  await Promise.all(builtPaths.map(async path => {
     const match = /^\/[a-z-]+\.(html|js|css|png)$/.exec(path);
-    if (match) {
-      const data = await readFile('dist' + path).catch(() => null);
-      if (data) {
-        res.setHeader('Content-Type', types[match[1]]);
-        return res.end(data);
-      }
-    }
-    res.writeHead(404).end();
+    if (!match) return;
+    const data = await readFile('dist' + path).catch(() => null);
+    if (data) assets.set(path, { data, type: types[match[1]] });
+  }));
+  const server = createServer((req, res) => {
+    if (req.url === '/fixture') return res.end('Fixture origin');
+    const asset = assets.get(req.url === '/' ? '/index.html' : req.url);
+    if (!asset) return res.writeHead(404).end();
+    res.setHeader('Content-Type', asset.type);
+    res.end(asset.data);
   });
   server.listen(0, '127.0.0.1');
   t.after(() => server.close());
@@ -34,9 +45,7 @@ test('local directory persists, protects edits, and hands off records between is
   t.after(() => browser.close());
   // Passive only: do not reroute requests or add service-worker, CORS or
   // connection blocks that could mask the behavior of the shipped app.
-  const staticPaths = new Set(['/', '/fixture', ...(
-    await readdir('dist', { withFileTypes: true })
-  ).filter(entry => entry.isFile()).map(entry => '/' + entry.name)]);
+  const staticPaths = new Set(['/', '/fixture', ...builtPaths]);
   let staticRequests = 0;
   const unexpected = [];
   const observedContext = async options => {
@@ -247,6 +256,7 @@ test('local directory persists, protects edits, and hands off records between is
   assert.equal(await button('Delete breaker: 10 · Auxiliary').count(), 0);
   await button('West wall · Ground floor · Inferred').waitFor();
 
+  finishPhase('directory entry and operations');
   // Transfer a real downloaded file to a clean context without a shared DB.
   await button('Edit device: Hall light').click();
   await combobox('Breaker').selectOption({ label: '2, 4 · Study' });
@@ -445,6 +455,7 @@ test('local directory persists, protects edits, and hands off records between is
   await blocked.getByText(/This is a partial backup/).waitFor();
   assert.equal(await blocked.getByRole('button', { name: 'Replace directory' }).isDisabled(), true);
 
+  finishPhase('directory backups and switch controls');
   // Generate two abstract test images locally. JPEG also carries a synthetic
   // EXIF orientation so the saved image must turn pixels and discard metadata.
   const encodedImage = async (mime, width, height) => Buffer.from(await page.evaluate(
@@ -820,6 +831,35 @@ test('local directory persists, protects edits, and hands off records between is
   await button('Save switch controls').click();
   await workspaceSwitch.waitFor({ state: 'hidden' });
 
+  // Author an empty observation and a linked footprint in the touch-width UI.
+  // A suggested label may move to the fallback, but an explicit claim blocks save.
+  const panelEditTrigger = button('Edit panel positions');
+  const panelEdit = page.getByRole('dialog', { name: 'Edit panel positions', exact: true });
+  const panelSave = panelEdit.getByRole('button', { name: 'Save panel positions' });
+  const panelChange = panelEdit.getByRole('combobox', { name: 'Change', exact: true });
+  const panelPlacement = panelEdit.getByRole('combobox', { name: 'Recorded placement' });
+  const panelSlot = panelEdit.getByRole('spinbutton', { name: 'Starting slot' });
+  await panelEditTrigger.tap();
+  await panelChange.selectOption('mark');
+  await panelEdit.getByRole('spinbutton', { name: 'Slot number' }).fill('2');
+  await panelEdit.getByText(/Overlapping labels will remain available below the layout.*Study/).waitFor();
+  await panelSave.tap();
+  await panelEdit.waitFor({ state: 'hidden' });
+  await panelEditTrigger.focus();
+  await page.keyboard.press('Enter');
+  await panelEdit.getByRole('combobox', { name: 'Breaker', exact: true }).selectOption({ label: '2, 4 · Study' });
+  assert.equal(await panelPlacement.inputValue(), 'none');
+  assert.equal(await panelSlot.isVisible(), false);
+  await panelPlacement.selectOption('pair');
+  await panelSlot.fill('2');
+  await panelEdit.getByText('Slot 2 is marked empty. Clear the empty mark first.', { exact: true }).waitFor();
+  assert.equal(await panelSave.isDisabled(), true);
+  await panelSlot.fill('1');
+  await panelEdit.getByText('Record linked slots 1 and 3 for 2, 4 · Study.', { exact: true }).waitFor();
+  await panelSave.tap();
+  await panelEdit.waitFor({ state: 'hidden' });
+  await page.reload();
+
   const workspaceDownloadReady = page.waitForEvent('download');
   await button('Download full workspace backup').click();
   const workspaceDownload = await workspaceDownloadReady;
@@ -827,9 +867,13 @@ test('local directory persists, protects edits, and hands off records between is
   const workspaceFile = await readFile(await workspaceDownload.path());
   const workspaceWire = JSON.parse(workspaceFile);
   assert.equal(workspaceWire.format, 'breaker-guru-workspace');
+  assert.deepEqual(workspaceWire.records.recordedEmptySlots, [2]);
+  assert.deepEqual(workspaceWire.records.breakers[0].physicalSlots, [1, 3]);
+  assert.deepEqual(workspaceWire.records.breakers[0].positions, ['2', '4']);
   assert.deepEqual(workspaceWire.records.floors.map(f => [f.plan.width, f.plan.height]), [[48, 80], [96, 60]]);
   const workspaceIds = workspaceWire.records.points.map(point => 'record-' + point.id).sort();
 
+  finishPhase('images, pins, and panel editor');
   // Two independent profiles never share storage. A separate empty tab
   // is left holding a draft to also verify that deletion is not an ABA reset.
   const fullContext = await observedContext({ viewport: { width: 1280, height: 800 } });
@@ -863,6 +907,8 @@ test('local directory persists, protects edits, and hands off records between is
   await fullDialog.getByText('Floor plans: 0 now → 2 after restore').waitFor();
   await fullDialog.getByText('Placed pins: 0 now → 2 after restore').waitFor();
   await fullDialog.getByText('Switch records with settings or links: 0 now → 1 after restore').waitFor();
+  await fullDialog.getByText('Recorded breaker slots: 0 now → 2 after restore').waitFor();
+  await fullDialog.getByText('Slots recorded empty: 0 now → 1 after restore').waitFor();
   await fullTarget.keyboard.press('Escape');
   await fullDialog.waitFor({ state: 'hidden' });
   await fullTarget.getByText('0 of 0 devices').waitFor();
@@ -891,6 +937,21 @@ test('local directory persists, protects edits, and hands off records between is
   const restoredHall = fullTarget.getByRole('region', { name: 'Device details: Hall light' });
   await restoredHall.getByText('Assignment evidence: Fictional observation').waitFor();
 
+  await button('Show panel layout', fullTarget).click();
+  const restoredLayout = fullTarget.getByRole('region', { name: 'Panel layout', exact: true });
+  await restoredLayout.getByText('Slot 2 · Recorded empty', { exact: true }).waitFor();
+  await restoredLayout.getByRole('button', { name: /^Slot 3 · Linked slots 1 and 3/ }).focus();
+  await fullTarget.keyboard.press('Enter');
+  assert.equal(await fullTarget.evaluate(() => document.activeElement.id), 'record-legacy-breaker');
+  await button('Edit panel positions', fullTarget).click();
+  const restoredEditor = fullTarget.getByRole('dialog', { name: 'Edit panel positions', exact: true });
+  assert.equal(await restoredEditor.getByRole('combobox', { name: 'Recorded placement' }).inputValue(), 'pair');
+  assert.equal(await restoredEditor.getByRole('spinbutton', { name: 'Starting slot' }).inputValue(), '1');
+  await restoredEditor.getByRole('combobox', { name: 'Recorded placement' }).selectOption('none');
+  await fullTarget.keyboard.press('Escape');
+  await restoredEditor.waitFor({ state: 'hidden' });
+  await restoredLayout.getByRole('button', { name: /^Slot 3 · Linked slots 1 and 3/ }).waitFor();
+
   const corruptWorkspace = structuredClone(workspaceWire);
   const badImage = corruptWorkspace.records.floors[1].plan;
   badImage.data = Buffer.from(badImage.data, 'base64').subarray(0, 33).toString('base64');
@@ -901,7 +962,6 @@ test('local directory persists, protects edits, and hands off records between is
 
   // Incoming JPEG metadata is not retained, even in a hand-carried archive.
   const taggedWorkspace = structuredClone(workspaceWire);
-  taggedWorkspace.version = 1; // Prior full archives remain readable without annotations.
   const taggedPlan = taggedWorkspace.records.floors[0].plan;
   const identityExif = Buffer.from(exif);
   identityExif[28] = 1;
@@ -1090,6 +1150,7 @@ test('local directory persists, protects edits, and hands off records between is
   await page.getByText(/Cannot open local data/).waitFor();
   assert.equal(await button('Add device').isDisabled(), true);
 
+  finishPhase('workspace handoff and recovery');
   // An overflowing preview opens at the decision heading, not at Delete.
   const tallPage = await (await observedContext({ viewport: { width: 360, height: 640 } })).newPage();
   tallPage.setDefaultTimeout(5_000);
@@ -1139,29 +1200,6 @@ test('local directory persists, protects edits, and hands off records between is
   assert.equal(await tallPage.evaluate(() => document.activeElement.id), 'record-legacy-breaker');
   assert.equal(await button('Select circuit: 2 · Study', tallPage).getAttribute('aria-pressed'), 'true');
 
-  // Restore new layout annotations into a separate fictional phone-width
-  // workspace, then reload before following the linked breaker positions.
-  const panelRecords = { floors: [{ id: 'ground', name: 'Ground floor' }], rooms: [], points: [],
-    breakers: [
-      { id: 'fixture-pair', panelId: 'main', name: 'Paired fixture', positions: ['North'], panelLabel: null,
-        amps: 30, poles: null, physicalSlots: [1, 3] },
-      { id: 'fixture-overlap', panelId: 'main', name: 'Label-only fixture', positions: ['2'], panelLabel: null,
-        amps: null, poles: null },
-    ], recordedEmptySlots: [2] };
-  await pickFile(tallPage, Buffer.from(JSON.stringify({ format: 'breaker-guru-workspace', version: 2, records: panelRecords })));
-  const panelImport = tallPage.getByRole('dialog', { name: 'Replace this workspace?' });
-  await panelImport.getByText('Recorded breaker slots: 0 now → 2 after restore').waitFor();
-  await panelImport.getByText('Slots recorded empty: 0 now → 1 after restore').waitFor();
-  await panelImport.getByRole('button', { name: 'Replace workspace' }).click();
-  await panelImport.waitFor({ state: 'hidden' });
-  await tallPage.reload();
-  await button('Show panel layout', tallPage).click();
-  await tallLayout.getByText('Slot 2 · Recorded empty', { exact: true }).waitFor();
-  await tallLayout.getByText('Label overlaps a recorded physical position').waitFor();
-  await tallLayout.getByRole('button', { name: /^Slot 3 · Linked slots 1 and 3/ }).focus();
-  await tallPage.keyboard.press('Enter');
-  assert.equal(await tallPage.evaluate(() => document.activeElement.id), 'record-fixture-pair');
-  await button('Select circuit: North · Paired fixture', tallPage).waitFor();
   assert.equal(await tallPage.evaluate(() => new Promise(resolve => {
     const older = indexedDB.open('breaker-guru', 3);
     older.onerror = () => resolve(older.error.name);
@@ -1261,6 +1299,7 @@ test('local directory persists, protects edits, and hands off records between is
   assert.deepEqual(unchanged, invalid);
   assert.ok(staticRequests > 0, 'The observer must see actual app requests.');
   assert.deepEqual(unexpected, [], 'No non-static, external, query-bearing, body-bearing, or WebSocket requests.');
+  finishPhase('delete preview, layout fallback, and print');
   console.log('Workspace pilot: Chrome ' + browser.version() + ', 360×740 touch → 1280×800 desktop; ' +
     staticRequests + ' local static GET requests, zero unexpected network requests.');
 });

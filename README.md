@@ -12,6 +12,12 @@ and [MVP roadmap](docs/mvp-plan.md).
 
 ## Try it locally
 
+When previewing the `post-mvp` branch, use a separate localhost port or
+browser profile from the MVP. This branch upgrades its origin's IndexedDB
+to version 4, so an older build cannot open that workspace afterward.
+The commands below use port 4173; choose an unused port for the preview if
+the MVP already used that origin.
+
 With Node.js 24+ and Python 3:
 
 ```sh
@@ -53,9 +59,13 @@ Non-numeric labels, out-of-range positions, and collisions (like `2` and
 position to open its circuit and navigate to connected devices. A blank
 position means there is no record, not that a physical slot is empty.
 Numbered labels suggest positions only until a position is explicitly recorded.
-Recorded empty slots and single or same-column linked breaker positions from
-a workspace backup take precedence over suggestions; overlapping entered
-labels stay in the list. A linked pair describes recorded placement only,
+Choose **Edit panel positions** to record one slot or two linked slots.
+For a linked pair, enter the upper slot; the next slot down in the same
+column is two numbers higher. Choose **No recorded position** to clear a
+breaker's placement without changing its entered labels. Use **Mark a slot
+empty** or **Clear an empty mark** for a separate empty-slot observation.
+Review the change before saving. Explicit records take precedence over
+suggestions, and overlapping entered labels stay in the list. A linked pair describes recorded placement only,
 not electrical pole count, wiring, or whether a position is safe.
 The table and printout continue to use the original entered labels.
 
