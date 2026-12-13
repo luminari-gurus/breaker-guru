@@ -98,7 +98,7 @@ test('local directory persists, protects edits, and hands off records between is
     };
     open.onerror = () => reject(open.error);
   }));
-  assert.deepEqual(upgraded, [3, 2, 'legacy']);
+  assert.deepEqual(upgraded, [4, 2, 'legacy']);
 
   await button('Add floor').click();
   await page.getByLabel('Name', { exact: true }).fill('Upstairs');
@@ -901,6 +901,7 @@ test('local directory persists, protects edits, and hands off records between is
 
   // Incoming JPEG metadata is not retained, even in a hand-carried archive.
   const taggedWorkspace = structuredClone(workspaceWire);
+  taggedWorkspace.version = 1; // Prior full archives remain readable without annotations.
   const taggedPlan = taggedWorkspace.records.floors[0].plan;
   const identityExif = Buffer.from(exif);
   identityExif[28] = 1;
@@ -1138,6 +1139,35 @@ test('local directory persists, protects edits, and hands off records between is
   assert.equal(await tallPage.evaluate(() => document.activeElement.id), 'record-legacy-breaker');
   assert.equal(await button('Select circuit: 2 · Study', tallPage).getAttribute('aria-pressed'), 'true');
 
+  // Restore new layout annotations into a separate fictional phone-width
+  // workspace, then reload before following the linked breaker positions.
+  const panelRecords = { floors: [{ id: 'ground', name: 'Ground floor' }], rooms: [], points: [],
+    breakers: [
+      { id: 'fixture-pair', panelId: 'main', name: 'Paired fixture', positions: ['North'], panelLabel: null,
+        amps: 30, poles: null, physicalSlots: [1, 3] },
+      { id: 'fixture-overlap', panelId: 'main', name: 'Label-only fixture', positions: ['2'], panelLabel: null,
+        amps: null, poles: null },
+    ], recordedEmptySlots: [2] };
+  await pickFile(tallPage, Buffer.from(JSON.stringify({ format: 'breaker-guru-workspace', version: 2, records: panelRecords })));
+  const panelImport = tallPage.getByRole('dialog', { name: 'Replace this workspace?' });
+  await panelImport.getByText('Recorded breaker slots: 0 now → 2 after restore').waitFor();
+  await panelImport.getByText('Slots recorded empty: 0 now → 1 after restore').waitFor();
+  await panelImport.getByRole('button', { name: 'Replace workspace' }).click();
+  await panelImport.waitFor({ state: 'hidden' });
+  await tallPage.reload();
+  await button('Show panel layout', tallPage).click();
+  await tallLayout.getByText('Slot 2 · Recorded empty', { exact: true }).waitFor();
+  await tallLayout.getByText('Label overlaps a recorded physical position').waitFor();
+  await tallLayout.getByRole('button', { name: /^Slot 3 · Linked slots 1 and 3/ }).focus();
+  await tallPage.keyboard.press('Enter');
+  assert.equal(await tallPage.evaluate(() => document.activeElement.id), 'record-fixture-pair');
+  await button('Select circuit: North · Paired fixture', tallPage).waitFor();
+  assert.equal(await tallPage.evaluate(() => new Promise(resolve => {
+    const older = indexedDB.open('breaker-guru', 3);
+    older.onerror = () => resolve(older.error.name);
+    older.onsuccess = () => { older.result.close(); resolve('unexpectedly opened'); };
+  })), 'VersionError');
+
   const printPage = await (await observedContext({ viewport: { width: 360, height: 640 } })).newPage();
   printPage.setDefaultTimeout(5_000);
   const printRows = Array.from({ length: 52 }, (_, index) => ({
@@ -1158,7 +1188,7 @@ test('local directory persists, protects edits, and hands off records between is
     ],
     points: [...printRows, { id: 'print-unassigned', floorId: 'ground', roomId: null, kind: 'Outlet',
       name: 'PRIVATE-UNASSIGNED-DEVICE', assignment: null }],
-  }, 2, [...png]);
+  }, 3, [...png]);
   // Printing without opening the dedicated preview must not expose the app.
   await printPage.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
   await printPage.emulateMedia({ media: 'print' });

@@ -6,9 +6,10 @@ import { percentPosition, pointOnImage } from '../dist/placement.js';
 import { circuitView, resolveSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls } from '../dist/switches.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
-import { maxLayoutPosition, panelLayout } from '../dist/panel-layout.js';
+import { panelLayout } from '../dist/panel-layout.js';
+import { maxLayoutPosition } from '../dist/panel-positions.js';
 import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, replacementFromWorkspace } from '../dist/workspace-backup.js';
-import { query } from '../dist/query.js';
+import { breakerName, query } from '../dist/query.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
 import { bulkAssign, deleteBreaker, previewBulk, previewDeleteBreaker } from '../dist/operations.js';
 
@@ -525,7 +526,7 @@ test('full workspace format transfers two image dimensions, pins, switches and l
   const wire = await exportWorkspace(data);
   const backup = await decodePortableBackup(wire, fixtureImageDecoder);
   assert.equal(backup.kind, 'workspace');
-  const next = replacementFromWorkspace(emptyDirectory(), backup.directory);
+  const next = replacementFromWorkspace(emptyDirectory(), backup);
   assert.notEqual(next.revision, data.revision);
   assert.deepEqual(next.points, data.points);
   assert.deepEqual(next.rooms, data.rooms);
@@ -547,7 +548,7 @@ test('full workspace restore rejects invalid formats, image bytes, dims and link
     ...wire.records, floors: [{ ...floors[0], plan: { ...floors[0].plan, ...plan } }, floors[1]],
   } });
   for (const invalid of [
-    { ...wire, version: 2 },
+    { ...wire, version: 3 },
     { ...wire, records: { ...wire.records, workspaceSecret: 'unknown' } },
     corruptImage({ width: 0 }),
     corruptImage({ width: 90 }),
@@ -572,7 +573,7 @@ test('unrecognized metadata in records, placements, images or switch links canno
   ]) {
     assert.equal(hasUnsupportedWorkspaceData(mutated), true);
     await assert.rejects(() => exportWorkspace(mutated), /cannot safely handle/);
-    assert.throws(() => replacementFromWorkspace(mutated, data), /cannot safely handle/);
+    assert.throws(() => replacementFromWorkspace(mutated, { kind: 'workspace', version: 2, directory: data }), /cannot safely handle/);
   }
 });
 
@@ -641,4 +642,117 @@ test('sparse panel labels do not sprawl and unshown positions are still listed',
       even: { position: maxLayoutPosition, kind: 'blank' } },
   ]);
   assert.deepEqual(layout.fallback, [{ breaker: edge, label: String(maxLayoutPosition + 1), reason: 'outside' }]);
+});
+
+
+function panelRecordsFixture() {
+  const linked = layoutFixture('Panel pair', ['North side'], { physicalSlots: [1, 3], poles: null, amps: 30 });
+  const contender = layoutFixture('Existing literal', ['01', '2', 'Odd desk', '20'], { poles: 2 });
+  const directory = { ...emptyDirectory(), breakers: [linked, contender], recordedEmptySlots: [2] };
+  return { directory, linked, contender };
+}
+
+test('explicit panel placements and reservations win over label projections without losing records', () => {
+  const { directory, linked, contender } = panelRecordsFixture();
+  validate(directory);
+  const baseline = structuredClone(directory);
+  const { rows, fallback } = panelLayout(directory);
+  assert.deepEqual(rows.slice(0, 2), [
+    { kind: 'pair', odd: { position: 1, kind: 'positioned', breaker: linked, slots: [1, 3] },
+      even: { position: 2, kind: 'empty' } },
+    { kind: 'pair', odd: { position: 3, kind: 'positioned', breaker: linked, slots: [1, 3] },
+      even: { position: 4, kind: 'blank' } },
+  ]);
+  assert.deepEqual(fallback, [
+    { breaker: contender, label: '01', reason: 'explicit' },
+    { breaker: contender, label: '2', reason: 'explicit' },
+    { breaker: contender, label: 'Odd desk', reason: 'nonstandard' },
+  ]);
+  assert.deepEqual(directory, baseline);
+  assert.equal(linked.poles, null);
+});
+
+test('physical reservations reject overlapping, nonadjacent, wrong-column, out-of-range and noninteger slots', () => {
+  const { directory, linked, contender } = panelRecordsFixture();
+  for (const physicalSlots of [[], [0], [43], [1.1], ['1'], [1, 2], [1, 5], [3, 1], [1, 3, 5], [2]]) {
+    assert.throws(() => validate({ ...directory, breakers: [{ ...linked, physicalSlots }, contender] }),
+      /whole-number slots|physical slot|already recorded/, String(physicalSlots));
+  }
+  for (const recordedEmptySlots of [[], [0], [43], [2.1], ['2'], [2, 2], [3]]) {
+    assert.throws(() => validate({ ...directory, recordedEmptySlots }), /whole-number slots|already recorded/);
+  }
+  assert.throws(() => validate({
+    ...directory, breakers: [linked, { ...contender, physicalSlots: [3, 5] }],
+  }), /Slot 3|slot 3/);
+  validate({ ...directory, breakers: [{ ...linked, physicalSlots: [40, 42] }, contender] });
+  validate({ ...directory, breakers: [{ ...linked, physicalSlots: [42] }, contender] });
+});
+
+test('ordinary label/rating edits preserve layout, and deletion frees only that breaker footprint', () => {
+  let { directory, linked } = panelRecordsFixture();
+  directory = applyEdit(directory, { ...point, breakerId: linked.id });
+  const before = directory.points[0];
+  const edited = applyEdit(directory, { ...breaker, id: linked.id, name: 'New name',
+    positions: ['Panel note B'], amps: 20, poles: 1, panelLabel: 'Label updated' });
+  assert.equal(breakerName(edited.breakers[0]), 'Panel note B · New name');
+  assert.deepEqual(edited.breakers[0].physicalSlots, [1, 3]);
+  assert.deepEqual(edited.recordedEmptySlots, [2]);
+  assert.deepEqual(edited.points[0], before);
+  const { breakers: printBreakers } = panelPrintProjection(edited);
+  const printed = printBreakers.find(record => record.label === 'New name');
+  assert.deepEqual(printed.positions, ['Panel note B']);
+  assert.equal(printed.amps, 20);
+  assert.equal(Object.hasOwn(printed, 'physicalSlots'), false);
+  const deleted = deleteBreaker(edited, linked.id);
+  assert.deepEqual(deleted.recordedEmptySlots, [2]);
+  assert.equal(deleted.points[0].id, before.id);
+  assert.equal(deleted.points[0].assignment, null);
+  assert.equal(panelLayout(deleted).rows[0].odd.kind, 'recorded');
+});
+
+test('full v2 annotations round-trip; legacy full/directory restore cannot erase those records', async () => {
+  const { directory } = panelRecordsFixture();
+  const wire = JSON.parse(await exportWorkspace(directory));
+  assert.equal(wire.version, 2);
+  const decoded = await decodePortableBackup(JSON.stringify(wire), fixtureImageDecoder);
+  assert.deepEqual(decoded.directory.breakers, directory.breakers);
+  assert.deepEqual(decoded.directory.recordedEmptySlots, [2]);
+  const restored = replacementFromWorkspace(emptyDirectory(), decoded);
+  assert.deepEqual(restored.breakers, directory.breakers);
+  assert.deepEqual(restored.recordedEmptySlots, [2]);
+  const older = JSON.parse(await exportWorkspace(emptyDirectory()));
+  older.version = 1;
+  const olderDecoded = await decodePortableBackup(JSON.stringify(older), fixtureImageDecoder);
+  assert.equal(replacementFromWorkspace(emptyDirectory(), olderDecoded).breakers.length, 0);
+  assert.throws(() => replacementFromWorkspace(restored, olderDecoded), /older workspace backup cannot replace/);
+  // A current full archive with zero annotations can replace them deliberately.
+  older.version = 2;
+  const currentEmpty = await decodePortableBackup(JSON.stringify(older), fixtureImageDecoder);
+  assert.equal(replacementFromWorkspace(restored, currentEmpty).recordedEmptySlots, undefined);
+  assert.throws(() => replacementFromBackup(restored, decodeBackup(exportBackup(emptyDirectory()).text)), /cannot replace/);
+  const { text, partial } = exportBackup(restored);
+  assert.equal(partial, true);
+  assert.doesNotMatch(text, /physicalSlots|recordedEmptySlots/);
+  assert.deepEqual(decodeBackup(text).records.breakers.map(b => b.positions), directory.breakers.map(b => b.positions));
+
+  for (const legacyWire of [
+    { ...wire, version: 1 },
+    { ...wire, version: 1, records: { ...wire.records, recordedEmptySlots: undefined } },
+  ]) await assert.rejects(() => decodePortableBackup(JSON.stringify(legacyWire), fixtureImageDecoder), /Invalid workspace backup records/);
+  const invalid = structuredClone(wire);
+  invalid.records.recordedEmptySlots = [3];
+  await assert.rejects(() => decodePortableBackup(JSON.stringify(invalid), fixtureImageDecoder), /invalid records/);
+});
+
+test('unknown data attached to panel slot arrays is never silently exported or restored', async () => {
+  for (const field of ['empty', 'position']) {
+    const { directory } = panelRecordsFixture();
+    const slots = field === 'empty' ? directory.recordedEmptySlots : directory.breakers[0].physicalSlots;
+    slots.futureMetadata = { marker: 'future' };
+    const persisted = structuredClone(directory);
+    assert.equal(hasUnsupportedWorkspaceData(persisted), true);
+    await assert.rejects(() => exportWorkspace(persisted), /slots|positions/);
+    assert.throws(() => replacementFromWorkspace(persisted,
+      { kind: 'workspace', version: 2, directory: emptyDirectory() }), /cannot safely handle/);
+  }
 });

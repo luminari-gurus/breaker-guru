@@ -1,5 +1,7 @@
 import type { Breaker, Directory } from './model.js';
-import { maxLayoutPosition, panelLayout, type PanelSlot } from './panel-layout.js';
+import { orderedPositions } from './query.js';
+import { maxLayoutPosition } from './panel-positions.js';
+import { panelLayout, type PanelSlot } from './panel-layout.js';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, label?: string) => {
   const node = document.createElement(tag);
@@ -10,28 +12,34 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, label?: string) => {
 export function renderPanelLayout(view: HTMLElement, directory: Directory, activeId: string | undefined,
   selectCircuit: (id: string) => void) {
   const { rows, fallback } = panelLayout(directory);
-  const summary = el('p', 'A view of recorded positions, not a physical inspection. No record does not mean a position is empty or safe.');
+  const summary = el('p', 'Numbered labels suggest positions when none were explicitly recorded. This directory is not a safety check.');
   const content: HTMLElement[] = [summary];
 
-  const circuitButton = (breaker: Breaker, position: string) => {
+  const circuitButton = (breaker: Breaker, position: string, detail?: string) => {
     const button = el('button');
     button.type = 'button';
     button.className = 'secondary layout-circuit';
     button.setAttribute('aria-pressed', String(breaker.id === activeId));
     button.onclick = () => selectCircuit(breaker.id);
     button.append(el('span', position), el('strong', breaker.name));
+    if (detail) button.append(el('span', detail));
     if (breaker.panelLabel) button.append(el('span', 'Panel label: ' + breaker.panelLabel));
     button.append(el('span', breaker.amps === null ? 'Rating unknown' : breaker.amps + ' A'));
     return button;
   };
   const renderSlot = (slot: PanelSlot) => {
     const cell = el('td');
-    if (slot.kind === 'recorded') {
-      const position = 'Slot ' + slot.position;
+    const position = 'Slot ' + slot.position;
+    if (slot.kind === 'positioned') {
+      const description = slot.slots.length === 2 ? 'Linked slots ' + slot.slots.join(' and ') : 'Recorded position';
+      cell.append(circuitButton(slot.breaker, position + ' · ' + description,
+        'Entered labels: ' + orderedPositions(slot.breaker).join(', ')));
+    } else if (slot.kind === 'recorded') {
       const { breaker, label } = slot.entry;
-      cell.append(circuitButton(breaker, label === String(slot.position) ? position : position + ' (entered as ' + label + ')'));
+      cell.append(circuitButton(breaker, position, 'From entered label: ' + label));
     } else {
-      cell.append(el('span', 'Slot ' + slot.position + ' · ' + (slot.kind === 'conflict' ? 'Conflicting entries' : 'No record')));
+      const descriptions = { empty: 'Recorded empty', conflict: 'Conflicting entries', blank: 'No record' };
+      cell.append(el('span', position + ' · ' + descriptions[slot.kind]));
     }
     return cell;
   };
@@ -67,6 +75,7 @@ export function renderPanelLayout(view: HTMLElement, directory: Directory, activ
       nonstandard: 'Not a positive whole-number label',
       outside: 'Outside the displayed range (1–' + maxLayoutPosition + ')',
       conflict: 'Matches another entry for the same slot',
+      explicit: 'Label overlaps a recorded physical position',
     };
     for (const { breaker, label, reason } of fallback) {
       const item = el('li');

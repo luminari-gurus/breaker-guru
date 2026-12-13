@@ -11,15 +11,15 @@ export class StaleEdit extends Error {}
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('breaker-guru', 3);
+    const request = indexedDB.open('breaker-guru', 4);
     request.onupgradeneeded = event => {
       if (event.oldVersion === 0) {
         request.result.createObjectStore(storeName);
         return;
       }
-      // Version 2 already stores the current snapshot shape. Bumping the DB
-      // version keeps older tabs that do not understand the reset marker from
-      // writing after a workspace is erased.
+      // Versions 2 and 3 keep their snapshots without a rewrite. Opening v4
+      // prevents older tabs from dropping explicit panel data on an edit or
+      // restore, just as v3 fenced writers unaware of the reset revision.
       if (event.oldVersion !== 1) return;
       const tx = request.transaction!;
       const store = tx.objectStore(storeName);
@@ -93,7 +93,7 @@ async function transact(write?: Write): Promise<Directory> {
             }
             const next = write.kind === 'save' ? write.next
               : write.backup.kind === 'directory' ? replacementFromBackup(current, write.backup.backup)
-                : replacementFromWorkspace(current, write.backup.directory);
+                : replacementFromWorkspace(current, write.backup);
             validate(next);
             store.put(next, key);
             store.delete(resetKey);
