@@ -850,15 +850,29 @@ test('local directory persists, protects edits, and hands off records between is
     await img.decode();
     return [img.naturalWidth, img.naturalHeight];
   });
-  await pickFile(fullTarget, workspaceFile);
+  const chooseWorkspaceFile = async () => {
+    // Use the real chooser: it stays disabled until a previous dialog's
+    // queued close handler has cleared its pending state.
+    const [chooser] = await Promise.all([
+      fullTarget.waitForEvent('filechooser', { timeout: 5_000 }),
+      button('Choose backup file', fullTarget).click(),
+    ]);
+    await chooser.setFiles({ name: workspaceDownload.suggestedFilename(), mimeType: 'application/json', buffer: workspaceFile });
+  };
+  await chooseWorkspaceFile();
   await fullDialog.getByText('Floor plans: 0 now → 2 after restore').waitFor();
   await fullDialog.getByText('Placed pins: 0 now → 2 after restore').waitFor();
   await fullDialog.getByText('Switch records with settings or links: 0 now → 1 after restore').waitFor();
   await fullTarget.keyboard.press('Escape');
   await fullDialog.waitFor({ state: 'hidden' });
   await fullTarget.getByText('0 of 0 devices').waitFor();
-  await pickFile(fullTarget, workspaceFile);
+  await chooseWorkspaceFile();
+  await fullDialog.getByText('Floor plans: 0 now → 2 after restore').waitFor();
   await replaceFull.click();
+  const restoredWorkspace = fullTarget.getByText('Workspace restored in this browser.', { exact: true });
+  const restoreError = fullDialog.locator('#restore-error:not(:empty)');
+  await restoredWorkspace.or(restoreError).waitFor();
+  assert.equal(await fullTarget.locator('#restore-error').textContent(), '');
   await fullDialog.waitFor({ state: 'hidden' });
   await fullTarget.reload();
   await button('West wall pin · Outlet · Inferred', fullTarget).waitFor();
