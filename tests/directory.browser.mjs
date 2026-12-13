@@ -692,7 +692,35 @@ test('local directory persists, protects edits, and hands off records between is
   await button('Edit device: Lower outlet').click();
   await combobox('Breaker').selectOption({ label: '2, 4 · Study' });
   await submit();
-  await button('Select circuit: 2, 4 · Study').click();
+  // The optional panel layout reuses directory/circuit selection on narrow touch screens.
+  const layout = page.getByRole('region', { name: 'Panel layout', exact: true });
+  const layoutToggle = page.locator('#panel-layout-toggle');
+  assert.equal(await layout.isVisible(), false);
+  assert.equal(await layoutToggle.getAttribute('aria-expanded'), 'false');
+  await layoutToggle.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await layoutToggle.getAttribute('aria-expanded'), 'true');
+  const table = layout.getByRole('table', { name: 'Recorded panel layout' });
+  assert.deepEqual(await table.getByRole('columnheader').allTextContents(), ['Odd positions (left)', 'Even positions (right)']);
+  await table.getByText('Slot 1 · No record', { exact: true }).waitFor();
+  const slot2 = table.getByRole('button', { name: /^Slot 2/ });
+  const slot4 = table.getByRole('button', { name: /^Slot 4/ });
+  await slot2.getByText('Panel label: Persisted while preview was open', { exact: true }).waitFor();
+  await slot2.getByText('15 A', { exact: true }).waitFor();
+  await slot2.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'record-legacy-breaker');
+  assert.equal(await slot2.getAttribute('aria-pressed'), 'true');
+  assert.equal(await slot4.getAttribute('aria-pressed'), 'true');
+  await button('Hall light · Upstairs · Verified').click();
+  await page.getByRole('region', { name: 'Device details: Hall light' }).waitFor();
+  assert.equal(await slot2.getAttribute('aria-pressed'), 'true');
+  await slot4.tap();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'record-legacy-breaker');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await layoutToggle.click();
+  assert.equal(await layout.isVisible(), false);
+  assert.equal(await button('Select circuit: 2, 4 · Study').getAttribute('aria-pressed'), 'true');
   await page.getByRole('link', { name: 'Map', exact: true }).click();
   await page.getByText('Selected circuit: 2, 4 · Study · 3 linked devices').waitFor();
   await page.getByText(/Ground floor · 1 placed · 1 unplaced/).waitFor();
@@ -822,15 +850,29 @@ test('local directory persists, protects edits, and hands off records between is
     await img.decode();
     return [img.naturalWidth, img.naturalHeight];
   });
-  await pickFile(fullTarget, workspaceFile);
+  const chooseWorkspaceFile = async () => {
+    // Use the real chooser: it stays disabled until a previous dialog's
+    // queued close handler has cleared its pending state.
+    const [chooser] = await Promise.all([
+      fullTarget.waitForEvent('filechooser', { timeout: 5_000 }),
+      button('Choose backup file', fullTarget).click(),
+    ]);
+    await chooser.setFiles({ name: workspaceDownload.suggestedFilename(), mimeType: 'application/json', buffer: workspaceFile });
+  };
+  await chooseWorkspaceFile();
   await fullDialog.getByText('Floor plans: 0 now → 2 after restore').waitFor();
   await fullDialog.getByText('Placed pins: 0 now → 2 after restore').waitFor();
   await fullDialog.getByText('Switch records with settings or links: 0 now → 1 after restore').waitFor();
   await fullTarget.keyboard.press('Escape');
   await fullDialog.waitFor({ state: 'hidden' });
   await fullTarget.getByText('0 of 0 devices').waitFor();
-  await pickFile(fullTarget, workspaceFile);
+  await chooseWorkspaceFile();
+  await fullDialog.getByText('Floor plans: 0 now → 2 after restore').waitFor();
   await replaceFull.click();
+  const restoredWorkspace = fullTarget.getByText('Workspace restored in this browser.', { exact: true });
+  const restoreError = fullDialog.locator('#restore-error:not(:empty)');
+  await restoredWorkspace.or(restoreError).waitFor();
+  assert.equal(await fullTarget.locator('#restore-error').textContent(), '');
   await fullDialog.waitFor({ state: 'hidden' });
   await fullTarget.reload();
   await button('West wall pin · Outlet · Inferred', fullTarget).waitFor();
@@ -1050,7 +1092,11 @@ test('local directory persists, protects edits, and hands off records between is
   // An overflowing preview opens at the decision heading, not at Delete.
   const tallPage = await (await observedContext({ viewport: { width: 360, height: 640 } })).newPage();
   tallPage.setDefaultTimeout(5_000);
-  await seedSnapshot(tallPage, { ...legacy, outlets: Array.from({ length: 30 }, (_, index) => ({
+  await seedSnapshot(tallPage, { ...legacy, breakers: [
+    ...legacy.breakers,
+    { id: 'fixture-ambiguous', panelId: 'main', name: 'Fixture alias', position: '02', amps: 20 },
+    { id: 'fixture-custom', panelId: 'main', name: 'Fixture custom', position: 'A-3', amps: null },
+  ], outlets: Array.from({ length: 30 }, (_, index) => ({
     id: 'long-' + index, name: 'Fixture ' + String(index + 1).padStart(2, '0'),
     floorId: 'ground', breakerId: 'legacy-breaker',
   })) });
@@ -1083,6 +1129,14 @@ test('local directory persists, protects edits, and hands off records between is
   await longPreview.getByRole('button', { name: 'Cancel', exact: true }).click();
   await longPreview.waitFor({ state: 'hidden' });
   await button('Delete breaker: 2 · Study', tallPage).waitFor();
+  await button('Show panel layout', tallPage).click();
+  const tallLayout = tallPage.getByRole('region', { name: 'Panel layout', exact: true });
+  await tallLayout.getByText('Slot 2 · Conflicting entries', { exact: true }).waitFor();
+  assert.equal(await tallLayout.getByText('Matches another entry for the same slot').count(), 2);
+  await tallLayout.getByText('Not a positive whole-number label').waitFor();
+  await tallLayout.getByRole('button', { name: /^Entered position: 2/ }).click();
+  assert.equal(await tallPage.evaluate(() => document.activeElement.id), 'record-legacy-breaker');
+  assert.equal(await button('Select circuit: 2 · Study', tallPage).getAttribute('aria-pressed'), 'true');
 
   const printPage = await (await observedContext({ viewport: { width: 360, height: 640 } })).newPage();
   printPage.setDefaultTimeout(5_000);
