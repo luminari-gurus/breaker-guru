@@ -1,6 +1,7 @@
 import { validate, type Directory } from './model.js';
 import { panelLayout } from './panel-layout.js';
 import { maxLayoutPosition, validPhysicalSlots, type PhysicalSlots } from './panel-positions.js';
+import { indexedArrayOnly } from './record-shape.js';
 
 export type PanelEdit =
   | { kind: 'breaker'; breakerId: string; slots: PhysicalSlots | null }
@@ -25,6 +26,11 @@ export function previewPanelEdit(directory: Directory, edit: PanelEdit) {
         ', or start a linked pair from 1 to ' + (maxLayoutPosition - 2) + '.');
     }
     if ((breaker.physicalSlots ?? []).join(',') === (edit.slots ?? []).join(',')) return noChange;
+    // IndexedDB can preserve non-index fields attached to the breaker array.
+    // Mapping to a new array would silently discard those unknown fields.
+    if (!indexedArrayOnly(directory.breakers)) {
+      throw new Error('This workspace contains breaker data this version cannot safely edit. Open a version that supports it.');
+    }
     edit.slots?.forEach(slot => rejectOccupied(slot, breaker.id));
     const { physicalSlots: _old, ...unchanged } = breaker;
     const placed = edit.slots ? { ...unchanged, physicalSlots: [...edit.slots] as PhysicalSlots } : unchanged;

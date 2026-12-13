@@ -87,7 +87,7 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
             ' for ' + breaker.selectedOptions[0]!.textContent + '.'
         : 'Slot ' + edit.slot + (edit.marked ? ' will be marked empty.' : ' will no longer be marked empty.');
       if (displaced.length) {
-        warning.textContent = 'Overlapping labels will move below the layout. No breaker or device links will change: ' +
+        warning.textContent = 'Overlapping labels will remain available below the layout. No breaker or device links will change: ' +
           displaced.map(item => item.breaker.name + ' (' + item.label + ')').join(', ') + '.';
       }
       confirm.disabled = saving;

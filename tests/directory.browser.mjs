@@ -831,7 +831,7 @@ test('local directory persists, protects edits, and hands off records between is
   await panelEditTrigger.tap();
   await panelChange.selectOption('mark');
   await panelEdit.getByRole('spinbutton', { name: 'Slot number' }).fill('2');
-  await panelEdit.getByText(/Overlapping labels will move below the layout.*Study/).waitFor();
+  await panelEdit.getByText(/Overlapping labels will remain available below the layout.*Study/).waitFor();
   await panelSave.tap();
   await panelEdit.waitFor({ state: 'hidden' });
   await panelEditTrigger.focus();

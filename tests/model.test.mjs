@@ -804,3 +804,20 @@ test('clearing and changing panel slots preserve all labels, existing links, and
   assert.deepEqual(previewPanelEdit(cleared.next, { kind: 'empty', slot: 2, marked: false }), noChange);
   assert.equal(panelLayout(cleared.next).rows[0].even.kind, 'recorded', 'Clearing the observation restores the label suggestion.');
 });
+
+
+test('panel edits refuse to discard unknown IndexedDB fields attached to the breaker array', () => {
+  const { directory, linked } = panelRecordsFixture();
+  directory.breakers.futureLayout = { marker: 'not addressed by the current editor' };
+  const persisted = structuredClone(directory);
+  validate(persisted);
+  assert.equal(hasUnsupportedWorkspaceData(persisted), true);
+  for (const slots of [[5, 7], null]) {
+    assert.throws(() => previewPanelEdit(persisted, { kind: 'breaker', breakerId: linked.id, slots }),
+      /breaker data this version cannot safely edit/);
+  }
+  const marked = previewPanelEdit(persisted, { kind: 'empty', slot: 4, marked: true }).next;
+  assert.equal(marked.breakers, persisted.breakers);
+  assert.deepEqual(marked.breakers.futureLayout, directory.breakers.futureLayout);
+  assert.equal(hasUnsupportedWorkspaceData(marked), true);
+});
