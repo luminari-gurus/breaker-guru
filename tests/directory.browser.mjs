@@ -1032,8 +1032,11 @@ test('local directory persists, protects edits, and hands off records between is
   // Incoming JPEG metadata is not retained, even in a hand-carried archive.
   const taggedWorkspace = structuredClone(workspaceWire);
   const taggedSketchFloor = taggedWorkspace.records.floors.find(floor => floor.sketch);
-  for (const [roomId, x, y] of [['closet-a', 100, 60], ['closet-b', 650, 390]]) {
-    taggedWorkspace.records.rooms.push({ id: roomId, floorId: taggedSketchFloor.id, name: 'Closet' });
+  for (const [roomId, name, x, y] of [
+    ['closet-a', 'Closet', 100, 60], ['closet-b', 'Closet', 650, 390],
+    ['literal-closet', 'Closet (left 100,   top 60)', 350, 250], ['literal-new-room', 'New room', 50, 420],
+  ]) {
+    taggedWorkspace.records.rooms.push({ id: roomId, floorId: taggedSketchFloor.id, name });
     taggedSketchFloor.sketch.rooms.push({ roomId, x, y, width: 120, height: 100 });
   }
   const taggedPlan = taggedWorkspace.records.floors[0].plan;
@@ -1063,12 +1066,16 @@ test('local directory persists, protects edits, and hands off records between is
   // Identical visible names remain separate keyboard targets, including in the picker.
   await combobox('View floor plan', fullTarget).selectOption({ label: 'Sketch fixture floor' });
   await button('Edit rectangle: Closet (left 100, top 60)', fullTarget).waitFor();
+  await button('Edit rectangle: Closet (left 100, top 60) (choice 2)', fullTarget).waitFor();
   await button('Edit rectangle: Closet (left 650, top 390)', fullTarget).focus();
   await fullTarget.keyboard.press('Enter');
   const duplicateChoice = restoredRoom.getByRole('combobox', { name: 'Room to draw' });
   assert.equal(await duplicateChoice.inputValue(), 'room:closet-b');
   assert.deepEqual(await duplicateChoice.getByRole('option', { name: /^Closet/ }).allTextContents(),
-    ['Closet (left 100, top 60)', 'Closet (left 650, top 390)']);
+    ['Closet (left 100, top 60) (choice 2)', 'Closet (left 650, top 390)', 'Closet (left 100,   top 60)']);
+  assert.equal(await duplicateChoice.getByRole('option', { name: 'New room', exact: true }).getAttribute('value'), 'new');
+  assert.equal(await duplicateChoice.getByRole('option', { name: 'New room (choice 2)', exact: true }).getAttribute('value'),
+    'room:literal-new-room');
   assert.equal(await restoredRoom.getByRole('spinbutton', { name: 'Left', exact: true }).inputValue(), '650');
   await fullTarget.keyboard.press('Escape');
   await restoredRoom.waitFor({ state: 'hidden' });

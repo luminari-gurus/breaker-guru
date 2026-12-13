@@ -6,6 +6,7 @@ export const artboardWidth = 1000;
 export const artboardHeight = 750;
 export const minRoomSize = 40;
 export const maxSketchRooms = 100;
+export const newSketchRoomLabel = 'New room';
 
 export type RoomBounds = { x: number; y: number; width: number; height: number };
 export type RoomRect = RoomBounds & { roomId: string };
@@ -62,9 +63,29 @@ export function sketchRoomChoices(rooms: readonly { id: string; name: string }[]
       const detail = location ?? 'not drawn yet';
       const ordinal = group.length > 1 && (!location || counts.get(location)! > 1) ? '; room ' + (index + 1) : '';
       const label = group.length > 1 || !location ? room.name + ' (' + detail + ordinal + ')' : room.name;
-      choices.push({ ...room, label });
+      choices.push({ id: room.id, name: room.name, label });
     }
     start = end;
+  }
+
+  // Browsers collapse whitespace in accessible names. Keep safe literal
+  // names first, reserve the creation option, then reserve all remaining
+  // collision-free labels before assigning any additional ordinals.
+  const normalized = (label: string) => label.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('en');
+  const used = new Set([normalized(newSketchRoomLabel)]);
+  const conflicts: typeof choices = [];
+  const priority = [...choices.filter(room => room.label === room.name), ...choices.filter(room => room.label !== room.name)];
+  for (const choice of priority) {
+    const key = normalized(choice.label);
+    if (used.has(key)) conflicts.push(choice);
+    else used.add(key);
+  }
+  for (const choice of conflicts) {
+    const base = choice.label;
+    let ordinal = 2;
+    do { choice.label = base + ' (choice ' + ordinal++ + ')'; }
+    while (used.has(normalized(choice.label)));
+    used.add(normalized(choice.label));
   }
   return choices;
 }

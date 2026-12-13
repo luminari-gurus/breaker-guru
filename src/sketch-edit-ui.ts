@@ -1,6 +1,6 @@
 import type { Directory } from './model.js';
 import { pointOnImage } from './placement.js';
-import { artboardHeight, artboardWidth, minRoomSize, rectangleStyle, sketchRoomChoices, validRoomRect, type RoomBounds } from './room-sketch.js';
+import { artboardHeight, artboardWidth, minRoomSize, newSketchRoomLabel, rectangleStyle, sketchRoomChoices, validRoomRect, type RoomBounds } from './room-sketch.js';
 import { type SketchRoomEdit } from './sketch-edit.js';
 import { saveSketchRoom, StaleEdit } from './storage.js';
 
@@ -118,7 +118,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     stale = false;
     get('room-sketch-editor-title').textContent = 'Edit room sketch: ' + floor.name;
     const rooms = sketchRoomChoices(before.rooms.filter(room => room.floorId === floor.id), floor.sketch);
-    selector.replaceChildren(new Option('New room', 'new'), ...rooms.map(room =>
+    selector.replaceChildren(new Option(newSketchRoomLabel, 'new'), ...rooms.map(room =>
       new Option(room.label, idValue(room.id))));
     selector.value = id && rooms.some(room => room.id === id) ? idValue(id) : 'new';
     loadChoice();

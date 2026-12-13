@@ -7,7 +7,7 @@ import { circuitView, resolveSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls } from '../dist/switches.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
 import { editSketchRoom } from '../dist/sketch-edit.js';
-import { artboardHeight, artboardWidth, blankSketch, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
+import { artboardHeight, artboardWidth, blankSketch, newSketchRoomLabel, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
 import { panelLayout } from '../dist/panel-layout.js';
 import { previewPanelEdit } from '../dist/panel-edit.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
@@ -1048,4 +1048,30 @@ test('sketch controls disambiguate duplicate room names using drawing coordinate
   ]);
   assert.deepEqual(sketchRoomChoices([...rooms].reverse(), { ...sketch, rooms: [...sketch.rooms].reverse() }), choices);
   assert.equal(new Set(choices.map(room => room.label)).size, choices.length);
+});
+
+
+test('sketch choice labels reserve literal names and the new-room action after whitespace normalization', () => {
+  const rooms = [
+    { id: 'a', name: 'Closet' },
+    { id: 'b', name: 'Closet' },
+    { id: 'c', name: 'Closet (left 100,   top 60)' },
+    { id: 'd', name: 'New room' },
+    { id: 'e', name: 'New  room (choice 2)' },
+    { id: 'f', name: 'Closet (left 100, top 60) (choice 2)' },
+  ];
+  const sketch = { ...blankSketch(), rooms: rooms.map((room, index) =>
+    sketchRect(room.id, { x: 100 + index * 100, y: 60 })) };
+  const choices = sketchRoomChoices(rooms, sketch);
+  const label = id => choices.find(room => room.id === id).label;
+  assert.equal(label('a'), 'Closet (left 100, top 60) (choice 3)');
+  assert.equal(label('b'), 'Closet (left 200, top 60)');
+  assert.equal(label('c'), rooms[2].name);
+  assert.equal(label('d'), 'New room (choice 3)');
+  assert.equal(label('e'), rooms[4].name);
+  assert.equal(label('f'), rooms[5].name);
+  const rendered = [newSketchRoomLabel, ...choices.map(room => room.label)]
+    .map(text => text.trim().replace(/\s+/g, ' ').toLowerCase());
+  assert.equal(new Set(rendered).size, rendered.length);
+  assert.deepEqual(sketchRoomChoices([...rooms].reverse(), { ...sketch, rooms: [...sketch.rooms].reverse() }), choices);
 });
