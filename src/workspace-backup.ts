@@ -1,30 +1,39 @@
-import { decodeBackup, exactKeys, hasNonDirectoryData, indexedArrayOnly, type Backup } from './backup.js';
+import { decodeBackup, hasNonDirectoryData, type Backup } from './backup.js';
+import { hasPanelPositions, validPhysicalSlots, validRecordedEmptySlots } from './panel-positions.js';
+import { exactKeys, indexedArrayOnly } from './record-shape.js';
 import { validate, type Directory, type Floor } from './model.js';
 import { checkPlanDimensions, inspectPlanHeader, maxPlanStoredBytes, validateFloorPlan, type FloorPlan, type PlanMime } from './plan-format.js';
 
 const workspaceFormat = 'breaker-guru-workspace';
-const workspaceVersion = 1;
+const workspaceVersion = 2;
+type WorkspaceVersion = 1 | typeof workspaceVersion;
+const workspaceRecordKeys = ['floors', 'rooms', 'breakers', 'points'];
 const mib = 1024 * 1024;
 export const maxWorkspaceBackupBytes = 32 * mib;
 const maxImageTotal = 24 * mib;
 type SerializedPlan = { type: PlanMime; width: number; height: number; bytes: number; data: string };
 type SerializedFloor = Omit<Floor, 'plan'> & { plan?: SerializedPlan };
-type Records = Pick<Directory, 'rooms' | 'breakers' | 'points'> & { floors: SerializedFloor[] };
-type FileBackup = { format: typeof workspaceFormat; version: typeof workspaceVersion; records: Records };
+type Records = Pick<Directory, 'rooms' | 'breakers' | 'points' | 'recordedEmptySlots'> & { floors: SerializedFloor[] };
+type FileBackup = { format: typeof workspaceFormat; version: WorkspaceVersion; records: Records };
 
-export type PortableBackup =
-  | { kind: 'directory'; backup: Backup }
-  | { kind: 'workspace'; directory: Directory };
+type WorkspaceBackup = { kind: 'workspace'; version: WorkspaceVersion; directory: Directory };
+export type PortableBackup = { kind: 'directory'; backup: Backup } | WorkspaceBackup;
 
 export class UnsupportedWorkspaceData extends Error {
   constructor() { super('This workspace contains data this version cannot safely handle. Open a version that supports it.'); }
 }
 
+export class OlderWorkspaceBackupError extends Error {
+  constructor() { super('Restore is blocked because this older workspace backup cannot replace recorded panel positions. Use a current full backup.'); }
+}
+
 export function hasUnsupportedWorkspaceData(directory: Directory): boolean {
-  const { floors, rooms, breakers, points } = directory;
+  const { floors, rooms, breakers, points, recordedEmptySlots, ...base } = directory;
   if (![floors, rooms, breakers, points].every(indexedArrayOnly) ||
+      (Object.hasOwn(directory, 'recordedEmptySlots') && !validRecordedEmptySlots(recordedEmptySlots)) ||
       floors.some(floor => floor.plan && !exactKeys(floor.plan, ['width', 'height', 'blob'])) ||
-      breakers.some(breaker => !indexedArrayOnly(breaker.positions)) ||
+      breakers.some(breaker => !indexedArrayOnly(breaker.positions) ||
+        (Object.hasOwn(breaker, 'physicalSlots') && !validPhysicalSlots(breaker.physicalSlots))) ||
       points.some(point =>
         (point.placement && !exactKeys(point.placement, ['x', 'y'])) ||
         (point.switchDetails && (!exactKeys(point.switchDetails, ['role', 'style', 'targets']) ||
@@ -33,8 +42,10 @@ export function hasUnsupportedWorkspaceData(directory: Directory): boolean {
   // Reuse the strict legacy directory allowlist after peeling off every
   // supported full-format addition. Unknown fields must never be discarded.
   return hasNonDirectoryData({
-    ...directory,
+    ...base,
+    rooms,
     floors: floors.map(({ plan: _plan, ...floor }) => floor),
+    breakers: breakers.map(({ physicalSlots: _positions, ...breaker }) => breaker),
     points: points.map(({ placement: _placement, switchDetails: _controls, ...point }) => point),
   });
 }
@@ -98,7 +109,10 @@ export async function exportWorkspace(directory: Directory): Promise<string> {
   }
   const wire: FileBackup = {
     format: workspaceFormat, version: workspaceVersion,
-    records: { floors, rooms: directory.rooms, breakers: directory.breakers, points: directory.points },
+    records: {
+      floors, rooms: directory.rooms, breakers: directory.breakers, points: directory.points,
+      ...(directory.recordedEmptySlots ? { recordedEmptySlots: directory.recordedEmptySlots } : {}),
+    },
   };
   const text = JSON.stringify(wire);
   checkFileBytes(text);
@@ -115,11 +129,15 @@ export async function decodePortableBackup(
   if (!data || typeof data !== 'object' || !('format' in data) || data.format !== workspaceFormat) {
     return { kind: 'directory', backup: decodeBackup(text) };
   }
-  if (!exactKeys(data, ['format', 'version', 'records']) || !('version' in data) || data.version !== workspaceVersion) {
+  if (!exactKeys(data, ['format', 'version', 'records']) || !('version' in data) ||
+      (data.version !== 1 && data.version !== workspaceVersion)) {
     throw new Error('This workspace backup version or format is unsupported.');
   }
-  const records = (data as FileBackup).records;
-  if (!exactKeys(records, ['floors', 'rooms', 'breakers', 'points']) || !Array.isArray(records.floors)) {
+  const { version, records } = data as FileBackup;
+  const recordKeys = version === workspaceVersion && records && Object.hasOwn(records, 'recordedEmptySlots')
+    ? [...workspaceRecordKeys, 'recordedEmptySlots'] : workspaceRecordKeys;
+  if (!exactKeys(records, recordKeys) || !Array.isArray(records.floors) || !Array.isArray(records.breakers) ||
+      (version === 1 && records.breakers.some(breaker => breaker && Object.hasOwn(breaker, 'physicalSlots')))) {
     throw new Error('Invalid workspace backup records.');
   }
 
@@ -157,12 +175,19 @@ export async function decodePortableBackup(
   const directory: Directory = { schemaVersion: 2, revision: null, ...records, floors };
   try { validate(directory); requireFullSupport(directory); }
   catch { throw new Error('The workspace backup contains invalid records, references, or unsupported fields.'); }
-  return { kind: 'workspace', directory };
+  return { kind: 'workspace', version, directory };
 }
 
-export function replacementFromWorkspace(current: Directory, restored: Directory): Directory {
-  requireFullSupport(current);
-  validate(restored);
-  requireFullSupport(restored);
-  return { ...restored, revision: crypto.randomUUID() };
+export function workspaceRestoreBlocker(current: Directory, backup: WorkspaceBackup): Error | null {
+  if (hasUnsupportedWorkspaceData(current)) return new UnsupportedWorkspaceData();
+  return backup.version === 1 && hasPanelPositions(current) ? new OlderWorkspaceBackupError() : null;
+}
+
+export function replacementFromWorkspace(current: Directory, backup: WorkspaceBackup): Directory {
+  const blocker = workspaceRestoreBlocker(current, backup);
+  if (blocker) throw blocker;
+  const { directory } = backup;
+  validate(directory);
+  requireFullSupport(directory);
+  return { ...directory, revision: crypto.randomUUID() };
 }

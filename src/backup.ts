@@ -1,9 +1,11 @@
 import { validate, type Directory } from './model.js';
+import { exactKeys, indexedArrayOnly } from './record-shape.js';
 
 const format = 'breaker-guru-directory';
 export const maxBackupBytes = 1_048_576;
 export const backupVersion = 1;
-type Records = Pick<Directory, 'floors' | 'rooms' | 'breakers' | 'points'>;
+type Records = Pick<Directory, 'floors' | 'rooms' | 'points'> &
+  { breakers: Omit<Directory['breakers'][number], 'physicalSlots'>[] };
 
 export type Backup = {
   format: typeof format;
@@ -19,21 +21,6 @@ const roomKeys = ['id', 'floorId', 'name'];
 const breakerKeys = ['id', 'panelId', 'name', 'positions', 'panelLabel', 'amps', 'poles'];
 const pointKeys = ['id', 'floorId', 'roomId', 'name', 'kind', 'assignment'];
 const assignmentKeys = ['breakerId', 'confidence', 'evidence'];
-
-export function exactKeys(value: unknown, keys: readonly string[]): boolean {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const actual = Object.keys(value);
-  return actual.length === keys.length && keys.every(key => Object.hasOwn(value, key));
-}
-
-// IndexedDB preserves enumerable own fields attached to arrays, while JSON
-// silently discards them. Require index-only dense arrays for lossless export
-// or for replacing the current snapshot with either supported format.
-export function indexedArrayOnly(rows: readonly unknown[]): boolean {
-  if (!Array.isArray(rows)) return false;
-  const keys = Object.keys(rows);
-  return rows.length === keys.length && keys.every((key, index) => key === String(index));
-}
 
 function exactRecords(records: Records): boolean {
   return [records.floors, records.rooms, records.breakers, records.points].every(indexedArrayOnly) &&

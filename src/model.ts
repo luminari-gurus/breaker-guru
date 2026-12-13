@@ -1,3 +1,4 @@
+import { validatePanelPositions, type PhysicalSlots } from './panel-positions.js';
 import { validPlacement, type Placement } from './placement.js';
 import { validateFloorPlan, type FloorPlan } from './plan-format.js';
 
@@ -22,6 +23,7 @@ export type Breaker = {
   id: string;
   panelId: string;
   positions: string[];
+  physicalSlots?: PhysicalSlots;
   name: string;
   panelLabel: string | null;
   amps: number | null;
@@ -44,6 +46,7 @@ export type Directory = {
   floors: Floor[];
   rooms: Room[];
   breakers: Breaker[];
+  recordedEmptySlots?: number[];
   points: Point[];
 };
 
@@ -100,6 +103,7 @@ export function validate(value: unknown): asserts value is Directory {
       throw new Error('Enter a positive whole number of poles or leave it blank.');
     }
   }
+  validatePanelPositions(data);
   for (const room of data.rooms) if (!floorIds.has(room.floorId)) throw new Error('Unknown floor.');
   for (const point of data.points) {
     if (!floorIds.has(point.floorId)) throw new Error('Unknown floor.');
@@ -182,12 +186,14 @@ export function applyEdit(directory: Directory, edit: Edit): Directory {
       next.rooms = replace(directory.rooms, edit.id, { id, name, floorId: edit.floorId });
       break;
     }
-    case 'breaker':
+    case 'breaker': {
+      const existing = directory.breakers.find(breaker => breaker.id === edit.id);
       next.breakers = replace(directory.breakers, edit.id, {
-        id, name, panelId: mainPanel.id, positions: edit.positions.map(position => position.trim()),
+        ...existing, id, name, panelId: mainPanel.id, positions: edit.positions.map(position => position.trim()),
         amps: edit.amps, poles: edit.poles, panelLabel: edit.panelLabel.trim() || null,
       });
       break;
+    }
     case 'point': {
       const previous = directory.points.find(point => point.id === edit.id);
       const unchanged = previous?.assignment?.breakerId === edit.breakerId;

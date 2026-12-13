@@ -52,6 +52,12 @@ Non-numeric labels, out-of-range positions, and collisions (like `2` and
 `02`) remain available below the grid and in the directory. Select a
 position to open its circuit and navigate to connected devices. A blank
 position means there is no record, not that a physical slot is empty.
+Numbered labels suggest positions only until a position is explicitly recorded.
+Recorded empty slots and single or same-column linked breaker positions from
+a workspace backup take precedence over suggestions; overlapping entered
+labels stay in the list. A linked pair describes recorded placement only,
+not electrical pole count, wiring, or whether a position is safe.
+The table and printout continue to use the original entered labels.
 
 ## Floor-plan images
 
@@ -113,16 +119,21 @@ records. The sheet is not an indication of live power or electrical safety.
 ## Workspace backups and local deletion
 
 **Download full workspace backup** saves a local JSON file with directory
-records and IDs, floor plans, placements, switch controls, and evidence.
+records and IDs, floor plans, placements, switch controls, panel layout
+annotations, and evidence.
 It is not a panel printout and can contain sensitive details. Keep it
 private; the app does not upload it. Move it to another browser by choosing
 **Choose backup file**, reviewing the counts, and confirming replacement.
 Restore does not merge. Imported image pixels are re-encoded locally to
 discard incoming metadata, while preserving normalized dimensions.
-The full format limits files to 32 MiB and images to 24 MiB total.
+The full format limits files to 32 MiB and images to 24 MiB total. New full
+backups use version 2. Old (version 1) full files are still readable, but
+cannot replace a workspace that has explicit panel positions. The preview
+shows recorded breaker slots and slots marked empty before you restore.
 For smaller record-only exports, the independently versioned legacy format
-is still readable and limited to 1 MB. It omits floor plans, pins and switch
-controls; replacement is refused if those or unrecognized data would be lost.
+is still readable and limited to 1 MB. It omits floor plans, pins, switch
+controls and panel layout annotations. Replacement is refused if those or
+unrecognized data would be lost.
 
 **Delete local workspace** requires typing DELETE in a confirmation. It
 removes the directory and its images in one local transaction, without
