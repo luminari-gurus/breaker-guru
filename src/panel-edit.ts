@@ -1,6 +1,6 @@
 import { validate, type Directory } from './model.js';
 import { panelLayout } from './panel-layout.js';
-import { maxLayoutPosition, validPhysicalSlots, type PhysicalSlots } from './panel-positions.js';
+import { panelSlotLimit, validPhysicalSlots, type PhysicalSlots } from './panel-positions.js';
 import { indexedArrayOnly } from './record-shape.js';
 
 export type PanelEdit =
@@ -10,6 +10,7 @@ export type PanelEdit =
 export function previewPanelEdit(directory: Directory, edit: PanelEdit) {
   const noChange = { next: null, displaced: [] };
   const empty = directory.recordedEmptySlots ?? [];
+  const limit = panelSlotLimit(directory);
   const rejectOccupied = (slot: number, except?: string) => {
     const occupying = directory.breakers.find(breaker => breaker.id !== except && breaker.physicalSlots?.includes(slot));
     if (occupying) throw new Error('Slot ' + slot + ' is already recorded for ' + occupying.name + '. Clear or move that breaker first.');
@@ -21,9 +22,10 @@ export function previewPanelEdit(directory: Directory, edit: PanelEdit) {
   if (edit.kind === 'breaker') {
     const breaker = directory.breakers.find(item => item.id === edit.breakerId);
     if (!breaker) throw new Error('Choose an existing breaker.');
-    if (edit.slots && !validPhysicalSlots(edit.slots)) {
-      throw new Error('Enter a slot from 1 to ' + maxLayoutPosition +
-        ', or start a linked pair from 1 to ' + (maxLayoutPosition - 2) + '.');
+    if (edit.slots && !validPhysicalSlots(edit.slots, limit)) {
+      throw new Error('Enter a slot from 1 to ' + limit + (limit >= 3
+        ? ', or start a linked pair from 1 to ' + (limit - 2) + '.'
+        : '. This panel is too small for a linked pair.'));
     }
     if ((breaker.physicalSlots ?? []).join(',') === (edit.slots ?? []).join(',')) return noChange;
     // IndexedDB can preserve non-index fields attached to the breaker array.
@@ -36,8 +38,8 @@ export function previewPanelEdit(directory: Directory, edit: PanelEdit) {
     const placed = edit.slots ? { ...unchanged, physicalSlots: [...edit.slots] as PhysicalSlots } : unchanged;
     next = { ...directory, breakers: directory.breakers.map(item => item.id === breaker.id ? placed : item) };
   } else {
-    if (!Number.isInteger(edit.slot) || edit.slot < 1 || edit.slot > maxLayoutPosition) {
-      throw new Error('Enter a slot from 1 to ' + maxLayoutPosition + '.');
+    if (!Number.isInteger(edit.slot) || edit.slot < 1 || edit.slot > limit) {
+      throw new Error('Enter a slot from 1 to ' + limit + '.');
     }
     if (empty.includes(edit.slot) === edit.marked) return noChange;
     if (edit.marked) rejectOccupied(edit.slot);

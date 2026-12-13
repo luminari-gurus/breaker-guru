@@ -42,9 +42,14 @@
               <button type="button" id="open-print-preview" class="secondary" disabled>Preview panel print</button>
             </div>
           </div>
+          <div class="panel-settings-summary">
+            <p id="panel-settings-summary"></p>
+            <button type="button" class="link" id="view-panel-room" hidden>View assigned room</button>
+          </div>
           <div class="layout-controls inline">
             <button type="button" id="panel-layout-toggle" class="secondary" aria-expanded="false" aria-controls="panel-layout" disabled>Show panel layout</button>
             <button type="button" id="edit-panel-positions" class="secondary" aria-haspopup="dialog" disabled>Edit panel positions</button>
+            <button type="button" id="configure-panel" class="secondary" aria-haspopup="dialog" disabled>Configure main panel</button>
           </div>
           <div id="panel-layout" class="panel-layout" role="region" aria-label="Panel layout" hidden></div>
           <div id="breakers"></div>
@@ -160,8 +165,8 @@
       <section id="backup-tools" aria-labelledby="backup-title">
         <div class="section-head"><h2 id="backup-title">Workspace backups</h2></div>
         <div class="backup-content">
-          <p>A full backup includes private floor plans, room sketches, pins, switch controls, panel layout annotations, labels, and evidence notes. Store it somewhere private. This app never uploads it.</p>
-          <p>Browser profiles and devices do not share records automatically. Directory-only backups omit images, room sketches, pins, switch controls, and panel layout annotations.</p>
+          <p>A full backup includes private floor plans, room sketches, pins, switch controls, panel settings, layout annotations, labels, and evidence notes. Store it somewhere private. This app never uploads it.</p>
+          <p>Browser profiles and devices do not share records automatically. Directory-only backups omit images, room sketches, pins, switch controls, panel settings, and panel layout annotations.</p>
           <p id="workspace-backup-guard" hidden>This workspace contains data this version does not understand. Full export and local deletion are unavailable; open a version that supports the data.</p>
           <div class="inline">
             <button id="download-full-backup" type="button" disabled>Download full workspace backup</button>
@@ -322,6 +327,23 @@
         <div class="actions">
           <button type="button" class="secondary" id="switch-cancel">Cancel</button>
           <button type="submit" id="switch-save">Save switch controls</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="panel-settings" aria-labelledby="panel-settings-title" aria-describedby="panel-settings-note">
+      <form novalidate>
+        <h2 id="panel-settings-title" tabindex="-1" autofocus>Configure main panel</h2>
+        <p id="panel-settings-note">Choose the room where the panel is located and its number of numbered slots. This does not change circuit links.</p>
+        <fieldset>
+          <label>Panel room <select id="panel-settings-room"></select></label>
+          <label>Number of slots (optional) <input id="panel-settings-count" type="number" min="1" step="1" inputmode="numeric"></label>
+          <p>Leave the count blank to use the usual adaptive view.</p>
+        </fieldset>
+        <p id="panel-settings-preview" role="status"></p>
+        <p id="panel-settings-error" role="alert"></p>
+        <div class="actions">
+          <button type="button" id="panel-settings-cancel" class="secondary">Cancel</button>
+          <button type="submit" id="panel-settings-save" disabled>Save panel settings</button>
         </div>
       </form>
     </dialog>

@@ -1,42 +1,56 @@
 import type { Directory } from './model.js';
-import { indexedArrayOnly } from './record-shape.js';
+import { exactKeys, indexedArrayOnly } from './record-shape.js';
 
-// The supported display range is not a claim about the actual panel capacity.
+// Existing workspaces have an adaptive 42-position view, not an inferred size.
 export const maxLayoutPosition = 42;
+export const maxConfiguredSlots = 84;
+export type PanelSettings = { roomId: string | null; slotCount: number | null };
 export type PhysicalSlots = [number] | [number, number];
 
-type PanelRecords = Pick<Directory, 'breakers' | 'recordedEmptySlots'>;
+type PanelRecords = Pick<Directory, 'breakers' | 'recordedEmptySlots' | 'panelSettings'>;
 
-const isSlot = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= maxLayoutPosition;
+const isSlot = (value: unknown, limit: number): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= limit;
+
+export const panelSlotLimit = (records: Pick<Directory, 'panelSettings'>) =>
+  records.panelSettings?.slotCount ?? maxLayoutPosition;
+
+export function validPanelSettings(value: unknown): value is PanelSettings {
+  if (!exactKeys(value, ['roomId', 'slotCount'])) return false;
+  const { roomId, slotCount } = value as PanelSettings;
+  return (roomId === null || (typeof roomId === 'string' && roomId.length > 0 && roomId.length <= 64)) &&
+    (slotCount === null || isSlot(slotCount, maxConfiguredSlots));
+}
 
 export const hasPanelPositions = (records: PanelRecords) =>
   Object.hasOwn(records, 'recordedEmptySlots') || records.breakers.some(breaker => Object.hasOwn(breaker, 'physicalSlots'));
 
-export const validRecordedEmptySlots = (slots: unknown): slots is number[] =>
-  Array.isArray(slots) && slots.length > 0 && slots.length <= maxLayoutPosition &&
-  indexedArrayOnly(slots) && slots.every(isSlot);
+export const validRecordedEmptySlots = (slots: unknown, limit = maxLayoutPosition): slots is number[] =>
+  Array.isArray(slots) && slots.length > 0 && slots.length <= limit &&
+  indexedArrayOnly(slots) && slots.every(slot => isSlot(slot, limit));
 
-export const validPhysicalSlots = (slots: unknown): slots is PhysicalSlots =>
+export const validPhysicalSlots = (slots: unknown, limit = maxLayoutPosition): slots is PhysicalSlots =>
   Array.isArray(slots) && (slots.length === 1 || slots.length === 2) &&
-  indexedArrayOnly(slots) && slots.every(isSlot) && (slots.length === 1 || slots[1] === slots[0]! + 2);
+  indexedArrayOnly(slots) && slots.every(slot => isSlot(slot, limit)) &&
+  (slots.length === 1 || slots[1] === slots[0]! + 2);
 
 export function validatePanelPositions(records: PanelRecords) {
+  const limit = panelSlotLimit(records);
   const used = new Set<number>();
   const claim = (position: number) => {
     if (used.has(position)) throw new Error('Panel slot ' + position + ' is already recorded for a breaker or marked empty.');
     used.add(position);
   };
   if (Object.hasOwn(records, 'recordedEmptySlots')) {
-    if (!validRecordedEmptySlots(records.recordedEmptySlots)) {
-      throw new Error('Recorded empty positions must be whole-number slots from 1 to ' + maxLayoutPosition + '.');
+    if (!validRecordedEmptySlots(records.recordedEmptySlots, limit)) {
+      throw new Error('Recorded empty positions must be whole-number slots from 1 to ' + limit + '.');
     }
     records.recordedEmptySlots.forEach(claim);
   }
   for (const breaker of records.breakers) {
     if (!Object.hasOwn(breaker, 'physicalSlots')) continue;
-    if (!validPhysicalSlots(breaker.physicalSlots)) {
-      throw new Error('Choose one physical slot from 1 to ' + maxLayoutPosition + ', or two adjacent slots in the same column.');
+    if (!validPhysicalSlots(breaker.physicalSlots, limit)) {
+      throw new Error('Choose one physical slot from 1 to ' + limit + ', or two adjacent slots in the same column.');
     }
     breaker.physicalSlots.forEach(claim);
   }

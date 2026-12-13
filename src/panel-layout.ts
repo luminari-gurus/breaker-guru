@@ -1,5 +1,5 @@
 import { mainPanel, type Breaker, type Directory } from './model.js';
-import { maxLayoutPosition, type PhysicalSlots } from './panel-positions.js';
+import { panelSlotLimit, type PhysicalSlots } from './panel-positions.js';
 import { byName, textOrder } from './query.js';
 
 const maxShownBlankRows = 3;
@@ -14,10 +14,12 @@ export type PanelSlot = ExplicitSlot
   | { position: number; kind: 'recorded'; entry: Entry }
   | { position: number; kind: 'blank' | 'conflict' };
 export type PanelRow =
-  | { kind: 'pair'; odd: PanelSlot; even: PanelSlot }
+  | { kind: 'pair'; odd: PanelSlot; even: PanelSlot | null }
   | { kind: 'gap'; from: number; through: number };
 
 export function panelLayout(directory: Directory): { rows: PanelRow[]; fallback: Fallback[] } {
+  const limit = panelSlotLimit(directory);
+  const configured = directory.panelSettings?.slotCount != null;
   const entries = new Map<number, Entry[]>();
   const fallback: Fallback[] = [];
   const explicit = new Map<number, ExplicitSlot>();
@@ -36,7 +38,7 @@ export function panelLayout(directory: Directory): { rows: PanelRow[]; fallback:
       const entry = { breaker, label };
       const position = /^[0-9]+$/.test(label) ? Number(label) : 0;
       if (position < 1) fallback.push({ ...entry, reason: 'nonstandard' });
-      else if (position > maxLayoutPosition) fallback.push({ ...entry, reason: 'outside' });
+      else if (position > limit) fallback.push({ ...entry, reason: 'outside' });
       // Labels cannot claim a slot that the user has explicitly recorded.
       // The conflicting breaker stays reachable by its original literal label.
       else if (explicit.has(position)) fallback.push({ ...entry, reason: 'explicit' });
@@ -60,11 +62,12 @@ export function panelLayout(directory: Directory): { rows: PanelRow[]; fallback:
       : { position, kind: records ? 'conflict' : 'blank' };
   };
   const rows: PanelRow[] = [];
-  const last = Math.max(0, ...entries.keys(), ...explicit.keys());
+  const last = configured ? limit : Math.max(0, ...entries.keys(), ...explicit.keys());
   const occupied = (position: number) => entries.has(position) || explicit.has(position);
-  const appendPair = (odd: number) => rows.push({ kind: 'pair', odd: slot(odd), even: slot(odd + 1) });
+  const appendPair = (odd: number) => rows.push({ kind: 'pair', odd: slot(odd),
+    even: configured && odd === limit ? null : slot(odd + 1) });
   for (let odd = 1; odd <= last;) {
-    if (occupied(odd) || occupied(odd + 1)) {
+    if (configured || occupied(odd) || occupied(odd + 1)) {
       appendPair(odd);
       odd += 2;
       continue;

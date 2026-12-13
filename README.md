@@ -14,7 +14,7 @@ and [MVP roadmap](docs/mvp-plan.md).
 
 When previewing the `post-mvp` branch, use a separate localhost port or
 browser profile from the MVP. This branch upgrades its origin's IndexedDB
-to version 5, so an older build cannot open that workspace afterward.
+to version 6, so an older build cannot open that workspace afterward.
 The commands below use port 4173; choose an unused port for the preview if
 the MVP already used that origin.
 
@@ -51,9 +51,17 @@ do not survive reload.
 
 ## Physical panel view
 
+Choose **Configure main panel** to record the room where the panel is
+located and, optionally, its numbered slot count (1–84). Leave the room
+unassigned or the count blank if you do not know. **View assigned room**
+opens the room record. The count is not a measurement of the panel.
+A configured view shows every numbered slot. Reducing the count cannot
+remove recorded breaker positions or empty-slot marks; move or clear them
+first. Labels outside the configured layout remain selectable below it.
+
 The breaker directory is the default. Choose **Show panel layout** to see
 recorded numbered positions with odds on the left and evens on the right.
-The view shows positions 1–42 and summarizes long stretches without records.
+With no count configured, the default view shows positions up to 42 and summarizes long stretches without records.
 Non-numeric labels, out-of-range positions, and collisions (like `2` and
 `02`) remain available below the grid and in the directory. Select a
 position to open its circuit and navigate to connected devices. A blank
@@ -149,21 +157,20 @@ records. The sheet is not an indication of live power or electrical safety.
 ## Workspace backups and local deletion
 
 **Download full workspace backup** saves a local JSON file with directory
-records and IDs, floor-plan images, room sketches, placements, switch controls, panel layout
-annotations, and evidence.
+records and IDs, floor-plan images, room sketches, placements, switch controls, panel settings, layout annotations, and evidence.
 It is not a panel printout and can contain sensitive details. Keep it
 private; the app does not upload it. Move it to another browser by choosing
 **Choose backup file**, reviewing the counts, and confirming replacement.
 Restore does not merge. Imported image pixels are re-encoded locally to
 discard incoming metadata, while preserving normalized dimensions.
 The full format limits files to 32 MiB and images to 24 MiB total. New full
-backups use version 3. Full v1 and v2 files remain readable, but neither
-can replace a workspace that contains a room sketch. A v1 file also cannot
-replace explicit panel positions. The restore preview includes counts for
-room sketches, rectangles, recorded breaker slots and slots marked empty.
+backups use version 4. Full v1–v3 files remain readable, but cannot replace
+a workspace with main panel settings. Versions 1 and 2 also cannot replace
+room sketches, and version 1 cannot replace explicit panel positions. The
+restore preview includes panel settings, sketches and recorded slots.
 For smaller record-only exports, the independently versioned legacy format
 is still readable and limited to 1 MB. It omits images, room sketches, pins, switch
-controls and panel layout annotations. Replacement is refused if those or
+controls, panel settings and layout annotations. Replacement is refused if those or
 unrecognized data would be lost.
 
 **Delete local workspace** requires typing DELETE in a confirmation. It
