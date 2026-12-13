@@ -7,7 +7,7 @@ import { circuitView, resolveSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls } from '../dist/switches.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
 import { editSketchRoom } from '../dist/sketch-edit.js';
-import { artboardHeight, artboardWidth, blankSketch, validateRoomSketch } from '../dist/room-sketch.js';
+import { artboardHeight, artboardWidth, blankSketch, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
 import { panelLayout } from '../dist/panel-layout.js';
 import { previewPanelEdit } from '../dist/panel-edit.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
@@ -1023,4 +1023,29 @@ test('sketch rewrites fail closed on unknown target geometry and preserve compat
   assert.equal(renamed.points, current.points);
   assert.equal(hasUnsupportedWorkspaceData(renamed), true);
   assert.deepEqual(drawn, original);
+});
+
+
+test('sketch controls disambiguate duplicate room names using drawing coordinates and stable ordinal fallback', () => {
+  const rooms = [
+    { id: 'closet-b', name: 'Closet' }, { id: 'closet-a', name: 'Closet' }, { id: 'closet-c', name: 'Closet' },
+    { id: 'closet-d', name: 'Closet' }, { id: 'washroom', name: 'Washroom' }, { id: 'study', name: 'Study' },
+  ];
+  const sketch = { ...blankSketch(), rooms: [
+    sketchRect('closet-a', { x: 100, y: 50 }),
+    sketchRect('closet-b', { x: 500, y: 300 }),
+    sketchRect('closet-d', { x: 500, y: 300 }),
+    sketchRect('study'),
+  ] };
+  const choices = sketchRoomChoices(rooms, sketch);
+  assert.deepEqual(choices.map(({ id, label }) => [id, label]), [
+    ['closet-a', 'Closet (left 100, top 50)'],
+    ['closet-b', 'Closet (left 500, top 300; room 2)'],
+    ['closet-c', 'Closet (not drawn yet; room 3)'],
+    ['closet-d', 'Closet (left 500, top 300; room 4)'],
+    ['study', 'Study'],
+    ['washroom', 'Washroom (not drawn yet)'],
+  ]);
+  assert.deepEqual(sketchRoomChoices([...rooms].reverse(), { ...sketch, rooms: [...sketch.rooms].reverse() }), choices);
+  assert.equal(new Set(choices.map(room => room.label)).size, choices.length);
 });

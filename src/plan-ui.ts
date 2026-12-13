@@ -1,7 +1,7 @@
 import { floorSurface, setBlankSketch, setFloorPlan, type Directory, type Floor, type ReplacementPolicy } from './model.js';
 import { type FloorPlan } from './plan-format.js';
 import { normalizePlan } from './plan-image.js';
-import { rectangleStyle } from './room-sketch.js';
+import { rectangleStyle, sketchRoomChoices } from './room-sketch.js';
 import { byName } from './query.js';
 import { save, StaleEdit } from './storage.js';
 
@@ -60,20 +60,21 @@ export function setupFloorPlans(
     sketchSurface.replaceChildren();
     list.replaceChildren();
     if (!sketch) return;
-    const named = new Map(current().rooms.filter(room => room.floorId === floor.id).map(room => [room.id, room.name]));
+    const rooms = current().rooms.filter(room => room.floorId === floor.id);
+    const named = new Map(sketchRoomChoices(rooms, sketch).map(room => [room.id, room]));
     for (const rectangle of sketch.rooms) {
-      const name = named.get(rectangle.roomId) ?? '';
+      const room = named.get(rectangle.roomId);
       const shape = document.createElement('div');
       shape.className = 'sketch-room';
       Object.assign(shape.style, rectangleStyle(rectangle));
-      shape.textContent = name;
+      shape.textContent = room?.name ?? '';
       sketchSurface.append(shape);
       const row = document.createElement('li');
       const edit = document.createElement('button');
       edit.type = 'button';
       edit.className = 'secondary';
       edit.dataset.sketchRoom = rectangle.roomId;
-      edit.textContent = 'Edit rectangle: ' + name;
+      edit.textContent = 'Edit rectangle: ' + (room?.label ?? 'Unnamed room');
       edit.onclick = () => openSketchEditor(rectangle.roomId);
       row.append(edit);
       list.append(row);

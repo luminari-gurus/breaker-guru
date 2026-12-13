@@ -1031,6 +1031,11 @@ test('local directory persists, protects edits, and hands off records between is
 
   // Incoming JPEG metadata is not retained, even in a hand-carried archive.
   const taggedWorkspace = structuredClone(workspaceWire);
+  const taggedSketchFloor = taggedWorkspace.records.floors.find(floor => floor.sketch);
+  for (const [roomId, x, y] of [['closet-a', 100, 60], ['closet-b', 650, 390]]) {
+    taggedWorkspace.records.rooms.push({ id: roomId, floorId: taggedSketchFloor.id, name: 'Closet' });
+    taggedSketchFloor.sketch.rooms.push({ roomId, x, y, width: 120, height: 100 });
+  }
   const taggedPlan = taggedWorkspace.records.floors[0].plan;
   const identityExif = Buffer.from(exif);
   identityExif[28] = 1;
@@ -1053,7 +1058,20 @@ test('local directory persists, protects edits, and hands off records between is
   const normalizedDownload = await normalizedDownloadReady;
   const normalized = JSON.parse(await readFile(await normalizedDownload.path()));
   assert.equal(Buffer.from(normalized.records.floors[0].plan.data, 'base64').includes(Buffer.from('Exif\u0000\u0000')), false);
-  assert.deepEqual(normalized.records.floors.find(floor => floor.sketch).sketch, exportedSketch.sketch);
+  assert.deepEqual(normalized.records.floors.find(floor => floor.sketch).sketch, taggedSketchFloor.sketch);
+
+  // Identical visible names remain separate keyboard targets, including in the picker.
+  await combobox('View floor plan', fullTarget).selectOption({ label: 'Sketch fixture floor' });
+  await button('Edit rectangle: Closet (left 100, top 60)', fullTarget).waitFor();
+  await button('Edit rectangle: Closet (left 650, top 390)', fullTarget).focus();
+  await fullTarget.keyboard.press('Enter');
+  const duplicateChoice = restoredRoom.getByRole('combobox', { name: 'Room to draw' });
+  assert.equal(await duplicateChoice.inputValue(), 'room:closet-b');
+  assert.deepEqual(await duplicateChoice.getByRole('option', { name: /^Closet/ }).allTextContents(),
+    ['Closet (left 100, top 60)', 'Closet (left 650, top 390)']);
+  assert.equal(await restoredRoom.getByRole('spinbutton', { name: 'Left', exact: true }).inputValue(), '650');
+  await fullTarget.keyboard.press('Escape');
+  await restoredRoom.waitFor({ state: 'hidden' });
 
   // Unknown future state cannot be overwritten or deleted as if it were a
   // known workspace, even when the incoming full backup itself is valid.

@@ -1,3 +1,4 @@
+import { byName, textOrder } from './query.js';
 import { exactKeys, indexedArrayOnly } from './record-shape.js';
 
 // These are artboard units, not a measurement of a room or floor.
@@ -36,4 +37,34 @@ export function rectangleStyle(rectangle: RoomBounds) {
     left: rectangle.x / artboardWidth * 100 + '%', top: rectangle.y / artboardHeight * 100 + '%',
     width: rectangle.width / artboardWidth * 100 + '%', height: rectangle.height / artboardHeight * 100 + '%',
   };
+}
+
+
+// Same-floor room names need not be unique. Use drawing coordinates where
+// they distinguish rooms, and ID order for stable labels at the same location.
+export function sketchRoomChoices(rooms: readonly { id: string; name: string }[], sketch: RoomSketch) {
+  const sorted = [...rooms].sort((a, b) => byName(a, b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const rectangles = new Map(sketch.rooms.map(rect => [rect.roomId, rect]));
+  const choices: { id: string; name: string; label: string }[] = [];
+  for (let start = 0; start < sorted.length;) {
+    const first = sorted[start]!;
+    let end = start + 1;
+    while (end < sorted.length && textOrder.compare(first.name, sorted[end]!.name) === 0) end++;
+    const group = sorted.slice(start, end);
+    const positions = group.map(room => {
+      const rect = rectangles.get(room.id);
+      return rect ? 'left ' + rect.x + ', top ' + rect.y : null;
+    });
+    const counts = new Map<string, number>();
+    for (const location of positions) if (location) counts.set(location, (counts.get(location) ?? 0) + 1);
+    for (const [index, room] of group.entries()) {
+      const location = positions[index];
+      const detail = location ?? 'not drawn yet';
+      const ordinal = group.length > 1 && (!location || counts.get(location)! > 1) ? '; room ' + (index + 1) : '';
+      const label = group.length > 1 || !location ? room.name + ' (' + detail + ordinal + ')' : room.name;
+      choices.push({ ...room, label });
+    }
+    start = end;
+  }
+  return choices;
 }
