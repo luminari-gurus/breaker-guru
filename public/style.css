@@ -195,7 +195,7 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #plan-policy legend { font-weight: 700; }
 
 .map-explore { display: grid; gap: .5rem; min-width: 0; }
-#map-explore[hidden], #map-draft-pin[hidden], #placement-editor[hidden] { display: none; }
+#map-explore[hidden], #map-zoom-controls[hidden], #map-draft-pin[hidden], #placement-editor[hidden] { display: none; }
 #map-viewport {
   width: 100%;
   min-width: 0;
@@ -206,6 +206,11 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   border-radius: .55rem;
   background: #edf3f7;
   overscroll-behavior: contain;
+}
+#map-viewport.map-viewport-sketch {
+  max-height: none;
+  overflow: visible;
+  overscroll-behavior: auto;
 }
 #map-stage { position: relative; width: 100%; }
 #saved-plan, #saved-sketch { position: absolute; inset: 0; width: 100%; height: 100%; }

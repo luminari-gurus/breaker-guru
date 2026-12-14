@@ -104,13 +104,14 @@
           <p id="map-filter-note" role="status"></p>
           <p id="plan-blank">No floor-plan image. You can still use the device directory above.</p>
           <div class="map-explore" id="map-explore" hidden>
-            <div class="inline" aria-label="Floor-plan navigation">
+            <div class="inline" id="map-zoom-controls" aria-label="Floor-plan navigation">
               <button type="button" id="zoom-out" class="secondary">Zoom out</button>
               <button type="button" id="zoom-in" class="secondary">Zoom in</button>
               <button type="button" id="zoom-reset" class="secondary">Reset view</button>
               <span id="zoom-level" role="status">100%</span>
             </div>
-            <p>Scroll to pan. Use the arrow keys with the map focused, or swipe on a touchscreen. Inspecting a pin does not move it.</p>
+            <p id="image-map-help">Scroll to pan. Use the arrow keys with the map focused, or swipe on a touchscreen. Inspecting a pin does not move it.</p>
+            <p id="sketch-map-help" hidden>Scroll the page to see the full sketch. Inspecting a pin does not move it.</p>
             <p>Pin confidence: I = inferred, V = verified, U = unassigned. Full device names and types are listed below.</p>
             <div id="map-viewport" role="region" tabindex="0" aria-label="Scrollable floor-plan map"
               aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight">
