@@ -12,11 +12,18 @@ and [MVP roadmap](docs/mvp-plan.md).
 
 ## Try it locally
 
-When previewing the `post-mvp` branch, use a separate localhost port or
-browser profile from the MVP. This branch upgrades its origin's IndexedDB
-to version 6, so an older build cannot open that workspace afterward.
-The commands below use port 4173; choose an unused port for the preview if
-the MVP already used that origin.
+**Before upgrading a workspace from a build that uses IndexedDB version 5
+or earlier:** In the older build, select **Download full workspace backup**
+before opening the new build on the same origin (the same scheme, host,
+and port). Keep the backup private and close the old app tabs. The new
+build automatically upgrades that workspace to IndexedDB version 6.
+Builds that only support version 5 or earlier cannot reopen it afterward.
+If the older build cannot export a full backup, leave that workspace
+untouched and try the new build in a separate origin or browser profile.
+
+Use a separate origin or browser profile for private previews so they
+do not upgrade or share another workspace. The commands below use port
+4173; choose an unused port if that origin already has a workspace.
 
 With Node.js 24+ and Python 3:
 
