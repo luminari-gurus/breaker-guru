@@ -25,7 +25,6 @@ export function renderPanelLayout(view: HTMLElement, directory: Directory, activ
     button.onclick = () => selectCircuit(breaker.id);
     button.append(el('span', position), el('strong', breaker.name));
     if (detail) button.append(el('span', detail));
-    if (breaker.panelLabel) button.append(el('span', 'Panel label: ' + breaker.panelLabel));
     button.append(el('span', breaker.amps === null ? 'Rating unknown' : breaker.amps + ' A'));
     return button;
   };
@@ -41,8 +40,7 @@ export function renderPanelLayout(view: HTMLElement, directory: Directory, activ
       cell.append(circuitButton(slot.breaker, position + ' · ' + description,
         'Entered labels: ' + orderedPositions(slot.breaker).join(', ')));
     } else if (slot.kind === 'recorded') {
-      const { breaker, label } = slot.entry;
-      cell.append(circuitButton(breaker, position, 'From entered label: ' + label));
+      cell.append(circuitButton(slot.entry.breaker, position));
     } else {
       const descriptions = { empty: 'Recorded empty', conflict: 'Conflicting entries', blank: 'No record' };
       cell.append(el('span', position + ' · ' + descriptions[slot.kind]));

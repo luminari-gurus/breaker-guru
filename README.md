@@ -117,9 +117,10 @@ the full workspace backup to transfer plans. Keep test data fictional.
 ## Room sketches
 
 Choose a floor with no image, then **Start blank room sketch**. Its fixed
-artboard keeps pins in the same relative positions as the window or zoom
-changes. Markers use the same **Place pin** controls as an image-based
-plan. Images on other floors are unchanged; an image and a sketch cannot
+artboard fits the page width and scrolls with the page. Pins keep the same
+relative positions as the window changes. Markers use the same **Place
+pin** controls as an image-based plan. Images on other floors keep their
+zoom and pan controls; an image and a sketch cannot
 replace each other on the same floor. **Remove empty room sketch** is
 available only while that sketch has no rectangles or device pins. This
 preview can move pins but cannot clear an individual pin yet.

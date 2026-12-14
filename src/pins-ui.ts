@@ -249,6 +249,13 @@ export function setupPins(
     lastFloor = floor.value;
     lastImage = blob;
     hadSketch = usesSketch;
+    viewport.classList.toggle('map-viewport-sketch', usesSketch);
+    viewport.setAttribute('aria-label', usesSketch ? 'Room sketch map' : 'Scrollable floor-plan map');
+    if (usesSketch) viewport.removeAttribute('aria-keyshortcuts');
+    else viewport.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown ArrowLeft ArrowRight');
+    get('map-zoom-controls').hidden = usesSketch;
+    get('image-map-help').hidden = usesSketch;
+    get('sketch-map-help').hidden = !usesSketch;
     // Use the validated stored dimensions, not asynchronously decoded intrinsic
     // dimensions, to reserve the viewport geometry before exposing the pins.
     stage.style.aspectRatio = surface ? surface.width + ' / ' + surface.height : '';
@@ -264,7 +271,7 @@ export function setupPins(
   viewport.onkeydown = event => {
     // Native overflow-arrow behavior differs in touch-enabled browsers.
     // Own this shortcut only on the viewport itself, not its pins or other controls.
-    if (event.target !== viewport || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (hadSketch || event.target !== viewport || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const distance = 48;
     switch (event.key) {
       case 'ArrowLeft': viewport.scrollLeft -= distance; break;
@@ -298,9 +305,9 @@ export function setupPins(
   x.oninput = y.oninput = updateDraft;
   add.onclick = () => openRecord(undefined, floor.value);
   get('clear-active-record').onclick = () => { clearActive(); floor.focus(); };
-  zoomIn.onclick = () => updateZoom(level + 1);
-  zoomOut.onclick = () => updateZoom(level - 1);
-  reset.onclick = () => updateZoom(0, false);
+  zoomIn.onclick = () => { if (!hadSketch) updateZoom(level + 1); };
+  zoomOut.onclick = () => { if (!hadSketch) updateZoom(level - 1); };
+  reset.onclick = () => { if (!hadSketch) updateZoom(0, false); };
   cancel.onclick = () => {
     if (!editing || committing) return;
     const id = editing.id;

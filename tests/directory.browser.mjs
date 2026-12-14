@@ -716,8 +716,10 @@ test('local directory persists, protects edits, and hands off records between is
   await table.getByText('Slot 1 · No record', { exact: true }).waitFor();
   const slot2 = table.getByRole('button', { name: /^Slot 2/ });
   const slot4 = table.getByRole('button', { name: /^Slot 4/ });
-  await slot2.getByText('Panel label: Persisted while preview was open', { exact: true }).waitFor();
+  await slot2.getByText('Study', { exact: true }).waitFor();
   await slot2.getByText('15 A', { exact: true }).waitFor();
+  assert.equal(await table.getByText(/From entered label:|Panel label:/).count(), 0);
+  await page.locator('#breakers').getByText('Panel label: Persisted while preview was open', { exact: true }).waitFor();
   await slot2.focus();
   await page.keyboard.press('Enter');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'record-legacy-breaker');
@@ -871,10 +873,30 @@ test('local directory persists, protects edits, and hands off records between is
   await combobox('Breaker').selectOption({ label: '2, 4 · Study' });
   await submit();
   await button('Place pin: Sketch fixture outlet').click();
+  const savedSketch = page.locator('#saved-sketch');
+  const sketchSize = await savedSketch.boundingBox();
+  await savedSketch.tap({ position: { x: sketchSize.width * 0.45, y: sketchSize.height * 0.72 } });
+  assert.ok(Math.abs(Number(await xField.inputValue()) - 45) < 2);
+  assert.ok(Math.abs(Number(await yField.inputValue()) - 72) < 2);
   await xField.fill('45');
   await yField.fill('72');
   await button('Save pin location').click();
   await button('Sketch fixture outlet pin · Outlet · Inferred').waitFor();
+
+  const sketchMap = page.getByRole('region', { name: 'Room sketch map' });
+  await sketchMap.evaluate(map => map.scrollIntoView({ block: 'center' }));
+  const beforeSwipe = await page.evaluate(() => scrollY);
+  const swipeArea = await savedSketch.boundingBox();
+  const swipeStart = { x: Math.round(swipeArea.x + swipeArea.width / 3), y: Math.round(swipeArea.y + swipeArea.height * 0.8) };
+  const pageTouch = await context.newCDPSession(page);
+  await pageTouch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [swipeStart] });
+  for (const dy of [25, 55, 95]) {
+    await pageTouch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: swipeStart.x, y: swipeStart.y - dy }] });
+  }
+  await pageTouch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await pageTouch.detach();
+  await page.waitForFunction(previous => scrollY > previous, beforeSwipe);
+  assert.equal(await sketchMap.evaluate(map => map.scrollTop), 0);
   assert.equal(await button('Remove empty room sketch').isVisible(), false);
   const roomEditor = page.getByRole('dialog', { name: 'Edit room sketch: Sketch fixture floor' });
   const roomSave = roomEditor.getByRole('button', { name: 'Save rectangle' });
@@ -1038,14 +1060,28 @@ test('local directory persists, protects edits, and hands off records between is
   const restoredSketchPin = button('Sketch fixture outlet pin · Outlet · Inferred', fullTarget);
   await restoredSketchPin.waitFor();
   const mapGeometry = () => fullTarget.locator('#map-stage').evaluate(stage => {
-    const { width, height } = stage.getBoundingClientRect();
-    return { width, height };
+    const board = stage.getBoundingClientRect();
+    const map = stage.parentElement;
+    const frame = map.getBoundingClientRect();
+    const style = getComputedStyle(map);
+    const availableWidth = map.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return { width: board.width, height: board.height, availableWidth, overflow: style.overflowY,
+      containsBoard: frame.left <= board.left && frame.top <= board.top && frame.right >= board.right && frame.bottom >= board.bottom,
+      hasPageOverflow: document.documentElement.scrollWidth > innerWidth };
   });
   const desktopGeometry = await mapGeometry();
   await fullTarget.setViewportSize({ width: 360, height: 740 });
   const compactGeometry = await mapGeometry();
   assert.ok(compactGeometry.width < desktopGeometry.width);
-  assert.ok(Math.abs(compactGeometry.width / compactGeometry.height - 4 / 3) < 0.01);
+  for (const geometry of [desktopGeometry, compactGeometry]) {
+    assert.equal(geometry.overflow, 'visible');
+    assert.equal(geometry.containsBoard, true);
+    assert.equal(geometry.hasPageOverflow, false);
+    assert.ok(Math.abs(geometry.width - geometry.availableWidth) <= 1);
+    assert.ok(Math.abs(geometry.width / geometry.height - 4 / 3) < 0.01);
+  }
+  assert.equal(await button('Zoom in', fullTarget).isVisible(), false);
+  assert.equal(await fullTarget.getByRole('region', { name: 'Room sketch map' }).getAttribute('aria-keyshortcuts'), null);
   assert.deepEqual(await restoredSketchPin.evaluate(pin => [pin.style.left, pin.style.top]), ['45%', '72%']);
   assert.equal(await restoredSketchPin.getAttribute('aria-description'), 'On selected circuit');
   await button('Edit rectangle: Fixture workshop', fullTarget).click();
@@ -1060,6 +1096,9 @@ test('local directory persists, protects edits, and hands off records between is
   assert.deepEqual(await restoredSketchPin.evaluate(pin => [pin.style.left, pin.style.top]), ['45%', '72%']);
   await fullTarget.setViewportSize({ width: 1280, height: 800 });
   await combobox('View floor plan', fullTarget).selectOption({ label: 'Upstairs' });
+  await button('Zoom in', fullTarget).waitFor();
+  assert.equal(await fullTarget.getByRole('region', { name: 'Scrollable floor-plan map' })
+    .evaluate(map => getComputedStyle(map).overflowY), 'auto');
 
   await button('Show panel layout', fullTarget).click();
   const restoredLayout = fullTarget.getByRole('region', { name: 'Panel layout', exact: true });
