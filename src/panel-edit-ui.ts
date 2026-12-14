@@ -1,6 +1,6 @@
 import type { Directory } from './model.js';
 import { previewPanelEdit, type PanelEdit } from './panel-edit.js';
-import { maxLayoutPosition } from './panel-positions.js';
+import { panelSlotLimit } from './panel-positions.js';
 import { breakerName, byName } from './query.js';
 import { save, StaleEdit } from './storage.js';
 
@@ -41,8 +41,10 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
     emptyField.hidden = editingBreaker;
     const hasStart = editingBreaker && placement.value !== 'none';
     startField.hidden = !hasStart;
-    start.max = String(placement.value === 'pair' ? maxLayoutPosition - 2 : maxLayoutPosition);
-    empty.max = String(maxLayoutPosition);
+    const limit = panelSlotLimit(before);
+    placement.querySelector<HTMLOptionElement>('option[value="pair"]')!.disabled = limit < 3;
+    start.max = String(placement.value === 'pair' ? limit - 2 : limit);
+    empty.max = String(limit);
     confirm.disabled = true;
     preview.textContent = warning.textContent = error.textContent = '';
     if (stale || before.revision !== current().revision) {

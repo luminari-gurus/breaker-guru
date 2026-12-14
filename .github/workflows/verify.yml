@@ -5,8 +5,8 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    # Hosted Chrome has taken ~294 s for the full pilot, before setup and cleanup.
-    timeout-minutes: 6
+    # Hosted Chrome has taken ~354 s before setup and cleanup. Leave job-level headroom.
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

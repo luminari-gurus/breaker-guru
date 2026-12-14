@@ -107,7 +107,7 @@ test('local directory persists, protects edits, and hands off records between is
     };
     open.onerror = () => reject(open.error);
   }));
-  assert.deepEqual(upgraded, [5, 2, 'legacy']);
+  assert.deepEqual(upgraded, [6, 2, 'legacy']);
 
   await button('Add floor').click();
   await page.getByLabel('Name', { exact: true }).fill('Upstairs');
@@ -928,7 +928,21 @@ test('local directory persists, protects edits, and hands off records between is
   assert.deepEqual(await drawing(), dragged, 'Escape cancels the gesture without closing the draft.');
   await roomSave.click();
   await roomEditor.waitFor({ state: 'hidden' });
+
+  // Author both panel settings without losing existing physical observations.
+  await button('Configure main panel').tap();
+  const panelSettings = page.getByRole('dialog', { name: 'Configure main panel' });
+  const panelSlots = panelSettings.getByRole('spinbutton', { name: 'Number of slots (optional)' });
+  const panelSettingsSave = panelSettings.getByRole('button', { name: 'Save panel settings' });
+  await panelSettings.getByRole('combobox', { name: 'Panel room' }).selectOption({ label: 'Landing · Upstairs' });
+  await panelSlots.fill('2');
+  await panelSettings.getByText(/Move or clear recorded breaker positions and empty marks.*slots 3/).waitFor();
+  assert.equal(await panelSettingsSave.isDisabled(), true);
+  await panelSlots.fill('5');
+  await panelSettingsSave.tap();
+  await panelSettings.waitFor({ state: 'hidden' });
   await page.reload();
+  await page.getByText('Panel room: Landing · Upstairs · 5 configured slots', { exact: true }).waitFor();
 
   const workspaceDownloadReady = page.waitForEvent('download');
   await button('Download full workspace backup').click();
@@ -940,7 +954,10 @@ test('local directory persists, protects edits, and hands off records between is
   assert.deepEqual(workspaceWire.records.recordedEmptySlots, [2]);
   assert.deepEqual(workspaceWire.records.breakers[0].physicalSlots, [1, 3]);
   assert.deepEqual(workspaceWire.records.breakers[0].positions, ['2', '4']);
-  assert.equal(workspaceWire.version, 3);
+  assert.equal(workspaceWire.version, 4);
+  assert.deepEqual(workspaceWire.records.panelSettings, {
+    roomId: workspaceWire.records.rooms.find(room => room.name === 'Landing').id, slotCount: 5,
+  });
   assert.deepEqual(workspaceWire.records.floors.filter(floor => floor.plan).map(f => [f.plan.width, f.plan.height]), [[48, 80], [96, 60]]);
   const exportedSketch = workspaceWire.records.floors.find(f => f.name === 'Sketch fixture floor');
   const exportedRoom = workspaceWire.records.rooms.find(room => room.name === 'Fixture workshop');
@@ -987,6 +1004,7 @@ test('local directory persists, protects edits, and hands off records between is
   await fullDialog.getByText('Sketched room rectangles: 0 now → 1 after restore').waitFor();
   await fullDialog.getByText('Switch records with settings or links: 0 now → 1 after restore').waitFor();
   await fullDialog.getByText('Recorded breaker slots: 0 now → 2 after restore').waitFor();
+  await fullDialog.getByText('Configured panel slots: Not configured now → 5 after restore').waitFor();
   await fullDialog.getByText('Slots recorded empty: 0 now → 1 after restore').waitFor();
   await fullTarget.keyboard.press('Escape');
   await fullDialog.waitFor({ state: 'hidden' });
@@ -1046,6 +1064,11 @@ test('local directory persists, protects edits, and hands off records between is
   await button('Show panel layout', fullTarget).click();
   const restoredLayout = fullTarget.getByRole('region', { name: 'Panel layout', exact: true });
   await restoredLayout.getByText('Slot 2 · Recorded empty', { exact: true }).waitFor();
+  await restoredLayout.getByText('Slot 5 · No record', { exact: true }).waitFor();
+  await restoredLayout.getByText('No slot', { exact: true }).waitFor();
+  assert.equal(await restoredLayout.getByText(/^Slot 6/).count(), 0);
+  await button('View assigned room', fullTarget).click();
+  assert.equal(await fullTarget.evaluate(() => document.activeElement.id), 'record-' + workspaceWire.records.panelSettings.roomId);
   await restoredLayout.getByRole('button', { name: /^Slot 3 · Linked slots 1 and 3/ }).focus();
   await fullTarget.keyboard.press('Enter');
   assert.equal(await fullTarget.evaluate(() => document.activeElement.id), 'record-legacy-breaker');
@@ -1333,7 +1356,7 @@ test('local directory persists, protects edits, and hands off records between is
   assert.equal(await button('Select circuit: 2 · Study', tallPage).getAttribute('aria-pressed'), 'true');
 
   assert.equal(await tallPage.evaluate(() => new Promise(resolve => {
-    const older = indexedDB.open('breaker-guru', 4);
+    const older = indexedDB.open('breaker-guru', 5);
     older.onerror = () => resolve(older.error.name);
     older.onsuccess = () => { older.result.close(); resolve('unexpectedly opened'); };
   })), 'VersionError');

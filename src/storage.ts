@@ -1,4 +1,6 @@
 import { emptyDirectory, migrateLegacy, validate, type Directory } from './model.js';
+import { applyPanelSettings } from './panel-config.js';
+import { type PanelSettings } from './panel-positions.js';
 import { editSketchRoom, type SketchRoomEdit } from './sketch-edit.js';
 
 import { replacementFromBackup } from './backup.js';
@@ -12,14 +14,14 @@ export class StaleEdit extends Error {}
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('breaker-guru', 5);
+    const request = indexedDB.open('breaker-guru', 6);
     request.onupgradeneeded = event => {
       if (event.oldVersion === 0) {
         request.result.createObjectStore(storeName);
         return;
       }
-      // Versions 2–4 keep their snapshots without a rewrite. Opening v5
-      // prevents older tabs from misreading or overwriting sketch data.
+      // Versions 2–5 keep their snapshots without a rewrite. Opening v6
+      // fences out older apps that do not understand panel settings.
       if (event.oldVersion !== 1) return;
       const tx = request.transaction!;
       const store = tx.objectStore(storeName);
@@ -50,7 +52,8 @@ function open(): Promise<IDBDatabase> {
 // revisions inside the write transaction so stale tabs cannot erase newer edits.
 type Write = { expected: string | null } &
   ({ kind: 'save'; next: Directory } | { kind: 'restore'; backup: PortableBackup } | { kind: 'delete' } |
-    { kind: 'edit-sketch-room'; floorId: string; edit: SketchRoomEdit });
+    { kind: 'edit-sketch-room'; floorId: string; edit: SketchRoomEdit } |
+    { kind: 'configure-panel'; settings: PanelSettings });
 
 async function transact(write?: Write): Promise<Directory> {
   const db = await open();
@@ -94,6 +97,7 @@ async function transact(write?: Write): Promise<Directory> {
             }
             const next = write.kind === 'save' ? write.next
               : write.kind === 'edit-sketch-room' ? editSketchRoom(current, write.floorId, write.edit)
+              : write.kind === 'configure-panel' ? applyPanelSettings(current, write.settings)
               : write.backup.kind === 'directory' ? replacementFromBackup(current, write.backup.backup)
                 : replacementFromWorkspace(current, write.backup);
             validate(next);
@@ -121,3 +125,6 @@ export const clearWorkspace = (previous: Directory) =>
 
 export const saveSketchRoom = (previous: Directory, floorId: string, edit: SketchRoomEdit) =>
   transact({ expected: previous.revision, kind: 'edit-sketch-room', floorId, edit });
+
+export const savePanelSettings = (previous: Directory, settings: PanelSettings) =>
+  transact({ expected: previous.revision, kind: 'configure-panel', settings });

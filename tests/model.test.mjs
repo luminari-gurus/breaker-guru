@@ -10,6 +10,7 @@ import { editSketchRoom } from '../dist/sketch-edit.js';
 import { artboardHeight, artboardWidth, blankSketch, newSketchRoomLabel, resizeRoomCorner, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
 import { panelLayout } from '../dist/panel-layout.js';
 import { previewPanelEdit } from '../dist/panel-edit.js';
+import { applyPanelSettings, panelRoomChoices } from '../dist/panel-config.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
 import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, replacementFromWorkspace } from '../dist/workspace-backup.js';
 import { breakerName, query } from '../dist/query.js';
@@ -551,7 +552,7 @@ test('full workspace restore rejects invalid formats, image bytes, dims and link
     ...wire.records, floors: [{ ...floors[0], plan: { ...floors[0].plan, ...plan } }, floors[1]],
   } });
   for (const invalid of [
-    { ...wire, version: 4 },
+    { ...wire, version: 5 },
     { ...wire, records: { ...wire.records, workspaceSecret: 'unknown' } },
     corruptImage({ width: 0 }),
     corruptImage({ width: 90 }),
@@ -716,7 +717,7 @@ test('ordinary label/rating edits preserve layout, and deletion frees only that 
 test('full panel annotations round-trip; legacy full/directory restore cannot erase those records', async () => {
   const { directory } = panelRecordsFixture();
   const wire = JSON.parse(await exportWorkspace(directory));
-  assert.equal(wire.version, 3);
+  assert.equal(wire.version, 4);
   const decoded = await decodePortableBackup(JSON.stringify(wire), fixtureImageDecoder);
   assert.deepEqual(decoded.directory.breakers, directory.breakers);
   assert.deepEqual(decoded.directory.recordedEmptySlots, [2]);
@@ -879,7 +880,7 @@ test('blank sketches and independent pins leave neighboring image plans and thei
   assert.throws(() => setBlankSketch(foreign, floorId, true), /cannot safely edit/);
 });
 
-test('v3 full backups transfer sketches and still refuse lossy legacy replacement', async () => {
+test('current and v3 full backups transfer sketches and still refuse lossy legacy replacement', async () => {
   const { directory, floorId, roomId, pointId } = await mixedSketchFixture();
   const blank = setBlankSketch(directory, floorId, true);
   const filled = {
@@ -896,7 +897,9 @@ test('v3 full backups transfer sketches and still refuse lossy legacy replacemen
   const text = await exportWorkspace(resized);
   const parsed = await decodePortableBackup(text, fixtureImageDecoder);
   const restored = replacementFromWorkspace(emptyDirectory(), parsed);
-  assert.equal(parsed.version, 3);
+  assert.equal(parsed.version, 4);
+  const v3 = await decodePortableBackup(JSON.stringify({ ...JSON.parse(text), version: 3 }), fixtureImageDecoder);
+  assert.deepEqual(v3.directory.floors.at(-1).sketch, resized.floors.at(-1).sketch);
   assert.deepEqual(restored.floors.at(-1).sketch, resized.floors.at(-1).sketch);
   assert.deepEqual(restored.points, pinned.points);
   assert.deepEqual(restored.floors.slice(0, 2).map(floor => [floor.id, floor.plan.width, floor.plan.height, floor.plan.blob.type]),
@@ -1106,4 +1109,80 @@ test('corner drags clamp independently to the artboard and minimum size without 
     assert.deepEqual(bounds, expected);
     validateRoomSketch({ ...blankSketch(), rooms: [{ roomId: 'room', ...bounds }] });
   }
+});
+
+
+test('configured panel size exposes every real slot and leaves legacy labels reachable', () => {
+  const { directory, linked, contender } = panelRecordsFixture();
+  const configured = applyPanelSettings(directory, { roomId: null, slotCount: 5 });
+  const layout = panelLayout(configured);
+  assert.equal(layout.rows.length, 3);
+  assert.deepEqual(layout.rows[2], { kind: 'pair', odd: { position: 5, kind: 'blank' }, even: null });
+  assert.ok(layout.fallback.some(item => item.breaker.id === contender.id && item.label === '20' && item.reason === 'outside'));
+  assert.ok(layout.fallback.some(item => item.label === '01' && item.reason === 'explicit'));
+  assert.equal(configured.breakers, directory.breakers);
+  assert.equal(configured.points, directory.points);
+  assert.equal(configured.recordedEmptySlots, directory.recordedEmptySlots);
+  assert.throws(() => applyPanelSettings(configured, { roomId: null, slotCount: 2 }), /slots 3/);
+  assert.throws(() => applyPanelSettings(configured, { roomId: null, slotCount: 85 }), /whole number/);
+  const sized = applyPanelSettings(configured, { roomId: null, slotCount: 84 });
+  assert.equal(panelLayout(sized).rows.length, 42);
+  const moved = previewPanelEdit(sized, { kind: 'breaker', breakerId: linked.id, slots: [80, 82] }).next;
+  const marked = previewPanelEdit(moved, { kind: 'empty', slot: 84, marked: true }).next;
+  assert.throws(() => applyPanelSettings(marked, { roomId: null, slotCount: 82 }), /slots 84/);
+  assert.throws(() => applyPanelSettings(marked, { roomId: null, slotCount: null }), /slots 80, 82, 84/);
+  assert.throws(() => previewPanelEdit(configured, { kind: 'empty', slot: 6, marked: true }), /1 to 5/);
+});
+
+test('main panel location uses a room ID, retains it on rename, and refuses orphaning', () => {
+  let directory = applyEdit(emptyDirectory(), { type: 'floor', name: 'Upstairs' });
+  const upstairs = directory.floors[1].id;
+  const first = { id: 'fixture-room-one', name: 'Closet', floorId: 'ground' };
+  const second = { id: 'fixture-room-two', name: 'Closet', floorId: 'ground' };
+  const third = { id: 'fixture-room-three', name: 'Closet', floorId: upstairs };
+  directory = { ...directory, rooms: [second, third, first] };
+  const options = panelRoomChoices(directory);
+  assert.deepEqual(options, [
+    { id: first.id, label: 'Closet · Ground floor (room 1)' },
+    { id: second.id, label: 'Closet · Ground floor (room 2)' },
+    { id: third.id, label: 'Closet · Upstairs' },
+  ]);
+  assert.deepEqual(panelRoomChoices({ ...directory, rooms: [...directory.rooms].reverse() }), options);
+  const configured = applyPanelSettings(directory, { roomId: second.id, slotCount: null });
+  assert.notEqual(configured.revision, directory.revision);
+  const renamed = applyEdit(configured, { type: 'room', id: second.id, floorId: 'ground', name: 'Renamed closet' });
+  assert.equal(renamed.panelSettings.roomId, second.id);
+  assert.throws(() => validate({ ...configured, rooms: [first, third] }), /Unassign the panel/);
+  assert.throws(() => applyPanelSettings(directory, { roomId: 'missing', slotCount: 10 }), /existing room/);
+  const unassigned = applyPanelSettings(configured, { roomId: null, slotCount: null });
+  assert.equal(Object.hasOwn(unassigned, 'panelSettings'), false);
+  validate({ ...unassigned, rooms: [first, third] });
+});
+
+test('full v4 round-trips main panel settings and prevents loss on older or directory-only restore', async () => {
+  const base = applyEdit(emptyDirectory(), { type: 'room', floorId: 'ground', name: 'Fixture closet' });
+  const sized = applyPanelSettings(base, { roomId: base.rooms[0].id, slotCount: 68 });
+  const reserved = previewPanelEdit(sized, { kind: 'empty', slot: 65, marked: true }).next;
+  const current = JSON.parse(await exportWorkspace(reserved));
+  assert.equal(current.version, 4);
+  const restored = replacementFromWorkspace(emptyDirectory(), await decodePortableBackup(JSON.stringify(current), fixtureImageDecoder));
+  assert.deepEqual(restored.panelSettings, reserved.panelSettings);
+  assert.deepEqual(restored.recordedEmptySlots, [65]);
+  assert.equal(restored.rooms[0].id, base.rooms[0].id);
+  const previous = JSON.parse(await exportWorkspace(base));
+  for (const version of [1, 2, 3]) {
+    const backup = await decodePortableBackup(JSON.stringify({ ...previous, version }), fixtureImageDecoder);
+    assert.deepEqual(replacementFromWorkspace(emptyDirectory(), backup).rooms, base.rooms);
+    assert.throws(() => replacementFromWorkspace(restored, backup), /older workspace backup cannot replace main panel settings/);
+    await assert.rejects(() => decodePortableBackup(JSON.stringify({ ...current, version }), fixtureImageDecoder),
+      /Invalid workspace backup records/);
+  }
+  assert.equal(exportBackup(restored).partial, true);
+  assert.doesNotMatch(exportBackup(restored).text, /panelSettings/);
+  assert.throws(() => replacementFromBackup(restored, decodeBackup(exportBackup(base).text)), /cannot replace/);
+  const unsupported = structuredClone(restored);
+  unsupported.panelSettings.future = { value: 1 };
+  assert.equal(hasUnsupportedWorkspaceData(unsupported), true);
+  assert.throws(() => applyPanelSettings(unsupported, { roomId: null, slotCount: 68 }), /cannot safely edit/);
+  await assert.rejects(() => exportWorkspace(unsupported), /Invalid main panel settings/);
 });
