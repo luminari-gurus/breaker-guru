@@ -181,6 +181,17 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     event.stopImmediatePropagation();
   }, true);
 
+  // iOS can start native scrolling despite touch-action: none on a corner.
+  // Cancel the native touch gesture on its original handle; pointer capture
+  // still drives resizing, and a touch that starts anywhere else can scroll.
+  const consumeCornerTouch = (event: TouchEvent) => {
+    if (event.cancelable) event.preventDefault();
+  };
+  for (const { handle } of corners) {
+    handle.addEventListener('touchstart', consumeCornerTouch, { passive: false });
+    handle.addEventListener('touchmove', consumeCornerTouch, { passive: false });
+  }
+
   canvas.onpointerdown = event => {
     if (!event.isPrimary || event.button !== 0 || drag || removing || stale || saving || handles.hidden) return;
     const target = corners.find(({ handle }) => handle === event.target);

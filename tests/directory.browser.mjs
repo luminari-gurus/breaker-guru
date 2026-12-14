@@ -932,15 +932,6 @@ test('local directory persists, protects edits, and hands off records between is
     const target = await lowerRight.boundingBox();
     return { x: target.x + 18, y: target.y + 18 };
   };
-  const touch = await context.newCDPSession(page);
-  const contact = await cornerPoint();
-  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [contact] });
-  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: contact.x - 30, y: contact.y - 25 }] });
-  assert.ok((await drawing())[2] < dragged[2], 'A touch drag updates the draft.');
-  await touch.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
-  await touch.detach();
-  assert.deepEqual(await drawing(), dragged, 'Pointer cancellation restores the previous draft.');
-
   const escapePoint = await cornerPoint();
   await page.mouse.move(escapePoint.x, escapePoint.y);
   await page.mouse.down();
@@ -948,6 +939,45 @@ test('local directory persists, protects edits, and hands off records between is
   await page.keyboard.press('Escape');
   await page.mouse.up();
   assert.deepEqual(await drawing(), dragged, 'Escape cancels the gesture without closing the draft.');
+
+  const touch = await context.newCDPSession(page);
+  const sendTouch = (type, point) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+  const contact = await cornerPoint();
+  await sendTouch('touchStart', contact);
+  await sendTouch('touchMove', { x: contact.x - 30, y: contact.y - 25 });
+  assert.ok((await drawing())[2] < dragged[2], 'A touch drag updates the draft.');
+  await sendTouch('touchCancel');
+  assert.deepEqual(await drawing(), dragged, 'Pointer cancellation restores the previous draft.');
+
+  // CSS alone stops Chrome scroll, so also witness that the real native touch
+  // events are canceled. That is the fallback for the reported iOS behavior.
+  await roomEditor.evaluate(dialog => {
+    dialog.dataset.cancelledCornerTouches = '';
+    for (const type of ['touchstart', 'touchmove']) dialog.addEventListener(type, event => {
+      if (event.isTrusted && event.defaultPrevented && event.target.closest('[data-room-corner]')) {
+        dialog.dataset.cancelledCornerTouches += type + ' ';
+      }
+    }, { once: true, passive: true });
+  });
+  const scrollOffsets = () => roomEditor.evaluate(dialog => [window.scrollY, dialog.scrollTop]);
+  const beforeCornerScroll = await scrollOffsets();
+  const vertical = await cornerPoint();
+  await sendTouch('touchStart', vertical);
+  for (const dy of [15, 30, 45]) await sendTouch('touchMove', { x: vertical.x, y: vertical.y - dy });
+  await sendTouch('touchEnd');
+  assert.equal(await roomEditor.getAttribute('data-cancelled-corner-touches'), 'touchstart touchmove ');
+  const savedHeight = Math.round(dragged[3] - 45 * 750 / board.height);
+  assert.deepEqual(await drawing(), [310, 130, 690, savedHeight], 'Vertical resize commits to the draft, with its opposite corner fixed.');
+  assert.deepEqual(await scrollOffsets(), beforeCornerScroll, 'Neither page nor dialog scrolls while resizing.');
+
+  const outside = { x: board.x + 10, y: board.y + 80 };
+  assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, outside), 'room-sketch-preview');
+  await sendTouch('touchStart', outside);
+  for (const dy of [15, 30, 60]) await sendTouch('touchMove', { x: outside.x, y: outside.y + dy });
+  await sendTouch('touchEnd');
+  await touch.detach();
+  await page.waitForFunction(previous => document.getElementById('room-sketch-editor').scrollTop < previous, beforeCornerScroll[1]);
+  assert.deepEqual(await drawing(), [310, 130, 690, savedHeight], 'An ordinary swipe still scrolls without changing the draft.');
   await roomSave.click();
   await roomEditor.waitFor({ state: 'hidden' });
 
@@ -985,7 +1015,7 @@ test('local directory persists, protects edits, and hands off records between is
   const exportedRoom = workspaceWire.records.rooms.find(room => room.name === 'Fixture workshop');
   assert.equal(exportedRoom.floorId, exportedSketch.id);
   assert.deepEqual(exportedSketch.sketch,
-    { width: 1000, height: 750, rooms: [{ roomId: exportedRoom.id, x: 310, y: 130, width: 690, height: 620 }] });
+    { width: 1000, height: 750, rooms: [{ roomId: exportedRoom.id, x: 310, y: 130, width: 690, height: savedHeight }] });
   assert.deepEqual(workspaceWire.records.points.find(point => point.name === 'Sketch fixture outlet').placement, { x: 0.45, y: 0.72 });
   const workspaceIds = workspaceWire.records.points.map(point => 'record-' + point.id).sort();
 
