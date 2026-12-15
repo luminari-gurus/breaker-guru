@@ -153,7 +153,7 @@ export function setupFloorPlans(
     if (!floor) return;
     const create = !floor.sketch;
     let next: Directory;
-    sketchSaving = sketchAction.disabled = choose.disabled = true;
+    sketchSaving = sketchAction.disabled = choose.disabled = removePlan.disabled = true;
     status.textContent = '';
     try {
       next = await save(before, setBlankSketch(before, floor.id, create));
@@ -177,7 +177,7 @@ export function setupFloorPlans(
     const before = current();
     const floor = before.floors.find(item => item.id === floors.value);
     if (!floor || floor.sketch) return;
-    reading = choose.disabled = sketchAction.disabled = true;
+    reading = choose.disabled = removePlan.disabled = sketchAction.disabled = true;
     status.textContent = 'Processing the floor-plan image locally…';
     try {
       const plan = await normalizePlan(selected);

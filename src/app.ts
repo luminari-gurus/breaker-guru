@@ -666,6 +666,10 @@ operationForm.onsubmit = async event => {
   event.preventDefault();
   if (!pending || confirm.disabled || operating) return;
   const command = pending;
+  const hadIncomingSwitchLinks = command.type === 'delete-device'
+    && controlLinks(directory, command.id).controlledBy.length > 0;
+  const hadRoomDevices = command.type === 'delete-room'
+    && directory.points.some(point => point.roomId === command.roomId);
   const removedFloorPoints = command.type === 'delete-floor'
     ? new Set(directory.points.filter(point => point.floorId === command.floorId).map(point => point.id))
     : null;
@@ -731,8 +735,10 @@ operationForm.onsubmit = async event => {
   render();
   const message = command.type === 'bulk' ? command.ids.length + ' devices assigned as inferred.'
     : command.type === 'delete-switch' ? 'Switch deleted. Controlled devices kept their own assignments.'
-      : command.type === 'delete-device' ? 'Device deleted. Incoming switch links were updated.'
-        : command.type === 'delete-room' ? 'Room deleted. Its devices remain in the directory with no room.'
+      : command.type === 'delete-device'
+        ? (hadIncomingSwitchLinks ? 'Device deleted. Incoming switch links were updated.' : 'Device deleted.')
+        : command.type === 'delete-room'
+          ? (hadRoomDevices ? 'Room deleted. Its devices remain in the directory with no room.' : 'Room deleted.')
           : command.type === 'delete-floor' ? 'Floor deleted. Breakers and remaining floors were kept.'
             : command.type === 'remove-plan' ? 'Floor-plan image removed. Directory records were kept.'
               : 'Breaker deleted. Its former devices are still in the directory.';

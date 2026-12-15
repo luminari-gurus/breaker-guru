@@ -1533,6 +1533,7 @@ test('local directory persists, protects edits, and hands off records between is
   }, 6, [...png]);
 
   // Verify consistent panel-position ordering across breaker dropdowns.
+  await cleanupPage.getByText('3 of 3 devices').waitFor();
   const circuitLabels = await cleanupPage.locator('#filter-circuit option').allTextContents();
   assert.deepEqual(circuitLabels, ['Any circuit', 'Unassigned', '2 · Kitchen', '10 · Hall', '12 · Loft']);
   await button('Add device', cleanupPage).click();
@@ -1572,8 +1573,8 @@ test('local directory persists, protects edits, and hands off records between is
   await removePlanDialog.getByRole('button', { name: 'Remove floor-plan image', exact: true }).click();
   await removePlanDialog.waitFor({ state: 'hidden' });
   await cleanupPage.reload();
-  assert.equal(await button('Remove floor-plan image', cleanupPage).isVisible(), false);
   await button('Edit device: Ground outlet', cleanupPage).waitFor();
+  assert.equal(await button('Remove floor-plan image', cleanupPage).isVisible(), false);
   assert.equal(await button('Show on map: Ground outlet', cleanupPage).count(), 0);
 
   // Delete a non-switch device and confirm incoming switch link cleanup.
@@ -1583,6 +1584,7 @@ test('local directory persists, protects edits, and hands off records between is
   await deleteDeviceDialog.getByRole('button', { name: 'Delete device', exact: true }).click();
   await deleteDeviceDialog.waitFor({ state: 'hidden' });
   await cleanupPage.reload();
+  await button('View details: Entry switch', cleanupPage).waitFor();
   assert.equal(await button('Edit device: Ground outlet', cleanupPage).count(), 0);
   await button('View details: Entry switch', cleanupPage).click();
   assert.equal(await cleanupPage.locator('#device-detail').getByText('Ground outlet').count(), 0);
@@ -1615,8 +1617,8 @@ test('local directory persists, protects edits, and hands off records between is
   await deleteRoomDialog.getByRole('button', { name: 'Delete room', exact: true }).click();
   await deleteRoomDialog.waitFor({ state: 'hidden' });
   await cleanupPage.reload();
-  assert.equal(await button('Delete room: Utility loft on Upper sketch', cleanupPage).count(), 0);
   await cleanupPage.getByText('Light · Upper sketch · No room').waitFor();
+  assert.equal(await button('Delete room: Utility loft on Upper sketch', cleanupPage).count(), 0);
   await combobox('View floor plan', cleanupPage).selectOption({ label: 'Upper sketch' });
   // Both its pin and its sketch rectangle are gone, so the empty sketch can now be removed.
   await button('Remove empty room sketch', cleanupPage).waitFor();
@@ -1627,6 +1629,7 @@ test('local directory persists, protects edits, and hands off records between is
   await deleteFloorDialog.getByRole('button', { name: 'Delete floor', exact: true }).click();
   await deleteFloorDialog.waitFor({ state: 'hidden' });
   await cleanupPage.reload();
+  await button('Delete floor: Ground floor', cleanupPage).waitFor();
   assert.equal(await button('Delete floor: Upper sketch', cleanupPage).count(), 0);
   assert.equal(await button('Delete floor: Ground floor', cleanupPage).isDisabled(), true);
   assert.equal(await cleanupPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
