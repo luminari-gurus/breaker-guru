@@ -28,9 +28,11 @@ export function setupFloorPlans(
   mayOpenPreview: () => boolean,
   syncPins: () => void,
   openSketchEditor: (roomId?: string) => void,
+  onRemovePlan: (floorId: string) => void,
 ) {
   const floors = get<HTMLSelectElement>('plan-floor');
   const choose = get<HTMLButtonElement>('choose-plan');
+  const removePlan = get<HTMLButtonElement>('remove-plan');
   const sketchAction = get<HTMLButtonElement>('blank-sketch-action');
   const editSketch = get<HTMLButtonElement>('edit-room-sketch');
   const sketchSurface = get('saved-sketch');
@@ -95,6 +97,8 @@ export function setupFloorPlans(
     choose.hidden = Boolean(sketch);
     choose.disabled = !selected || reading || sketchSaving || preview.open || Boolean(sketch);
     choose.textContent = plan ? 'Choose replacement image' : 'Choose floor-plan image';
+    removePlan.hidden = !plan;
+    removePlan.disabled = !plan || reading || sketchSaving || preview.open;
     get('image-plan-help').hidden = Boolean(sketch);
     get('sketch-plan-help').hidden = !sketch;
     editSketch.hidden = !sketch;
@@ -127,6 +131,17 @@ export function setupFloorPlans(
 
   floors.onchange = () => { status.textContent = ''; refreshFloor(); syncPins(); };
   choose.onclick = () => { file.value = ''; file.click(); };
+  removePlan.onclick = () => {
+    if (reading || sketchSaving || preview.open || !mayOpenPreview()) return;
+    if (!get('placement-editor').hidden) {
+      status.textContent = 'Finish or cancel the pin edit before removing this floor-plan image.';
+      return;
+    }
+    const floor = current().floors.find(record => record.id === floors.value);
+    if (!floor?.plan) return;
+    status.textContent = '';
+    onRemovePlan(floor.id);
+  };
   sketchAction.onclick = async () => {
     if (sketchSaving || reading || preview.open) return;
     if (!get('placement-editor').hidden) {
@@ -138,7 +153,7 @@ export function setupFloorPlans(
     if (!floor) return;
     const create = !floor.sketch;
     let next: Directory;
-    sketchSaving = sketchAction.disabled = choose.disabled = true;
+    sketchSaving = sketchAction.disabled = choose.disabled = removePlan.disabled = true;
     status.textContent = '';
     try {
       next = await save(before, setBlankSketch(before, floor.id, create));
@@ -162,7 +177,7 @@ export function setupFloorPlans(
     const before = current();
     const floor = before.floors.find(item => item.id === floors.value);
     if (!floor || floor.sketch) return;
-    reading = choose.disabled = sketchAction.disabled = true;
+    reading = choose.disabled = removePlan.disabled = sketchAction.disabled = true;
     status.textContent = 'Processing the floor-plan image locally…';
     try {
       const plan = await normalizePlan(selected);

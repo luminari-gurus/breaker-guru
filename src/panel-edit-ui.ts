@@ -1,7 +1,7 @@
 import type { Directory } from './model.js';
 import { previewPanelEdit, type PanelEdit } from './panel-edit.js';
 import { panelSlotLimit } from './panel-positions.js';
-import { breakerName, byName } from './query.js';
+import { breakerName, byBreakerPosition } from './query.js';
 import { save, StaleEdit } from './storage.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -105,7 +105,7 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
     before = current();
     form.reset();
     stale = false;
-    breaker.replaceChildren(new Option('Choose a breaker', ''), ...[...before.breakers].sort(byName)
+    breaker.replaceChildren(new Option('Choose a breaker', ''), ...[...before.breakers].sort(byBreakerPosition)
       .map(item => new Option(breakerName(item), item.id)));
     breaker.value = selectedBreaker() ?? '';
     setBreakerFields();

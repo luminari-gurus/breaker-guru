@@ -1,4 +1,4 @@
-import { floorSurface, setPlacement, type DeviceKind, type Directory, type Point } from './model.js';
+import { clearPlacement, floorSurface, setPlacement, type DeviceKind, type Directory, type Point } from './model.js';
 import { percentPosition, pointOnImage, type Placement } from './placement.js';
 import { type circuitView } from './circuits.js';
 import { breakerName, byName, confidenceOf } from './query.js';
@@ -40,8 +40,11 @@ export function setupPins(
   const reset = get<HTMLButtonElement>('zoom-reset');
   const add = get<HTMLButtonElement>('map-add-device');
   const form = get<HTMLFormElement>('placement-editor');
+  const editorFields = get<HTMLFieldSetElement>('placement-editor-fields');
   const x = get<HTMLInputElement>('pin-x');
   const y = get<HTMLInputElement>('pin-y');
+  const removeNote = get('placement-remove-note');
+  const clearButton = get<HTMLButtonElement>('clear-location');
   const cancel = get<HTMLButtonElement>('cancel-location');
   const submit = get<HTMLButtonElement>('save-location');
   const error = get('placement-error');
@@ -50,7 +53,8 @@ export function setupPins(
   let lastImage: Blob | null = null;
   let hadSketch = false;
   let level = 0;
-  let editing: { before: Directory; id: string } | null = null;
+  let editing: { before: Directory; id: string; placed: boolean } | null = null;
+  let removing = false;
   let committing = false;
   let down: { id: number; x: number; y: number } | null = null;
   let dragged = false;
@@ -71,32 +75,52 @@ export function setupPins(
 
   const pointField = () => percentPosition(x.valueAsNumber, y.valueAsNumber);
   function updateDraft() {
-    const point = editing ? pointField() : null;
+    const point = editing && !removing ? pointField() : null;
     draftPin.hidden = !point;
     if (point) position(draftPin, point);
+  }
+
+  function syncPlacementMode() {
+    editorFields.disabled = committing || removing;
+    stage.classList.toggle('placing', Boolean(editing) && !removing);
+    removeNote.hidden = !removing;
+    clearButton.hidden = !editing?.placed;
+    clearButton.textContent = removing ? 'Keep editing' : 'Clear pin…';
+    submit.textContent = removing ? 'Clear pin' : 'Save pin location';
+    submit.classList.toggle('danger', removing);
+    updateDraft();
   }
 
   function begin(point: Point) {
     const before = current();
     if (committing || point.floorId !== floor.value ||
         !before.floors.some(record => record.id === point.floorId && floorSurface(record))) return;
-    editing = { before, id: point.id };
+    editing = { before, id: point.id, placed: Boolean(point.placement) };
+    removing = false;
     get('placement-title').textContent = 'Edit pin location: ' + point.name;
     x.value = point.placement ? String(point.placement.x * 100) : '';
     y.value = point.placement ? String(point.placement.y * 100) : '';
     error.textContent = '';
     status.textContent = '';
     form.hidden = false;
-    stage.classList.add('placing');
     submit.disabled = false;
+    clearButton.disabled = false;
     selectPoint(point.id, false);
-    updateDraft();
+    syncPlacementMode();
     x.focus();
   }
 
   function stopEditing() {
     editing = null;
+    removing = false;
     form.hidden = true;
+    editorFields.disabled = false;
+    removeNote.hidden = true;
+    clearButton.hidden = true;
+    clearButton.disabled = false;
+    clearButton.textContent = 'Clear pin…';
+    submit.textContent = 'Save pin location';
+    submit.classList.remove('danger');
     stage.classList.remove('placing');
     draftPin.hidden = true;
     down = null;
@@ -264,6 +288,7 @@ export function setupPins(
     if (editing && directory.revision !== editing.before.revision) {
       error.textContent = 'The directory changed. Cancel this pin edit and try again; nothing was moved.';
       submit.disabled = true;
+      clearButton.disabled = true;
     }
     renderLocations();
   }
@@ -293,7 +318,7 @@ export function setupPins(
   stage.onpointercancel = () => { dragged = true; down = null; };
   stage.onclick = event => {
     const surface = activeSurface();
-    if (!editing || committing || submit.disabled || !surface || event.target !== surface || dragged ||
+    if (!editing || removing || committing || submit.disabled || !surface || event.target !== surface || dragged ||
         (surface === image && (!image.complete || image.naturalWidth === 0))) return;
     const point = pointOnImage(event.clientX, event.clientY, surface.getBoundingClientRect());
     if (!point) return;
@@ -308,6 +333,13 @@ export function setupPins(
   zoomIn.onclick = () => { if (!hadSketch) updateZoom(level + 1); };
   zoomOut.onclick = () => { if (!hadSketch) updateZoom(level - 1); };
   reset.onclick = () => { if (!hadSketch) updateZoom(0, false); };
+  clearButton.onclick = () => {
+    if (!editing?.placed || committing) return;
+    removing = !removing;
+    error.textContent = '';
+    status.textContent = '';
+    syncPlacementMode();
+  };
   cancel.onclick = () => {
     if (!editing || committing) return;
     const id = editing.id;
@@ -321,24 +353,30 @@ export function setupPins(
     event.preventDefault();
     if (!editing || committing || submit.disabled) return;
     const { before, id } = editing;
+    const clearing = removing;
     if (current().revision !== before.revision) {
       error.textContent = 'The directory changed. Cancel this pin edit and try again; nothing was moved.';
       submit.disabled = true;
-      return;
-    }
-    const placement = pointField();
-    if (!placement) {
-      error.textContent = 'Enter two percentages between 0 and 100.';
+      clearButton.disabled = true;
       return;
     }
     let proposed: Directory;
     try {
-      proposed = setPlacement(before, id, placement);
+      if (clearing) {
+        proposed = clearPlacement(before, id);
+      } else {
+        const placement = pointField();
+        if (!placement) {
+          error.textContent = 'Enter two percentages between 0 and 100.';
+          return;
+        }
+        proposed = setPlacement(before, id, placement);
+      }
     } catch (reason) {
       error.textContent = reason instanceof Error ? reason.message : 'The previous pin location is unchanged.';
       return;
     }
-    committing = cancel.disabled = submit.disabled = get<HTMLFieldSetElement>('placement-editor-fields').disabled = true;
+    committing = cancel.disabled = submit.disabled = clearButton.disabled = editorFields.disabled = true;
     floor.disabled = true;
     error.textContent = '';
     let next: Directory;
@@ -350,15 +388,20 @@ export function setupPins(
         ? 'Not saved. The directory changed in another tab. Reload before trying again.'
         : 'Not saved. The previous location is unchanged. Try again.';
       submit.disabled = stale;
+      clearButton.disabled = stale;
       return;
     } finally {
-      committing = cancel.disabled = get<HTMLFieldSetElement>('placement-editor-fields').disabled = floor.disabled = false;
+      committing = cancel.disabled = floor.disabled = false;
+      editorFields.disabled = removing;
+      if (!submit.disabled) clearButton.disabled = false;
     }
     stopEditing();
     committed(next);
     submit.disabled = false;
     focusPlacement(id);
-    status.textContent = 'Pin location saved in this browser.';
+    status.textContent = clearing
+      ? 'Pin location cleared. The device record stays in the directory.'
+      : 'Pin location saved in this browser.';
   };
   return {
     sync,

@@ -1505,6 +1505,136 @@ test('local directory persists, protects edits, and hands off records between is
   await paper.getByText(/No workspace data was printed/).waitFor();
   assert.equal(await paper.getByRole('table').count(), 0);
 
+  const cleanupPage = await (await observedContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true })).newPage();
+  cleanupPage.setDefaultTimeout(5_000);
+  await seedSnapshot(cleanupPage, {
+    schemaVersion: 2,
+    revision: 'cleanup-r',
+    floors: [
+      { id: 'ground', name: 'Ground floor' },
+      { id: 'cleanup-upper', name: 'Upper sketch', sketch: { width: 1000, height: 750,
+        rooms: [{ roomId: 'cleanup-room', x: 100, y: 100, width: 250, height: 200 }] } },
+    ],
+    rooms: [{ id: 'cleanup-room', floorId: 'cleanup-upper', name: 'Utility loft' }],
+    panelSettings: { roomId: 'cleanup-room', slotCount: 20 },
+    breakers: [
+      { id: 'b-12', panelId: 'main', positions: ['12'], name: 'Loft', panelLabel: null, amps: 15, poles: 1 },
+      { id: 'b-2', panelId: 'main', positions: ['2'], name: 'Kitchen', panelLabel: null, amps: 20, poles: 1 },
+      { id: 'b-10', panelId: 'main', positions: ['10'], name: 'Hall', panelLabel: null, amps: 15, poles: 1 },
+    ],
+    points: [
+      { id: 'p-ground', floorId: 'ground', roomId: null, name: 'Ground outlet', kind: 'Outlet',
+        placement: { x: 0.4, y: 0.5 }, assignment: { breakerId: 'b-2', confidence: 'verified', evidence: 'Fictional' } },
+      { id: 'p-switch', floorId: 'ground', roomId: null, name: 'Entry switch', kind: 'Switch',
+        switchDetails: { role: 'Single-pole', style: null, targets: ['p-ground', 'p-loft'] }, assignment: null },
+      { id: 'p-loft', floorId: 'cleanup-upper', roomId: 'cleanup-room', name: 'Loft light', kind: 'Light',
+        placement: { x: 0.25, y: 0.3 }, assignment: { breakerId: 'b-12', confidence: 'inferred', evidence: null } },
+    ],
+  }, 6, [...png]);
+
+  // Verify consistent panel-position ordering across breaker dropdowns.
+  await cleanupPage.getByText('3 of 3 devices').waitFor();
+  const circuitLabels = await cleanupPage.locator('#filter-circuit option').allTextContents();
+  assert.deepEqual(circuitLabels, ['Any circuit', 'Unassigned', '2 · Kitchen', '10 · Hall', '12 · Loft']);
+  await button('Add device', cleanupPage).click();
+  const assignLabels = await cleanupPage.locator('#assignment option').allTextContents();
+  assert.deepEqual(assignLabels, ['Unassigned', '2 · Kitchen', '10 · Hall', '12 · Loft']);
+  await cleanupPage.keyboard.press('Escape');
+  await cleanupPage.getByRole('dialog').waitFor({ state: 'hidden' });
+  await button('Edit panel positions', cleanupPage).click();
+  const panelPickerLabels = await cleanupPage.locator('#panel-position-breaker option').allTextContents();
+  assert.deepEqual(panelPickerLabels, ['Choose a breaker', '2 · Kitchen', '10 · Hall', '12 · Loft']);
+  await cleanupPage.keyboard.press('Escape');
+  await cleanupPage.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  // Clear an individual pin on a sketch floor without deleting the device.
+  await combobox('View floor plan', cleanupPage).selectOption({ label: 'Upper sketch' });
+  await button('Move pin: Loft light', cleanupPage).click();
+  await button('Clear pin…', cleanupPage).click();
+  await cleanupPage.getByText(/Clearing this pin removes only its location/).waitFor();
+  await button('Keep editing', cleanupPage).click();
+  assert.equal(await button('Save pin location', cleanupPage).isVisible(), true);
+  await button('Clear pin…', cleanupPage).click();
+  await button('Clear pin', cleanupPage).click();
+  await cleanupPage.getByText(/Pin location cleared/).waitFor();
+  await cleanupPage.reload();
+  await combobox('View floor plan', cleanupPage).selectOption({ label: 'Upper sketch' });
+  await button('Place pin: Loft light', cleanupPage).waitFor();
+
+  // Remove a floor-plan image with preview; cancel preserves, confirm clears pins while keeping devices.
+  await combobox('View floor plan', cleanupPage).selectOption({ label: 'Ground floor' });
+  await button('Remove floor-plan image', cleanupPage).click();
+  const removePlanDialog = cleanupPage.getByRole('dialog', { name: 'Remove floor-plan image?' });
+  await removePlanDialog.getByText('Pin cleared: Ground outlet · Ground floor', { exact: true }).waitFor();
+  await removePlanDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await removePlanDialog.waitFor({ state: 'hidden' });
+  await button('Move pin: Ground outlet', cleanupPage).waitFor();
+  await button('Remove floor-plan image', cleanupPage).click();
+  await removePlanDialog.getByRole('button', { name: 'Remove floor-plan image', exact: true }).click();
+  await removePlanDialog.waitFor({ state: 'hidden' });
+  await cleanupPage.reload();
+  await button('Edit device: Ground outlet', cleanupPage).waitFor();
+  assert.equal(await button('Remove floor-plan image', cleanupPage).isVisible(), false);
+  assert.equal(await button('Show on map: Ground outlet', cleanupPage).count(), 0);
+
+  // Delete a non-switch device and confirm incoming switch link cleanup.
+  await button('Delete device: Ground outlet', cleanupPage).click();
+  const deleteDeviceDialog = cleanupPage.getByRole('dialog', { name: 'Delete device?' });
+  await deleteDeviceDialog.getByText('Switch link removed: Entry switch · Ground floor', { exact: true }).waitFor();
+  await deleteDeviceDialog.getByRole('button', { name: 'Delete device', exact: true }).click();
+  await deleteDeviceDialog.waitFor({ state: 'hidden' });
+  await cleanupPage.reload();
+  await button('View details: Entry switch', cleanupPage).waitFor();
+  assert.equal(await button('Edit device: Ground outlet', cleanupPage).count(), 0);
+  await button('View details: Entry switch', cleanupPage).click();
+  assert.equal(await cleanupPage.locator('#device-detail').getByText('Ground outlet').count(), 0);
+  await cleanupPage.locator('#device-detail').getByRole('button', { name: 'View controlled device: Loft light' }).waitFor();
+
+  // Room and floor deletions guard the configured main panel room until unassigned.
+  await button('Delete room: Utility loft on Upper sketch', cleanupPage).click();
+  const deleteRoomDialog = cleanupPage.getByRole('dialog', { name: 'Delete room?' });
+  await deleteRoomDialog.getByText(/main panel is assigned to this room/).waitFor();
+  assert.equal(await deleteRoomDialog.getByRole('button', { name: 'Delete room', exact: true }).isDisabled(), true);
+  await cleanupPage.keyboard.press('Escape');
+  await deleteRoomDialog.waitFor({ state: 'hidden' });
+
+  await button('Delete floor: Upper sketch', cleanupPage).click();
+  const deleteFloorDialog = cleanupPage.getByRole('dialog', { name: 'Delete floor?' });
+  await deleteFloorDialog.getByText(/main panel is assigned to Utility loft/).waitFor();
+  assert.equal(await deleteFloorDialog.getByRole('button', { name: 'Delete floor', exact: true }).isDisabled(), true);
+  await cleanupPage.keyboard.press('Escape');
+  await deleteFloorDialog.waitFor({ state: 'hidden' });
+
+  await button('Configure main panel', cleanupPage).click();
+  const panelConfig = cleanupPage.getByRole('dialog', { name: 'Configure main panel', exact: true });
+  await panelConfig.getByRole('combobox', { name: 'Panel room' }).selectOption('');
+  await panelConfig.getByRole('button', { name: 'Save panel settings' }).click();
+  await panelConfig.waitFor({ state: 'hidden' });
+
+  await button('Delete room: Utility loft on Upper sketch', cleanupPage).click();
+  await deleteRoomDialog.getByText('Loft light · Upper sketch · Utility loft', { exact: true }).waitFor();
+  await deleteRoomDialog.getByText('Sketch rectangle on Upper sketch will be removed.', { exact: true }).waitFor();
+  await deleteRoomDialog.getByRole('button', { name: 'Delete room', exact: true }).click();
+  await deleteRoomDialog.waitFor({ state: 'hidden' });
+  await cleanupPage.reload();
+  await cleanupPage.getByText('Light · Upper sketch · No room').waitFor();
+  assert.equal(await button('Delete room: Utility loft on Upper sketch', cleanupPage).count(), 0);
+  await combobox('View floor plan', cleanupPage).selectOption({ label: 'Upper sketch' });
+  // Both its pin and its sketch rectangle are gone, so the empty sketch can now be removed.
+  await button('Remove empty room sketch', cleanupPage).waitFor();
+
+  await button('Delete floor: Upper sketch', cleanupPage).click();
+  await deleteFloorDialog.getByText('Device removed: Loft light · Upper sketch', { exact: true }).waitFor();
+  await deleteFloorDialog.getByText('Switch link updated: Entry switch · Ground floor', { exact: true }).waitFor();
+  await deleteFloorDialog.getByRole('button', { name: 'Delete floor', exact: true }).click();
+  await deleteFloorDialog.waitFor({ state: 'hidden' });
+  await cleanupPage.reload();
+  await button('Delete floor: Ground floor', cleanupPage).waitFor();
+  assert.equal(await button('Delete floor: Upper sketch', cleanupPage).count(), 0);
+  assert.equal(await button('Delete floor: Ground floor', cleanupPage).isDisabled(), true);
+  assert.equal(await cleanupPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  finishPhase('delete devices, rooms, floors, pins, and floor-plan images');
+
   const invalid = { ...legacy, outlets: [{ ...legacy.outlets[0], breakerId: 'missing' }] };
   const invalidPage = await (await observedContext()).newPage();
   invalidPage.setDefaultTimeout(5_000);

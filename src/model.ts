@@ -263,6 +263,33 @@ export function setFloorPlan(
   return next;
 }
 
+export function removeFloorPlan(directory: Directory, floorId: string): Directory {
+  const floor = directory.floors.find(record => record.id === floorId);
+  if (!floor?.plan) throw new Error('Choose a floor with a floor-plan image.');
+  if (!indexedArrayOnly(directory.floors) || !exactKeys(floor.plan, ['width', 'height', 'blob'])) {
+    throw new Error('This workspace contains floor-plan data this version cannot safely edit. Open a version that supports it.');
+  }
+  const placed = directory.points.filter(point => point.floorId === floorId && point.placement);
+  if (placed.length) {
+    if (!indexedArrayOnly(directory.points) || placed.some(point => !exactKeys(point.placement, ['x', 'y']))) {
+      throw new Error('This workspace contains pin data this version cannot safely edit. Open a version that supports it.');
+    }
+  }
+  const { plan: _removed, ...withoutPlan } = floor;
+  const next: Directory = {
+    ...directory,
+    revision: crypto.randomUUID(),
+    floors: replace(directory.floors, floorId, withoutPlan),
+    points: placed.length ? directory.points.map(point => {
+      if (point.floorId !== floorId || !point.placement) return point;
+      const { placement: _pin, ...kept } = point;
+      return kept;
+    }) : directory.points,
+  };
+  validate(next);
+  return next;
+}
+
 export function setBlankSketch(directory: Directory, floorId: string, create: boolean): Directory {
   const floor = directory.floors.find(record => record.id === floorId);
   if (!floor) throw new Error('Choose an existing floor.');
@@ -297,6 +324,22 @@ export function setPlacement(directory: Directory, id: string, placement: Placem
   const next = {
     ...directory, revision: crypto.randomUUID(),
     points: replace(directory.points, id, { ...point, placement: { x: placement.x, y: placement.y } }),
+  };
+  validate(next);
+  return next;
+}
+
+export function clearPlacement(directory: Directory, id: string): Directory {
+  const point = directory.points.find(item => item.id === id);
+  if (!point?.placement) throw new Error('Choose a placed device on a floor plan or sketch.');
+  if (!indexedArrayOnly(directory.points) || !exactKeys(point.placement, ['x', 'y'])) {
+    throw new Error('This workspace contains pin data this version cannot safely edit. Open a version that supports it.');
+  }
+  const { placement: _removed, ...kept } = point;
+  const next = {
+    ...directory,
+    revision: crypto.randomUUID(),
+    points: replace(directory.points, id, kept),
   };
   validate(next);
   return next;

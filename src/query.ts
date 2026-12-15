@@ -5,6 +5,8 @@ export const textOrder = new Intl.Collator('en', { numeric: true, sensitivity: '
 export const byName = <T extends { name: string; id: string }>(a: T, b: T) =>
   textOrder.compare(a.name, b.name) || textOrder.compare(a.id, b.id);
 export const orderedPositions = (breaker: Breaker) => [...breaker.positions].sort(textOrder.compare);
+export const byBreakerPosition = (a: Breaker, b: Breaker) =>
+  textOrder.compare(orderedPositions(a)[0]!, orderedPositions(b)[0]!) || byName(a, b);
 export const breakerName = (breaker: Breaker) => orderedPositions(breaker).join(', ') + ' · ' + breaker.name;
 const confidenceOrder = { verified: 0, inferred: 1, unassigned: 2 };
 
