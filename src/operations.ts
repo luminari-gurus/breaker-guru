@@ -1,5 +1,8 @@
-import { validate, type Directory } from './model.js';
+import { validate, type Directory, type Point } from './model.js';
 import { byName } from './query.js';
+import { exactKeys, indexedArrayOnly } from './record-shape.js';
+import { validateRoomSketch } from './room-sketch.js';
+import { controlLinks } from './switches.js';
 
 export function previewBulk(directory: Directory, ids: readonly string[]) {
   const selected = new Set(ids);
@@ -44,4 +47,155 @@ export function deleteBreaker(directory: Directory, breakerId: string): Director
   };
   validate(next);
   return next;
+}
+
+function stripSwitchTargets(point: Point, removedIds: ReadonlySet<string>): Point {
+  const details = point.switchDetails;
+  if (!details || !details.targets.some(targetId => removedIds.has(targetId))) return point;
+  if (!exactKeys(details, ['role', 'style', 'targets']) || !indexedArrayOnly(details.targets)) {
+    throw new Error('This workspace contains switch data this version cannot safely edit. Open a version that supports it.');
+  }
+  const targets = details.targets.filter(targetId => !removedIds.has(targetId));
+  const { switchDetails: _old, ...base } = point;
+  return details.role === null && details.style === null && targets.length === 0
+    ? base
+    : { ...base, switchDetails: { role: details.role, style: details.style, targets } };
+}
+
+export function previewDeleteDevice(directory: Directory, id: string) {
+  const point = directory.points.find(record => record.id === id);
+  if (!point) throw new Error('Device not found.');
+  if (point.kind === 'Switch') throw new Error('Use switch deletion to remove a switch.');
+  const breaker = directory.breakers.find(item => item.id === point.assignment?.breakerId) ?? null;
+  const controlledBy = controlLinks(directory, id).controlledBy;
+  return { point, breaker, controlledBy };
+}
+
+export function deleteDevice(directory: Directory, id: string): Directory {
+  previewDeleteDevice(directory, id);
+  if (!indexedArrayOnly(directory.points)) {
+    throw new Error('This workspace contains device data this version cannot safely edit. Open a version that supports it.');
+  }
+  const removedIds = new Set([id]);
+  const next: Directory = {
+    ...directory,
+    revision: crypto.randomUUID(),
+    points: directory.points
+      .filter(point => point.id !== id)
+      .map(point => stripSwitchTargets(point, removedIds)),
+  };
+  validate(next);
+  return next;
+}
+
+export function previewDeleteRoom(directory: Directory, roomId: string) {
+  const room = directory.rooms.find(record => record.id === roomId);
+  if (!room) throw new Error('Room not found.');
+  const floor = directory.floors.find(record => record.id === room.floorId);
+  if (!floor) throw new Error('Floor not found.');
+  const points = directory.points.filter(point => point.roomId === roomId).sort(byName);
+  const hasSketchRect = Boolean(floor.sketch?.rooms.some(rect => rect.roomId === roomId));
+  const blocksPanel = directory.panelSettings?.roomId === roomId;
+  return { room, floor, points, hasSketchRect, blocksPanel };
+}
+
+export function deleteRoom(directory: Directory, roomId: string): Directory {
+  const { floor, points, hasSketchRect, blocksPanel } = previewDeleteRoom(directory, roomId);
+  if (blocksPanel) {
+    throw new Error('The main panel is assigned to this room. Unassign or move the main panel before deleting this room.');
+  }
+  if (!indexedArrayOnly(directory.rooms)) {
+    throw new Error('This workspace contains room data this version cannot safely edit. Open a version that supports it.');
+  }
+  if (points.length && !indexedArrayOnly(directory.points)) {
+    throw new Error('This workspace contains device data this version cannot safely edit. Open a version that supports it.');
+  }
+  if (hasSketchRect) {
+    if (!indexedArrayOnly(directory.floors)) {
+      throw new Error('This workspace contains floor data this version cannot safely edit. Open a version that supports it.');
+    }
+    validateRoomSketch(floor.sketch);
+  }
+  const next: Directory = {
+    ...directory,
+    revision: crypto.randomUUID(),
+    rooms: directory.rooms.filter(record => record.id !== roomId),
+    points: points.length
+      ? directory.points.map(point => point.roomId === roomId ? { ...point, roomId: null } : point)
+      : directory.points,
+    floors: hasSketchRect
+      ? directory.floors.map(item => item.id === floor.id && item.sketch
+        ? { ...item, sketch: { ...item.sketch, rooms: item.sketch.rooms.filter(rect => rect.roomId !== roomId) } }
+        : item)
+      : directory.floors,
+  };
+  validate(next);
+  return next;
+}
+
+export function previewDeleteFloor(directory: Directory, floorId: string) {
+  const floor = directory.floors.find(record => record.id === floorId);
+  if (!floor) throw new Error('Floor not found.');
+  const onlyFloor = directory.floors.length <= 1;
+  const rooms = directory.rooms.filter(room => room.floorId === floorId).sort(byName);
+  const points = directory.points.filter(point => point.floorId === floorId).sort(byName);
+  const panelRoom = rooms.find(room => room.id === directory.panelSettings?.roomId) ?? null;
+  const removedPointIds = new Set(points.map(point => point.id));
+  const affectedSwitches = directory.points
+    .filter(point => point.floorId !== floorId && point.switchDetails?.targets.some(targetId => removedPointIds.has(targetId)))
+    .sort(byName);
+  return {
+    floor,
+    onlyFloor,
+    panelRoom,
+    rooms,
+    points,
+    affectedSwitches,
+    hasPlan: Boolean(floor.plan),
+    hasSketch: Boolean(floor.sketch),
+  };
+}
+
+export function deleteFloor(directory: Directory, floorId: string): Directory {
+  const { floor, onlyFloor, panelRoom, rooms, points, hasPlan, hasSketch } = previewDeleteFloor(directory, floorId);
+  if (onlyFloor) throw new Error('Keep at least one floor in the directory.');
+  if (panelRoom) {
+    throw new Error('The main panel is assigned to ' + panelRoom.name + ' on this floor. Unassign or move the main panel before deleting this floor.');
+  }
+  if (!indexedArrayOnly(directory.floors)) {
+    throw new Error('This workspace contains floor data this version cannot safely edit. Open a version that supports it.');
+  }
+  if (hasPlan && !exactKeys(floor.plan, ['width', 'height', 'blob'])) {
+    throw new Error('This workspace contains floor-plan data this version cannot safely edit. Open a version that supports it.');
+  }
+  if (hasSketch) validateRoomSketch(floor.sketch);
+  if (rooms.length && !indexedArrayOnly(directory.rooms)) {
+    throw new Error('This workspace contains room data this version cannot safely edit. Open a version that supports it.');
+  }
+  if (points.length && !indexedArrayOnly(directory.points)) {
+    throw new Error('This workspace contains device data this version cannot safely edit. Open a version that supports it.');
+  }
+  const removedPointIds = new Set(points.map(point => point.id));
+  const next: Directory = {
+    ...directory,
+    revision: crypto.randomUUID(),
+    floors: directory.floors.filter(record => record.id !== floorId),
+    rooms: rooms.length ? directory.rooms.filter(room => room.floorId !== floorId) : directory.rooms,
+    points: points.length
+      ? directory.points
+        .filter(point => point.floorId !== floorId)
+        .map(point => stripSwitchTargets(point, removedPointIds))
+      : directory.points,
+  };
+  validate(next);
+  return next;
+}
+
+export function previewRemoveFloorPlan(directory: Directory, floorId: string) {
+  const floor = directory.floors.find(record => record.id === floorId);
+  if (!floor?.plan) throw new Error('Choose a floor with a floor-plan image.');
+  const placedPoints = directory.points
+    .filter(point => point.floorId === floorId && point.placement)
+    .sort(byName);
+  return { floor, placedPoints };
 }

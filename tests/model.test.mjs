@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyEdit, emptyDirectory, migrateLegacy, setBlankSketch, setFloorPlan, setPlacement, validate } from '../dist/model.js';
+import { applyEdit, clearPlacement, emptyDirectory, migrateLegacy, removeFloorPlan, setBlankSketch, setFloorPlan, setPlacement, validate } from '../dist/model.js';
 import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dist/plan-format.js';
 import { percentPosition, pointOnImage } from '../dist/placement.js';
 import { circuitView, resolveSelection } from '../dist/circuits.js';
@@ -13,9 +13,12 @@ import { previewPanelEdit } from '../dist/panel-edit.js';
 import { applyPanelSettings, panelRoomChoices } from '../dist/panel-config.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
 import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, replacementFromWorkspace } from '../dist/workspace-backup.js';
-import { breakerName, query } from '../dist/query.js';
+import { breakerName, byBreakerPosition, query } from '../dist/query.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
-import { bulkAssign, deleteBreaker, previewBulk, previewDeleteBreaker } from '../dist/operations.js';
+import {
+  bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewDeleteBreaker,
+  previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan,
+} from '../dist/operations.js';
 
 const breaker = { type: 'breaker', positions: [' 2 ', '4'], name: ' Reading nook ', panelLabel: ' OLD ',
   amps: null, poles: null };
@@ -1185,4 +1188,144 @@ test('full v4 round-trips main panel settings and prevents loss on older or dire
   assert.equal(hasUnsupportedWorkspaceData(unsupported), true);
   assert.throws(() => applyPanelSettings(unsupported, { roomId: null, slotCount: 68 }), /cannot safely edit/);
   await assert.rejects(() => exportWorkspace(unsupported), /Invalid main panel settings/);
+});
+
+
+test('deleting a non-switch device cleans incoming switch links and fails closed on unknown fields', () => {
+  const { directory, low, high, north, south } = switchFixture();
+  let mapped = setSwitchControls(directory, north.id, { role: '3-way', style: null, targets: [low.id, high.id] });
+  mapped = setSwitchControls(mapped, south.id, { role: null, style: null, targets: [high.id] });
+  const snapshot = structuredClone(mapped);
+  const preview = previewDeleteDevice(mapped, high.id);
+  assert.equal(preview.point.id, high.id);
+  assert.deepEqual(preview.controlledBy.map(item => item.id), [north.id, south.id]);
+  assert.deepEqual(mapped, snapshot);
+  assert.throws(() => previewDeleteDevice(mapped, north.id), /switch deletion/);
+  assert.throws(() => deleteDevice(mapped, 'missing'), /not found/);
+
+  const deleted = deleteDevice(mapped, high.id);
+  assert.notEqual(deleted.revision, mapped.revision);
+  assert.equal(deleted.points.some(item => item.id === high.id), false);
+  assert.deepEqual(deleted.points.find(item => item.id === north.id).switchDetails,
+    { role: '3-way', style: null, targets: [low.id] });
+  assert.equal(Object.hasOwn(deleted.points.find(item => item.id === south.id), 'switchDetails'), false);
+  assert.deepEqual(deleted.breakers, mapped.breakers);
+
+  const foreignPoints = structuredClone(mapped);
+  foreignPoints.points.future = true;
+  assert.throws(() => deleteDevice(structuredClone(foreignPoints), high.id), /device data this version cannot safely edit/);
+
+  const foreignSwitch = structuredClone(mapped);
+  foreignSwitch.points.find(item => item.id === north.id).switchDetails.future = true;
+  assert.throws(() => deleteDevice(structuredClone(foreignSwitch), high.id), /switch data this version cannot safely edit/);
+  // Unrelated switch with unknown switchDetails is preserved when deleting a device it does not control.
+  const unaffected = deleteDevice(structuredClone(foreignSwitch), directory.points.find(item => item.name === 'Unknown fixture').id);
+  assert.equal(unaffected.points.find(item => item.id === north.id).switchDetails.future, true);
+});
+
+test('deleting a room unassigns devices, clears its sketch rectangle, and guards the main panel room', async () => {
+  const { directory, floorId, roomId, pointId } = await mixedSketchFixture();
+  let sketched = setBlankSketch(directory, floorId, true);
+  sketched = editSketchRoom(sketched, floorId, {
+    kind: 'draw', create: false, roomId, name: 'Workshop', bounds: { x: 100, y: 100, width: 200, height: 150 },
+  });
+  sketched = setPlacement(sketched, pointId, { x: 0.4, y: 0.4 });
+  const assignedPanel = applyPanelSettings(sketched, { roomId, slotCount: 20 });
+
+  const blocked = previewDeleteRoom(assignedPanel, roomId);
+  assert.equal(blocked.blocksPanel, true);
+  assert.equal(blocked.hasSketchRect, true);
+  assert.deepEqual(blocked.points.map(item => item.id), [pointId]);
+  assert.throws(() => deleteRoom(assignedPanel, roomId), /main panel is assigned/);
+
+  const unassignedPanel = applyPanelSettings(assignedPanel, { roomId: null, slotCount: 20 });
+  const deleted = deleteRoom(unassignedPanel, roomId);
+  assert.notEqual(deleted.revision, unassignedPanel.revision);
+  assert.equal(deleted.rooms.some(room => room.id === roomId), false);
+  const keptDevice = deleted.points.find(item => item.id === pointId);
+  assert.equal(keptDevice.roomId, null);
+  assert.equal(keptDevice.floorId, floorId);
+  assert.deepEqual(keptDevice.placement, { x: 0.4, y: 0.4 });
+  assert.deepEqual(deleted.floors.find(floor => floor.id === floorId).sketch.rooms, []);
+  assert.deepEqual(deleted.panelSettings, { roomId: null, slotCount: 20 });
+
+  const foreignRooms = structuredClone(unassignedPanel);
+  foreignRooms.rooms.future = true;
+  assert.throws(() => deleteRoom(structuredClone(foreignRooms), roomId), /room data this version cannot safely edit/);
+});
+
+test('deleting a floor keeps at least one floor, guards the panel room, and cleans cross-floor switch links', async () => {
+  const { directory, floorId, roomId, pointId } = await mixedSketchFixture();
+  let data = setBlankSketch(directory, floorId, true);
+  const groundSwitch = data.points.find(item => item.kind === 'Switch' && item.floorId === 'ground');
+  data = setSwitchControls(data, groundSwitch.id, { role: null, style: null, targets: [pointId] });
+  const withPanel = applyPanelSettings(data, { roomId, slotCount: null });
+
+  assert.equal(previewDeleteFloor(emptyDirectory(), 'ground').onlyFloor, true);
+  assert.throws(() => deleteFloor(emptyDirectory(), 'ground'), /at least one floor/);
+  assert.equal(previewDeleteFloor(withPanel, floorId).panelRoom.id, roomId);
+  assert.throws(() => deleteFloor(withPanel, floorId), /main panel is assigned/);
+
+  const preview = previewDeleteFloor(data, floorId);
+  assert.equal(preview.hasSketch, true);
+  assert.deepEqual(preview.rooms.map(room => room.id), [roomId]);
+  assert.deepEqual(preview.points.map(item => item.id), [pointId]);
+  assert.deepEqual(preview.affectedSwitches.map(item => item.id), [groundSwitch.id]);
+
+  const deleted = deleteFloor(data, floorId);
+  assert.equal(deleted.floors.some(floor => floor.id === floorId), false);
+  assert.equal(deleted.rooms.some(room => room.floorId === floorId), false);
+  assert.equal(deleted.points.some(item => item.floorId === floorId), false);
+  assert.equal(Object.hasOwn(deleted.points.find(item => item.id === groundSwitch.id), 'switchDetails'), false);
+  assert.deepEqual(deleted.breakers, data.breakers);
+
+  const foreignPlan = structuredClone(data);
+  foreignPlan.floors[0].plan.future = true;
+  assert.throws(() => deleteFloor(structuredClone(foreignPlan), 'ground'), /floor-plan data this version cannot safely edit/);
+});
+
+test('clearing a pin and removing a floor-plan image keep directory records and fail closed on unknown fields', async () => {
+  const { directory, floorId, pointId } = await mixedSketchFixture();
+  const sketched = setPlacement(setBlankSketch(directory, floorId, true), pointId, { x: 0.45, y: 0.65 });
+  assert.throws(() => setBlankSketch(sketched, floorId, false), /without rooms or pins/);
+  const unplaced = clearPlacement(sketched, pointId);
+  assert.equal(Object.hasOwn(unplaced.points.find(item => item.id === pointId), 'placement'), false);
+  assert.deepEqual(unplaced.points.find(item => item.id === pointId).assignment,
+    sketched.points.find(item => item.id === pointId).assignment);
+  assert.equal(setBlankSketch(unplaced, floorId, false).floors.find(floor => floor.id === floorId).sketch, undefined);
+  assert.throws(() => clearPlacement(unplaced, pointId), /placed device/);
+
+  const foreignPin = structuredClone(sketched);
+  foreignPin.points.find(item => item.id === pointId).placement.future = 1;
+  assert.throws(() => clearPlacement(structuredClone(foreignPin), pointId), /pin data this version cannot safely edit/);
+
+  const groundPlaced = unplaced.points.filter(item => item.floorId === 'ground' && item.placement);
+  assert.equal(previewRemoveFloorPlan(unplaced, 'ground').placedPoints.length, groundPlaced.length);
+  const removedPlan = removeFloorPlan(unplaced, 'ground');
+  assert.equal(Object.hasOwn(removedPlan.floors.find(floor => floor.id === 'ground'), 'plan'), false);
+  assert.equal(removedPlan.points.filter(item => item.floorId === 'ground' && item.placement).length, 0);
+  assert.equal(removedPlan.points.length, unplaced.points.length);
+  assert.ok(removedPlan.floors.find(floor => floor.id !== 'ground' && floor.id !== floorId).plan);
+  assert.throws(() => removeFloorPlan(removedPlan, 'ground'), /floor-plan image/);
+
+  const foreignPlan = structuredClone(unplaced);
+  foreignPlan.floors[0].plan.future = true;
+  assert.throws(() => removeFloorPlan(structuredClone(foreignPlan), 'ground'), /floor-plan data this version cannot safely edit/);
+});
+
+test('breaker position ordering sorts naturally across numeric and literal labels', () => {
+  const unsorted = [
+    layoutFixture('Upper', ['12']),
+    layoutFixture('Custom', ['A-1']),
+    layoutFixture('Kitchen', ['2', '4']),
+    layoutFixture('Hall', ['10']),
+    layoutFixture('Alpha', ['1']),
+  ];
+  assert.deepEqual([...unsorted].sort(byBreakerPosition).map(item => breakerName(item)), [
+    '1 · Alpha',
+    '2, 4 · Kitchen',
+    '10 · Hall',
+    '12 · Upper',
+    'A-1 · Custom',
+  ]);
 });

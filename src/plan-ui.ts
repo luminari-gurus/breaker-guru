@@ -28,9 +28,11 @@ export function setupFloorPlans(
   mayOpenPreview: () => boolean,
   syncPins: () => void,
   openSketchEditor: (roomId?: string) => void,
+  onRemovePlan: (floorId: string) => void,
 ) {
   const floors = get<HTMLSelectElement>('plan-floor');
   const choose = get<HTMLButtonElement>('choose-plan');
+  const removePlan = get<HTMLButtonElement>('remove-plan');
   const sketchAction = get<HTMLButtonElement>('blank-sketch-action');
   const editSketch = get<HTMLButtonElement>('edit-room-sketch');
   const sketchSurface = get('saved-sketch');
@@ -95,6 +97,8 @@ export function setupFloorPlans(
     choose.hidden = Boolean(sketch);
     choose.disabled = !selected || reading || sketchSaving || preview.open || Boolean(sketch);
     choose.textContent = plan ? 'Choose replacement image' : 'Choose floor-plan image';
+    removePlan.hidden = !plan;
+    removePlan.disabled = !plan || reading || sketchSaving || preview.open;
     get('image-plan-help').hidden = Boolean(sketch);
     get('sketch-plan-help').hidden = !sketch;
     editSketch.hidden = !sketch;
@@ -127,6 +131,17 @@ export function setupFloorPlans(
 
   floors.onchange = () => { status.textContent = ''; refreshFloor(); syncPins(); };
   choose.onclick = () => { file.value = ''; file.click(); };
+  removePlan.onclick = () => {
+    if (reading || sketchSaving || preview.open || !mayOpenPreview()) return;
+    if (!get('placement-editor').hidden) {
+      status.textContent = 'Finish or cancel the pin edit before removing this floor-plan image.';
+      return;
+    }
+    const floor = current().floors.find(record => record.id === floors.value);
+    if (!floor?.plan) return;
+    status.textContent = '';
+    onRemovePlan(floor.id);
+  };
   sketchAction.onclick = async () => {
     if (sketchSaving || reading || preview.open) return;
     if (!get('placement-editor').hidden) {

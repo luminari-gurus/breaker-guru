@@ -46,7 +46,12 @@ For several devices at once, filter by **Unassigned** confidence, select
 the devices, then choose **Review bulk assignment**. The preview includes
 selected devices hidden by filters and stops if any device is already
 assigned. The **Delete breaker** preview shows which devices will become
-unassigned; deleting a breaker never deletes those devices.
+unassigned; deleting a breaker never deletes those devices. Devices,
+rooms, and floors also show a confirmation preview before deleting:
+deleting a device cleans up incoming switch links, deleting a room keeps
+its devices unassigned to a room and removes any sketch rectangle (while
+blocking deletion if the main panel is assigned there), and deleting a
+floor keeps at least one floor and refuses orphaning the main panel room.
 
 Data stays in this browser's IndexedDB for this origin; switching the host,
 port or profile gives a separate workspace. Storage can be cleared or
@@ -94,12 +99,15 @@ using the directory. For replacements, compare the current and new images
 before explicitly choosing how to handle placements. Keeping positions
 uses the same relative image coordinates; clearing removes only pin
 positions, not devices. Failed or canceled replacement leaves the previous
-image and pins in place.
+image and pins in place. Choose **Remove floor-plan image** to review and
+clear a floor's image and pins while keeping all directory records.
 
 Use the map's **Placed on plan** and **Not on plan** lists to inspect, add or
 edit devices without using the image. Select **Place pin** or **Move pin** to
 edit a location deliberately. Tap the image to preview a location, or enter
-horizontal and vertical percentages. Save to apply it. Touch scrolling or
+horizontal and vertical percentages. Save to apply it, or choose **Clear
+pin…** while editing a placed pin to remove only its map location without
+deleting the device. Touch scrolling or
 arrow keys pan the focused map; zooming and resizing do not move stored
 pins. Moving a device to a different floor clears its old location.
 
@@ -122,8 +130,8 @@ relative positions as the window changes. Markers use the same **Place
 pin** controls as an image-based plan. Images on other floors keep their
 zoom and pan controls; an image and a sketch cannot
 replace each other on the same floor. **Remove empty room sketch** is
-available only while that sketch has no rectangles or device pins. This
-preview can move pins but cannot clear an individual pin yet.
+available only while that sketch has no rectangles or device pins; clear
+pins and remove rectangles first if you want to remove the sketch.
 
 Choose **Edit room sketch** to draw and name a new room or select an
 existing room on that floor. Drag any corner to resize its rectangle;

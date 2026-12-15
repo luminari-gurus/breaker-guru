@@ -126,6 +126,7 @@
           <p id="saved-plan-size" hidden></p>
           <div class="inline">
             <button id="choose-plan" type="button" disabled>Choose floor-plan image</button>
+            <button id="remove-plan" type="button" class="secondary" aria-haspopup="dialog" hidden>Remove floor-plan image</button>
             <button id="blank-sketch-action" type="button" class="secondary" disabled>Start blank room sketch</button>
             <button id="edit-room-sketch" type="button" class="secondary" aria-haspopup="dialog" hidden>Edit room sketch</button>
             <input id="plan-file" type="file" accept="image/png,image/jpeg" hidden>
@@ -154,9 +155,11 @@
                 <label>From top (%) <input id="pin-y" type="number" min="0" max="100" step="any" required></label>
               </div>
             </fieldset>
+            <p id="placement-remove-note" hidden>Clearing this pin removes only its location on the map. The device record, breaker assignment, and switch links stay in place.</p>
             <p id="placement-error" role="alert"></p>
             <div class="inline">
               <button type="submit" id="save-location">Save pin location</button>
+              <button type="button" id="clear-location" class="secondary" hidden>Clear pin…</button>
               <button type="button" id="cancel-location" class="secondary">Cancel pin edit</button>
             </div>
           </form>

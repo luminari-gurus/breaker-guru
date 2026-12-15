@@ -10,10 +10,13 @@ import { setupPins } from './pins-ui.js';
 import { setupSketchEditor } from './sketch-edit-ui.js';
 import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
-import { applyEdit, canBeControlled, deviceKinds, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
-import { breakerName, byName, confidenceOf, orderedPositions, query, textOrder, type Filters, type Sort } from './query.js';
+import { applyEdit, canBeControlled, deviceKinds, removeFloorPlan, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
+import { breakerName, byBreakerPosition, byName, confidenceOf, query, type Filters, type Sort } from './query.js';
 import { load, save, StaleEdit } from './storage.js';
-import { bulkAssign, deleteBreaker, previewBulk, previewDeleteBreaker } from './operations.js';
+import {
+  bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewDeleteBreaker,
+  previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan,
+} from './operations.js';
 
 const element = <T extends HTMLElement = HTMLElement>(selector: string) =>
   document.querySelector<T>(selector)!;
@@ -64,8 +67,15 @@ const stop = element<HTMLButtonElement>('#operation-cancel');
 const destination = element<HTMLSelectElement>('#destination');
 const operationError = element('#operation-error');
 const selected = new Set<string>();
-let pending: { type: 'bulk'; ids: string[] } | { type: 'delete'; breakerId: string } |
-  { type: 'delete-switch'; id: string } | null = null;
+let pending:
+  | { type: 'bulk'; ids: string[] }
+  | { type: 'delete'; breakerId: string }
+  | { type: 'delete-switch'; id: string }
+  | { type: 'delete-device'; id: string }
+  | { type: 'delete-room'; roomId: string }
+  | { type: 'delete-floor'; floorId: string }
+  | { type: 'remove-plan'; floorId: string }
+  | null = null;
 let operating = false;
 let operationStale = false;
 const editNames = { floor: 'floor', room: 'room', breaker: 'breaker', point: 'device' };
@@ -97,7 +107,7 @@ function options(select: HTMLSelectElement, values: ReadonlyArray<readonly [stri
 }
 const names = <T extends { id: string; name: string }>(items: T[]) =>
   [...items].sort(byName).map(item => [item.id, item.name] as const);
-const breakerOptions = () => directory.breakers.map(b => [b.id, breakerName(b)] as const);
+const breakerOptions = () => [...directory.breakers].sort(byBreakerPosition).map(b => [b.id, breakerName(b)] as const);
 const currentPoint = () => directory.points.find(point => point.id === editing.id);
 
 function roomOptions(value: string) {
@@ -155,7 +165,7 @@ function edit(type: Edit['type'], id?: string, initialFloor?: string) {
 floor.onchange = () => { if (editing.type === 'point') roomOptions(''); };
 assignment.onchange = syncAssignment;
 
-function row(type: Edit['type'], id: string, name: string) {
+function row(type: Edit['type'], id: string, name: string, removeAction?: { label: string; disabled?: boolean; run: () => void }) {
   const article = document.createElement('article');
   article.tabIndex = -1;
   article.id = 'record-' + id;
@@ -166,9 +176,10 @@ function row(type: Edit['type'], id: string, name: string) {
   const actions = document.createElement('div');
   actions.className = 'breaker-actions';
   actions.append(change);
-  if (type === 'breaker') {
-    const remove = button('Delete', 'secondary', () => reviewDelete(id));
-    remove.setAttribute('aria-label', 'Delete breaker: ' + name);
+  if (removeAction) {
+    const remove = button('Delete', 'secondary', removeAction.run);
+    remove.setAttribute('aria-label', removeAction.label);
+    remove.disabled = Boolean(removeAction.disabled);
     actions.append(remove);
   }
   header.append(text('h3', name), actions);
@@ -293,6 +304,8 @@ function renderDetails() {
     const manage = button('Manage switch controls', 'secondary', () => openSwitchEditor(point.id));
     manage.id = 'manage-switch-controls';
     actions.append(manage, button('Delete selected switch', 'secondary', () => reviewSwitchDelete(point.id)));
+  } else {
+    actions.append(button('Delete selected device', 'secondary', () => reviewDeviceDelete(point.id)));
   }
   if (point.placement) actions.append(button('Show selected device on map', 'secondary', () => showOnMap(point.id)));
   content.append(actions);
@@ -314,8 +327,13 @@ function renderFilteredViews() {
 function renderLocations() {
   const list = element('#location-list');
   list.replaceChildren();
+  const canDeleteFloor = directory.floors.length > 1;
   for (const item of [...directory.floors].sort(byName)) {
-    const group = row('floor', item.id, item.name);
+    const group = row('floor', item.id, item.name, {
+      label: 'Delete floor: ' + item.name,
+      disabled: !canDeleteFloor,
+      run: () => reviewFloorDelete(item.id),
+    });
     group.classList.add('location-group');
     const rooms = directory.rooms.filter(r => r.floorId === item.id).sort(byName);
     if (!rooms.length) group.append(text('p', 'No rooms recorded'));
@@ -327,7 +345,9 @@ function renderLocations() {
         li.tabIndex = -1;
         const change = button('Edit room', 'secondary', () => edit('room', r.id));
         change.setAttribute('aria-label', 'Edit room: ' + r.name + ' on ' + item.name);
-        li.append(change);
+        const remove = button('Delete room', 'secondary', () => reviewRoomDelete(r.id));
+        remove.setAttribute('aria-label', 'Delete room: ' + r.name + ' on ' + item.name);
+        li.append(change, remove);
         ul.append(li);
       }
       group.append(ul);
@@ -347,10 +367,12 @@ function renderBreakers() {
   const breakers = element('#breakers');
   breakers.replaceChildren();
   const { breaker: active } = resolveSelection(directory, activeRecord);
-  const order = [...directory.breakers].sort((a, b) =>
-    textOrder.compare(orderedPositions(a)[0]!, orderedPositions(b)[0]!) || byName(a, b));
+  const order = [...directory.breakers].sort(byBreakerPosition);
   for (const b of order) {
-    const card = row('breaker', b.id, breakerName(b));
+    const card = row('breaker', b.id, breakerName(b), {
+      label: 'Delete breaker: ' + breakerName(b),
+      run: () => reviewDelete(b.id),
+    });
     const select = button('Select circuit: ' + breakerName(b), 'secondary', () => selectCircuit(b.id));
     select.setAttribute('aria-pressed', String(active?.id === b.id));
     if (active?.id === b.id) {
@@ -393,7 +415,9 @@ function renderPoints() {
   syncSelection(rows.map(item => item.id));
   if (!rows.length) points.append(text('p', directory.points.length ? 'No devices match these filters.' : 'No devices recorded.'));
   for (const item of rows) {
-    const card = row('point', item.id, item.name);
+    const card = row('point', item.id, item.name, item.kind === 'Switch'
+      ? { label: 'Delete switch: ' + item.name, run: () => reviewSwitchDelete(item.id) }
+      : { label: 'Delete device: ' + item.name, run: () => reviewDeviceDelete(item.id) });
     if (active?.id === item.id) {
       card.classList.add('selected-record');
       card.append(text('p', 'Selected device'));
@@ -482,6 +506,87 @@ function reviewOperation() {
     for (const target of controls) list.append(text('li', locationFor(target)));
     confirm.textContent = 'Delete switch';
     confirm.disabled = false;
+  } else if (pending.type === 'delete-device') {
+    const { point, breaker, controlledBy } = previewDeleteDevice(directory, pending.id);
+    element('#operation-title').textContent = 'Delete device?';
+    const notes: string[] = ['Delete ' + point.name + '? This removes the device from the directory.'];
+    if (controlledBy.length) {
+      notes.push(controlledBy.length + (controlledBy.length === 1
+        ? ' controlling switch will have this link removed.' : ' controlling switches will have this link removed.'));
+    }
+    if (point.placement) notes.push('Its map pin will also be removed.');
+    if (breaker) notes.push('Breaker ' + breakerName(breaker) + ' will stay in the directory.');
+    explanation.textContent = notes.join(' ');
+    for (const sw of controlledBy) list.append(text('li', 'Switch link removed: ' + locationFor(sw)));
+    confirm.textContent = 'Delete device';
+    confirm.disabled = false;
+  } else if (pending.type === 'delete-room') {
+    const { room: targetRoom, floor: targetFloor, points, hasSketchRect, blocksPanel } = previewDeleteRoom(directory, pending.roomId);
+    element('#operation-title').textContent = 'Delete room?';
+    if (blocksPanel) {
+      explanation.textContent = 'Cannot delete ' + targetRoom.name + ' on ' + targetFloor.name +
+        ' while the main panel is assigned to this room. Use Configure main panel to unassign or move the panel first.';
+      const blocker = text('li', 'Main panel is assigned to this room.');
+      blocker.className = 'conflict';
+      list.append(blocker);
+      confirm.textContent = 'Delete room';
+      confirm.disabled = true;
+    } else {
+      const notes: string[] = ['Delete ' + targetRoom.name + ' on ' + targetFloor.name + '?'];
+      notes.push(points.length
+        ? points.length + (points.length === 1 ? ' device will stay in the directory with No room.' : ' devices will stay in the directory with No room.')
+        : 'No devices are assigned to this room.');
+      if (hasSketchRect) notes.push('Its room rectangle will be removed from the sketch. Device pins stay in place.');
+      explanation.textContent = notes.join(' ');
+      for (const point of points) list.append(text('li', locationFor(point)));
+      if (hasSketchRect) list.append(text('li', 'Sketch rectangle on ' + targetFloor.name + ' will be removed.'));
+      confirm.textContent = 'Delete room';
+      confirm.disabled = false;
+    }
+  } else if (pending.type === 'delete-floor') {
+    const { floor: targetFloor, onlyFloor, panelRoom, rooms, points, affectedSwitches, hasPlan, hasSketch } =
+      previewDeleteFloor(directory, pending.floorId);
+    element('#operation-title').textContent = 'Delete floor?';
+    if (onlyFloor) {
+      explanation.textContent = 'Keep at least one floor in the directory.';
+      confirm.textContent = 'Delete floor';
+      confirm.disabled = true;
+    } else if (panelRoom) {
+      explanation.textContent = 'Cannot delete ' + targetFloor.name + ' because the main panel is assigned to ' +
+        panelRoom.name + ' on this floor. Use Configure main panel to unassign or move the panel first.';
+      const blocker = text('li', 'Main panel room: ' + panelRoom.name + ' · ' + targetFloor.name);
+      blocker.className = 'conflict';
+      list.append(blocker);
+      confirm.textContent = 'Delete floor';
+      confirm.disabled = true;
+    } else {
+      const parts: string[] = [];
+      if (rooms.length) parts.push(rooms.length + (rooms.length === 1 ? ' room' : ' rooms'));
+      if (points.length) parts.push(points.length + (points.length === 1 ? ' device' : ' devices'));
+      if (hasPlan) parts.push('its floor-plan image');
+      if (hasSketch) parts.push('its room sketch');
+      explanation.textContent = 'Delete ' + targetFloor.name + '? ' + (parts.length
+        ? 'This removes ' + parts.join(', ') + '. Breakers and other floors stay in the directory.'
+        : 'No rooms, devices, or plans are stored on this floor.');
+      for (const r of rooms) list.append(text('li', 'Room removed: ' + r.name));
+      for (const point of points) list.append(text('li', 'Device removed: ' + locationFor(point)));
+      for (const sw of affectedSwitches) list.append(text('li', 'Switch link updated: ' + locationFor(sw)));
+      if (hasPlan) list.append(text('li', 'Floor-plan image will be removed.'));
+      if (hasSketch) list.append(text('li', 'Room sketch will be removed.'));
+      confirm.textContent = 'Delete floor';
+      confirm.disabled = false;
+    }
+  } else if (pending.type === 'remove-plan') {
+    const { floor: targetFloor, placedPoints } = previewRemoveFloorPlan(directory, pending.floorId);
+    element('#operation-title').textContent = 'Remove floor-plan image?';
+    explanation.textContent = 'Remove the floor-plan image from ' + targetFloor.name + '? ' + (placedPoints.length
+      ? placedPoints.length + (placedPoints.length === 1
+        ? ' device pin on this floor will be cleared. All devices, rooms, breaker links, and switch controls stay in the directory.'
+        : ' device pins on this floor will be cleared. All devices, rooms, breaker links, and switch controls stay in the directory.')
+      : 'No device pins are placed on this floor. All directory records stay intact.');
+    for (const point of placedPoints) list.append(text('li', 'Pin cleared: ' + locationFor(point)));
+    confirm.textContent = 'Remove floor-plan image';
+    confirm.disabled = false;
   } else {
     const { breaker, points } = previewDeleteBreaker(directory, pending.breakerId);
     element('#operation-title').textContent = 'Delete breaker?';
@@ -516,6 +621,34 @@ function reviewSwitchDelete(id: string) {
   openOperation();
 }
 
+function reviewDeviceDelete(id: string) {
+  operationStale = false;
+  pending = { type: 'delete-device', id };
+  reviewOperation();
+  openOperation();
+}
+
+function reviewRoomDelete(roomId: string) {
+  operationStale = false;
+  pending = { type: 'delete-room', roomId };
+  reviewOperation();
+  openOperation();
+}
+
+function reviewFloorDelete(floorId: string) {
+  operationStale = false;
+  pending = { type: 'delete-floor', floorId };
+  reviewOperation();
+  openOperation();
+}
+
+function reviewRemovePlan(floorId: string) {
+  operationStale = false;
+  pending = { type: 'remove-plan', floorId };
+  reviewOperation();
+  openOperation();
+}
+
 reviewBulk.onclick = () => {
   operationStale = false;
   pending = { type: 'bulk', ids: [...selected] };
@@ -533,12 +666,35 @@ operationForm.onsubmit = async event => {
   event.preventDefault();
   if (!pending || confirm.disabled || operating) return;
   const command = pending;
+  const removedFloorPoints = command.type === 'delete-floor'
+    ? new Set(directory.points.filter(point => point.floorId === command.floorId).map(point => point.id))
+    : null;
+  const removedFloorRooms = command.type === 'delete-floor'
+    ? new Set(directory.rooms.filter(item => item.floorId === command.floorId).map(item => item.id))
+    : null;
+  const removedPlanPoints = command.type === 'remove-plan'
+    ? new Set(directory.points.filter(point => point.floorId === command.floorId && point.placement).map(point => point.id))
+    : null;
+  let proposed: Directory;
   try {
-    const proposed = command.type === 'bulk'
+    proposed = command.type === 'bulk'
       ? bulkAssign(directory, command.ids, destination.value)
       : command.type === 'delete-switch'
         ? deleteSwitch(directory, command.id)
-        : deleteBreaker(directory, command.breakerId);
+        : command.type === 'delete-device'
+          ? deleteDevice(directory, command.id)
+          : command.type === 'delete-room'
+            ? deleteRoom(directory, command.roomId)
+            : command.type === 'delete-floor'
+              ? deleteFloor(directory, command.floorId)
+              : command.type === 'remove-plan'
+                ? removeFloorPlan(directory, command.floorId)
+                : deleteBreaker(directory, command.breakerId);
+  } catch (reason) {
+    operationError.textContent = 'Not saved. ' + (reason instanceof Error ? reason.message : 'No changes were applied.');
+    return;
+  }
+  try {
     operating = stop.disabled = confirm.disabled = destination.disabled = true;
     operationError.textContent = '';
     status.textContent = '';
@@ -555,17 +711,40 @@ operationForm.onsubmit = async event => {
     destination.disabled = operationStale || command.type !== 'bulk';
   }
   if (command.type === 'bulk') selected.clear();
-  if (command.type === 'delete-switch') {
+  if (command.type === 'delete-switch' || command.type === 'delete-device') {
     selected.delete(command.id);
     if (activeRecord?.id === command.id) activeRecord = null;
     if (spotlightPin === command.id) spotlightPin = null;
   }
+  if (command.type === 'delete-room' && filterRoom.value === command.roomId) filterRoom.value = '';
+  if (command.type === 'delete-floor') {
+    if (removedFloorPoints) {
+      for (const id of removedFloorPoints) selected.delete(id);
+      if (activeRecord?.kind === 'device' && removedFloorPoints.has(activeRecord.id)) activeRecord = null;
+      if (spotlightPin && removedFloorPoints.has(spotlightPin)) spotlightPin = null;
+    }
+    if (filterFloor.value === command.floorId) filterFloor.value = '';
+    if (removedFloorRooms?.has(filterRoom.value)) filterRoom.value = '';
+  }
+  if (command.type === 'remove-plan' && spotlightPin && removedPlanPoints?.has(spotlightPin)) spotlightPin = null;
   operation.close();
   render();
-  status.textContent = command.type === 'bulk' ? command.ids.length + ' devices assigned as inferred.'
+  const message = command.type === 'bulk' ? command.ids.length + ' devices assigned as inferred.'
     : command.type === 'delete-switch' ? 'Switch deleted. Controlled devices kept their own assignments.'
-      : 'Breaker deleted. Its former devices are still in the directory.';
-  element(command.type === 'bulk' ? '#filter-confidence' : command.type === 'delete-switch' ? '#add-point' : '#add-breaker').focus();
+      : command.type === 'delete-device' ? 'Device deleted. Incoming switch links were updated.'
+        : command.type === 'delete-room' ? 'Room deleted. Its devices remain in the directory with no room.'
+          : command.type === 'delete-floor' ? 'Floor deleted. Breakers and remaining floors were kept.'
+            : command.type === 'remove-plan' ? 'Floor-plan image removed. Directory records were kept.'
+              : 'Breaker deleted. Its former devices are still in the directory.';
+  status.textContent = message;
+  if (command.type === 'remove-plan') element('#plan-status').textContent = message;
+  const focusTarget = command.type === 'bulk' ? '#filter-confidence'
+    : command.type === 'delete-switch' || command.type === 'delete-device' ? '#add-point'
+      : command.type === 'delete-room' ? '#add-room'
+        : command.type === 'delete-floor' ? '#add-floor'
+          : command.type === 'remove-plan' ? '#choose-plan'
+            : '#add-breaker';
+  element(focusTarget).focus();
 };
 
 function populateFilterRooms() {
@@ -710,7 +889,7 @@ const openSketchEditor = setupSketchEditor(() => directory, next => {
 const planControls = setupFloorPlans(() => directory, next => {
   directory = next;
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins, openSketchEditor);
+}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins, openSketchEditor, reviewRemovePlan);
 
 try {
   directory = await load();

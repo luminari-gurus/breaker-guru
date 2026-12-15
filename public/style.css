@@ -110,7 +110,7 @@ input, select {
 .inline { display: flex; gap: .5rem; flex-wrap: wrap; }
 .location-group { padding: .7rem 1.25rem; border-top: 1px solid #dce6ee; }
 .location-group li { margin-block: .4rem; overflow-wrap: anywhere; }
-.location-group .secondary { margin-inline-start: .6rem; }
+.location-group li .secondary { margin-inline-start: .6rem; margin-top: .25rem; }
 .filters {
   margin: 1.1rem 1.25rem .5rem;
   display: grid;
@@ -313,6 +313,8 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #placement-editor legend { font-weight: 700; }
 #placement-editor .inline { margin-top: .7rem; }
 #placement-editor input { width: 8rem; max-width: 100%; }
+#placement-remove-note { margin-top: .65rem; }
+#placement-remove-note[hidden], #clear-location[hidden], #remove-plan[hidden] { display: none; }
 #placement-error { color: #a12c16; font-weight: 600; }
 
 .view-links { margin-block: .65rem; }
