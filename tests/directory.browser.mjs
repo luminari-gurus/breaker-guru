@@ -115,12 +115,17 @@ test('local directory browser flows pass in parallel with zero unexpected networ
 
   const runPhase = async (name, fn) => {
     const phaseStarted = performance.now();
-    await fn();
-    console.log('Browser phase: ' + name + ' (' + ((performance.now() - phaseStarted) / 1000).toFixed(1) + 's)');
+    try {
+      await fn();
+      console.log('Browser phase: ' + name + ' (' + ((performance.now() - phaseStarted) / 1000).toFixed(1) + 's)');
+    } catch (error) {
+      console.error('Browser phase failed: ' + name, error);
+      throw error;
+    }
   };
 
   // Run independent browser scenarios concurrently in isolated contexts.
-  await Promise.all([
+  const outcomes = await Promise.allSettled([
     // 1. Legacy v1->v6 upgrade, directory entry, search/filters, bulk assign,
     // safe delete/cleanup flows, cross-tab conflict, and storage failure.
     runPhase('directory, bulk, safe deletes, and conflicts', async () => {
@@ -216,7 +221,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await bulk.getByText('2 devices will be linked as inferred to 10 · Hall.').waitFor();
         await bulk.getByRole('button', { name: 'Cancel', exact: true }).click();
         await bulk.waitFor({ state: 'hidden' });
-        await devices.getByText('Unassigned', { exact: true }).waitFor();
+        await devices.locator('article').getByText('Unassigned', { exact: true }).waitFor();
 
         // A stale bulk preview cannot commit even a subset of the batch.
         await button('Review bulk assignment', page).click();
@@ -1215,6 +1220,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
     }),
   ]);
 
+  const failures = outcomes.filter(outcome => outcome.status === 'rejected');
+  if (failures.length) throw new AggregateError(failures.map(outcome => outcome.reason), 'Browser phase failures');
   assert.ok(staticRequests > 0, 'The observer must see actual app requests.');
   assert.deepEqual(unexpected, [], 'No non-static, external, query-bearing, body-bearing, or WebSocket requests.');
   console.log('Browser suite: Chrome ' + browser.version() + ' (' +
