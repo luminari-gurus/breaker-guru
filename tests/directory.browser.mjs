@@ -635,7 +635,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         const erase = target.getByRole('dialog', { name: 'Delete local workspace?' });
         const eraseConfirm = erase.getByRole('button', { name: 'Delete workspace permanently' });
         const confirmation = erase.getByRole('textbox', { name: 'Type DELETE to confirm' });
-        const pinX = target.getByRole('spinbutton', { name: 'From left (%)' });
+        const pinX = target.locator('#pin-x');
+        const pinEditor = target.locator('#placement-editor');
         await button('Move pin: West wall', target).click();
         await pinX.fill('83');
         await openErase();
@@ -643,6 +644,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(await eraseConfirm.isDisabled(), true);
         await target.keyboard.press('Escape');
         await erase.waitFor({ state: 'hidden' });
+        assert.equal(await pinEditor.isVisible(), true);
         assert.equal(await pinX.inputValue(), '83');
         await assertWorkspacePreserved();
 
@@ -662,6 +664,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await confirmation.fill('DELETE');
         await eraseConfirm.click();
         await erase.waitFor({ state: 'hidden' });
+        await pinEditor.waitFor({ state: 'hidden' });
         assert.equal(await pinX.inputValue(), '');
         await target.reload();
         await target.getByText('0 of 0 devices').waitFor();
