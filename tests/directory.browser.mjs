@@ -184,6 +184,53 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await combobox('Device type', page).selectOption('Switch');
         await submit(page);
 
+        // Manual reassignment must never carry verified evidence to a different circuit.
+        const hallCard = devices.locator('article').filter({
+          has: page.getByRole('heading', { name: 'Hall light', exact: true }),
+        });
+        await button('Edit device: Hall light', page).click();
+        await combobox('Breaker', page).selectOption({ label: '2 · Study' });
+        await submit(page);
+        await hallCard.getByText('Inferred', { exact: true }).waitFor();
+        await button('Edit device: Hall light', page).click();
+        await combobox('Confidence', page).selectOption('verified');
+        await page.getByLabel('Evidence note (optional)').fill('Manual verification of Study');
+        await submit(page);
+        await page.reload();
+        await button('Hall light · Upstairs · Verified', page).waitFor();
+        await page.getByText('Evidence: Manual verification of Study', { exact: true }).waitFor();
+        await button('Edit device: Hall light', page).click();
+        await combobox('Breaker', page).selectOption({ label: '10 · Hall' });
+        assert.equal(await combobox('Confidence', page).isVisible(), false);
+        await submit(page);
+        await page.reload();
+        await button('Hall light · Upstairs · Inferred', page).waitFor();
+        assert.equal(await page.getByText('Evidence: Manual verification of Study', { exact: true }).count(), 0);
+        const reassigned = await page.evaluate(() => new Promise((resolve, reject) => {
+          const open = indexedDB.open('breaker-guru');
+          open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction('workspaces');
+            const read = tx.objectStore('workspaces').get('sample');
+            tx.oncomplete = () => {
+              db.close();
+              const { points, breakers } = read.result;
+              const assignment = points.find(point => point.name === 'Hall light').assignment;
+              resolve({ assignment, hallId: breakers.find(breaker => breaker.name === 'Hall').id });
+            };
+            tx.onabort = () => reject(tx.error);
+          };
+          open.onerror = () => reject(open.error);
+        }));
+        assert.deepEqual(reassigned.assignment, {
+          breakerId: reassigned.hallId, confidence: 'inferred', evidence: null,
+        });
+        await button('Edit device: Hall light', page).click();
+        // Return it to unassigned for the independent bulk-assignment scenario.
+        await combobox('Breaker', page).selectOption({ label: 'Unassigned' });
+        await submit(page);
+        await hallCard.getByText('Unassigned', { exact: true }).waitFor();
+
         // Link switch to Hall light and West wall, independent of breaker links.
         await button('View details: Entry switch', page).click();
         await button('Manage switch controls', page).click();
@@ -614,10 +661,28 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await sendTouch('touchStart', startPt);
         for (const dy of [15, 30, 45]) await sendTouch('touchMove', { x: startPt.x, y: startPt.y - dy });
         await sendTouch('touchEnd');
-        await touch.detach();
         assert.equal(await roomEditor.getAttribute('data-cancelled-corner-touches'), 'touchstart touchmove ');
-        assert.ok((await drawing())[3] < beforeDraw[3]);
+        const resized = await drawing();
+        assert.ok(resized[3] < beforeDraw[3]);
         assert.deepEqual(await roomEditor.evaluate(d => [window.scrollY, d.scrollTop]), beforeScroll);
+
+        // An ordinary swipe away from the corner must still scroll the dialog
+        // and must not change any field of the resized rectangle.
+        const board = await sketchPreview.boundingBox();
+        const outside = { x: board.x + 10, y: board.y + 80 };
+        assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, outside), 'room-sketch-preview');
+        const scrollBefore = await roomEditor.evaluate(d => ({ top: d.scrollTop, max: d.scrollHeight - d.clientHeight }));
+        assert.ok(scrollBefore.max > 0);
+        const direction = scrollBefore.top > 0 ? 1 : -1;
+        await sendTouch('touchStart', outside);
+        for (const dy of [15, 30, 60]) await sendTouch('touchMove', { x: outside.x, y: outside.y + direction * dy });
+        await sendTouch('touchEnd');
+        await touch.detach();
+        await page.waitForFunction(({ top, direction }) => {
+          const current = document.getElementById('room-sketch-editor').scrollTop;
+          return direction > 0 ? current < top : current > top;
+        }, { top: scrollBefore.top, direction });
+        assert.deepEqual(await drawing(), resized, 'An ordinary swipe scrolls without changing the draft.');
         await roomEditor.getByRole('button', { name: 'Save rectangle' }).click();
         await roomEditor.waitFor({ state: 'hidden' });
 
