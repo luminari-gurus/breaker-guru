@@ -218,6 +218,39 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await stale.getByText(/Not saved.*another tab/).waitFor();
         await stale.close();
 
+        // Author an empty observation and a linked footprint in the touch-width UI.
+        // A suggested label may move to the fallback, but an explicit claim blocks save.
+        const panelEditTrigger = button('Edit panel positions', page);
+        const panelEdit = page.getByRole('dialog', { name: 'Edit panel positions', exact: true });
+        const panelSave = panelEdit.getByRole('button', { name: 'Save panel positions' });
+        const panelChange = panelEdit.getByRole('combobox', { name: 'Change', exact: true });
+        const panelPlacement = panelEdit.getByRole('combobox', { name: 'Recorded placement' });
+        const panelSlot = panelEdit.getByRole('spinbutton', { name: 'Starting slot' });
+        await panelEditTrigger.tap();
+        await panelChange.selectOption('mark');
+        await panelEdit.getByRole('spinbutton', { name: 'Slot number' }).fill('2');
+        await panelEdit.getByText(/Overlapping labels will remain available below the layout.*Study/).waitFor();
+        await panelSave.tap();
+        await panelEdit.waitFor({ state: 'hidden' });
+        await panelEditTrigger.focus();
+        await page.keyboard.press('Enter');
+        await panelEdit.getByRole('combobox', { name: 'Breaker', exact: true }).selectOption({ label: '2, 4 · Study' });
+        assert.equal(await panelPlacement.inputValue(), 'none');
+        assert.equal(await panelSlot.isVisible(), false);
+        await panelPlacement.selectOption('pair');
+        await panelSlot.fill('2');
+        await panelEdit.getByText('Slot 2 is marked empty. Clear the empty mark first.', { exact: true }).waitFor();
+        assert.equal(await panelSave.isDisabled(), true);
+        await panelSlot.fill('1');
+        await panelEdit.getByText('Record linked slots 1 and 3 for 2, 4 · Study.', { exact: true }).waitFor();
+        await panelSave.tap();
+        await panelEdit.waitFor({ state: 'hidden' });
+        await page.reload();
+        await button('Show panel layout', page).click();
+        const authoredLayout = page.getByRole('region', { name: 'Panel layout', exact: true });
+        await authoredLayout.getByText('Slot 2 · Recorded empty', { exact: true }).waitFor();
+        await authoredLayout.getByRole('button', { name: /^Slot 3 · Linked slots 1 and 3/ }).waitFor();
+
         // Delete breaker unassigns device without deleting it.
         await button('Delete breaker: 10 · Hall', page).click();
         const delBreaker = page.getByRole('dialog', { name: 'Delete breaker?' });
@@ -425,6 +458,30 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         const drawing = async () => Promise.all(['Left', 'Top', 'Width', 'Height'].map(async n =>
           Number(await roomEditor.getByRole('spinbutton', { name: n, exact: true }).inputValue())));
 
+        // Cancellation is distinct from a successful resize; verify both mouse Escape
+        // and native pointer cancellation actually roll back a changed draft.
+        const cornerPoint = async () => {
+          const target = await lowerRight.boundingBox();
+          return { x: target.x + 18, y: target.y + 18 };
+        };
+        const initialDrawing = await drawing();
+        const escapePoint = await cornerPoint();
+        await page.mouse.move(escapePoint.x, escapePoint.y);
+        await page.mouse.down();
+        await page.mouse.move(escapePoint.x - 30, escapePoint.y - 25);
+        assert.ok((await drawing())[2] < initialDrawing[2]);
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        assert.deepEqual(await drawing(), initialDrawing, 'Escape restores the draft without closing it.');
+        const touch = await context.newCDPSession(page);
+        const sendTouch = (type, pt) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: pt ? [pt] : [] });
+        const contact = await cornerPoint();
+        await sendTouch('touchStart', contact);
+        await sendTouch('touchMove', { x: contact.x - 30, y: contact.y - 25 });
+        assert.ok((await drawing())[2] < initialDrawing[2]);
+        await sendTouch('touchCancel');
+        assert.deepEqual(await drawing(), initialDrawing, 'Pointer cancellation restores the draft.');
+
         // Verify native touch gesture cancellation on corner handle + vertical resize without scrolling.
         await roomEditor.evaluate(dialog => {
           dialog.dataset.cancelledCornerTouches = '';
@@ -434,10 +491,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
             }
           }, { once: true, passive: true });
         });
-        const touch = await context.newCDPSession(page);
-        const sendTouch = (type, pt) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: pt ? [pt] : [] });
-        const box = await lowerRight.boundingBox();
-        const startPt = { x: box.x + 18, y: box.y + 18 };
+        const startPt = await cornerPoint();
         const beforeScroll = await roomEditor.evaluate(d => [window.scrollY, d.scrollTop]);
         const beforeDraw = await drawing();
         await sendTouch('touchStart', startPt);
@@ -516,11 +570,14 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         const target = await targetContext.newPage();
         await target.goto(url);
         await target.getByText('0 of 0 devices').waitFor();
-        const [chooser] = await Promise.all([
-          target.waitForEvent('filechooser'),
-          button('Choose backup file', target).click(),
-        ]);
-        await chooser.setFiles({ name: 'breaker-guru-workspace.json', mimeType: 'application/json', buffer: workspaceBytes });
+        const chooseWorkspace = async () => {
+          const [chooser] = await Promise.all([
+            target.waitForEvent('filechooser'),
+            button('Choose backup file', target).click(),
+          ]);
+          await chooser.setFiles({ name: 'breaker-guru-workspace.json', mimeType: 'application/json', buffer: workspaceBytes });
+        };
+        await chooseWorkspace();
         const dialog = target.getByRole('dialog', { name: 'Replace this workspace?' });
         await dialog.getByText('Floor plans: 0 now → 1 after restore').waitFor();
         await dialog.getByText('Room sketches: 0 now → 1 after restore').waitFor();
@@ -542,15 +599,70 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('View assigned room', target).click();
         assert.equal(await target.evaluate(() => document.activeElement.id), 'record-r1');
 
+        // The restore preview must not overwrite a concurrent write or lose images
+        // when IndexedDB denies the actual transaction.
+        const writer = await targetContext.newPage();
+        await writer.goto(url);
+        await chooseWorkspace();
+        await dialog.waitFor();
+        await button('Edit breaker: 2, 4 · Study', writer).click();
+        await writer.getByLabel('Existing panel label (optional)').fill('New local label');
+        await submit(writer);
+        const replaceWorkspace = dialog.getByRole('button', { name: 'Replace workspace' });
+        await replaceWorkspace.click();
+        await dialog.getByText(/Not restored.*changed in another tab/).waitFor();
+        await writer.close();
+        const assertWorkspacePreserved = async () => {
+          await target.getByText('Panel label: New local label').waitFor();
+          await button('West wall pin · Outlet · Verified', target).waitFor();
+          assert.deepEqual(await target.getByRole('img', { name: 'Floor plan for Ground floor' })
+            .evaluate(async img => { await img.decode(); return [img.naturalWidth, img.naturalHeight]; }), [96, 60]);
+        };
+        await target.reload();
+        await assertWorkspacePreserved();
+        await chooseWorkspace();
+        await dialog.waitFor();
+        await target.evaluate(() => {
+          Object.defineProperty(window, 'indexedDB', { get() { throw new Error('Storage denied'); } });
+        });
+        await replaceWorkspace.click();
+        await dialog.getByText(/Not restored.*No changes were applied/).waitFor();
+        await target.reload();
+        await assertWorkspacePreserved();
+
         // Local erase requires typing DELETE and fences out pre-delete empty tab.
-        await button('Delete local workspace', target).click();
+        const openErase = () => button('Delete local workspace', target).click();
         const erase = target.getByRole('dialog', { name: 'Delete local workspace?' });
         const eraseConfirm = erase.getByRole('button', { name: 'Delete workspace permanently' });
-        await erase.getByRole('textbox', { name: 'Type DELETE to confirm' }).fill('delete');
+        const confirmation = erase.getByRole('textbox', { name: 'Type DELETE to confirm' });
+        const pinX = target.getByRole('spinbutton', { name: 'From left (%)' });
+        await button('Move pin: West wall', target).click();
+        await pinX.fill('83');
+        await openErase();
+        await confirmation.fill('delete');
         assert.equal(await eraseConfirm.isDisabled(), true);
-        await erase.getByRole('textbox', { name: 'Type DELETE to confirm' }).fill('DELETE');
+        await target.keyboard.press('Escape');
+        await erase.waitFor({ state: 'hidden' });
+        assert.equal(await pinX.inputValue(), '83');
+        await assertWorkspacePreserved();
+
+        await openErase();
+        await confirmation.fill('DELETE');
+        await target.evaluate(() => {
+          Object.defineProperty(window, 'indexedDB', { get() { throw new Error('Storage denied'); } });
+        });
+        await eraseConfirm.click();
+        await erase.getByText(/Not deleted.*Records and images are unchanged/).waitFor();
+        assert.equal(await pinX.inputValue(), '83');
+        await target.reload();
+        await assertWorkspacePreserved();
+        await button('Move pin: West wall', target).click();
+        await pinX.fill('91');
+        await openErase();
+        await confirmation.fill('DELETE');
         await eraseConfirm.click();
         await erase.waitFor({ state: 'hidden' });
+        assert.equal(await pinX.inputValue(), '');
         await target.reload();
         await target.getByText('0 of 0 devices').waitFor();
         const keys = await target.evaluate(() => new Promise((resolve, reject) => {
@@ -670,6 +782,10 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await preview.getByRole('button', { name: 'Print or save as PDF' }).click();
         await page.emulateMedia({ media: 'print' });
         await paper.getByText('Main panel · Breaker directory').waitFor();
+        assert.equal(await preview.isVisible(), false);
+        assert.equal(await page.locator('main').isVisible(), false);
+        assert.equal(await paper.locator('thead').evaluate(header => getComputedStyle(header).display), 'table-header-group');
+        assert.equal(await paper.locator('tbody tr').first().evaluate(row => getComputedStyle(row).breakInside), 'avoid');
         assert.equal(await paper.getByRole('img').count(), 0);
         assert.doesNotMatch(await paper.innerText(), /PRIVATE-[A-Z-]+|Panel print preview/);
         const pdf = await page.pdf({ format: 'Letter', preferCSSPageSize: true });
@@ -677,6 +793,13 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await page.emulateMedia({ media: 'screen' });
         await page.keyboard.press('Escape');
         await preview.waitFor({ state: 'hidden' });
+
+        await page.waitForFunction(() => document.activeElement.id === 'open-print-preview');
+        await page.emulateMedia({ media: 'print' });
+        await paper.getByText(/No workspace data was printed/).waitFor();
+        assert.equal(await paper.getByRole('table').count(), 0);
+        assert.equal(await page.locator('main').isVisible(), false);
+        await page.emulateMedia({ media: 'screen' });
 
         // Corrupt snapshot refuses load without mutating storage.
         const badContext = await observedContext();
@@ -691,6 +814,168 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         }
       } finally {
         await context.close();
+      }
+    }),
+    // 5. Directory-only backup handoff and transactional guards (independent
+    // from full workspace restore, including the same-revision metadata race).
+    runPhase('directory backup and transactional restore guards', async () => {
+      const sourceContext = await observedContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+      const targetContext = await observedContext({ viewport: { width: 360, height: 640 } });
+      try {
+        const source = await sourceContext.newPage();
+        await seedSnapshot(source, legacy, 1);
+        await button('West wall · Ground floor · Inferred', source).waitFor();
+        await button('Edit device: West wall', source).click();
+        await combobox('Confidence', source).selectOption('verified');
+        await source.getByLabel('Evidence note (optional)').fill('Fictional observation');
+        await submit(source);
+        await button('Add device', source).click();
+        await source.getByLabel('Name', { exact: true }).fill('Lower outlet');
+        await submit(source);
+        const rows = tab => tab.getByRole('region', { name: 'Devices', exact: true }).locator('article');
+        const sourceIds = await rows(source).evaluateAll(items => items.map(row => row.id).sort());
+        const [download] = await Promise.all([
+          source.waitForEvent('download'),
+          button('Download directory backup', source).click(),
+        ]);
+        assert.equal(download.suggestedFilename(), 'breaker-guru-directory.json');
+        const buffer = await readFile(await download.path());
+        const target = await targetContext.newPage();
+        await target.goto(url);
+        await target.getByText('0 of 0 devices').waitFor();
+        const pickFile = (data = buffer) => target.locator('#backup-file')
+          .setInputFiles({ name: 'test-directory.json', mimeType: 'application/json', buffer: data });
+        const preview = target.getByRole('dialog', { name: 'Replace this directory?' });
+        const confirm = preview.getByRole('button', { name: 'Replace directory' });
+
+        await pickFile();
+        await preview.getByText('Devices: 0 now → 2 after restore').waitFor();
+        await target.keyboard.press('Escape');
+        await preview.waitFor({ state: 'hidden' });
+        await target.reload();
+        await target.getByText('0 of 0 devices').waitFor();
+        await pickFile();
+        await preview.getByText('Devices: 0 now → 2 after restore').waitFor();
+        await confirm.click();
+        await preview.waitFor({ state: 'hidden' });
+        await target.reload();
+        await button('West wall · Ground floor · Verified', target).waitFor();
+        await target.getByText('Evidence: Fictional observation').waitFor();
+        assert.deepEqual(await rows(target).evaluateAll(items => items.map(row => row.id).sort()), sourceIds);
+        assert.equal(await rows(target).getByText('Unassigned', { exact: true }).count(), 1);
+
+        await pickFile(Buffer.from('{this is not valid'));
+        await target.getByText(/Nothing was imported.*not valid backup JSON/).waitFor();
+        await pickFile(Buffer.from(JSON.stringify({ ...JSON.parse(buffer), extra: ' '.repeat(1_048_577) })));
+        await target.getByText(/Nothing was imported.*1 MB/).waitFor();
+        await pickFile(Buffer.from(JSON.stringify({ ...JSON.parse(buffer), version: 2 })));
+        await target.getByText(/Nothing was imported.*unsupported/).waitFor();
+
+        // A concurrent change after preview must win over a stale restore.
+        await pickFile();
+        await preview.getByText('Devices: 2 now → 2 after restore').waitFor();
+        const writer = await targetContext.newPage();
+        await writer.goto(url);
+        await button('Edit device: Lower outlet', writer).click();
+        await writer.getByLabel('Name', { exact: true }).fill('Changed by another tab');
+        await submit(writer);
+        await confirm.click();
+        await preview.getByText(/Not restored.*another tab/).waitFor();
+        assert.equal(await confirm.isDisabled(), true);
+        await writer.close();
+        await target.reload();
+        await button('Edit device: Changed by another tab', target).waitFor();
+
+        await pickFile();
+        await preview.getByText('Devices: 2 now → 2 after restore').waitFor();
+        await target.evaluate(() => {
+          Object.defineProperty(window, 'indexedDB', { get() { throw new Error('Storage denied'); } });
+        });
+        await confirm.click();
+        await preview.getByText(/Not restored.*No changes were applied/).waitFor();
+        await target.reload();
+        await button('Edit device: Changed by another tab', target).waitFor();
+
+        // Async file decoding cannot overwrite an editor opened while it waits.
+        await target.evaluate(() => {
+          const read = File.prototype.arrayBuffer;
+          File.prototype.arrayBuffer = function () {
+            return new Promise(resolve => { window.releaseBackupRead = resolve; }).then(() => {
+              File.prototype.arrayBuffer = read;
+              return read.call(this);
+            });
+          };
+        });
+        await pickFile();
+        await target.getByText('Reading the backup file…').waitFor();
+        await button('Edit device: Changed by another tab', target).click();
+        const draft = target.getByRole('dialog', { name: 'Edit device' });
+        await draft.getByLabel('Name', { exact: true }).fill('Unsaved pre-restore draft');
+        await target.evaluate(() => window.releaseBackupRead());
+        await target.getByText(/Nothing was imported.*Finish or cancel the open editor/).waitFor();
+        assert.equal(await preview.isVisible(), false);
+        assert.equal(await draft.getByLabel('Name', { exact: true }).inputValue(), 'Unsaved pre-restore draft');
+        await draft.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await draft.waitFor({ state: 'hidden' });
+
+        // Inject future array metadata after preview, without changing revision:
+        // revision checks alone cannot protect this transaction.
+        await pickFile();
+        await preview.getByText('Devices: 2 now → 2 after restore').waitFor();
+        assert.equal(await confirm.isEnabled(), true);
+        await target.evaluate(() => new Promise((resolve, reject) => {
+          const open = indexedDB.open('breaker-guru');
+          open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction('workspaces', 'readwrite');
+            const store = tx.objectStore('workspaces');
+            const read = store.get('sample');
+            read.onsuccess = () => {
+              read.result.breakers[0].positions.futureLayout = { projection: 'future fields' };
+              store.put(read.result, 'sample');
+            };
+            tx.oncomplete = () => { db.close(); resolve(); };
+            tx.onabort = () => reject(tx.error);
+          };
+          open.onerror = () => reject(open.error);
+        }));
+        await confirm.click();
+        await preview.getByText(/Restore is blocked.*cannot replace/).waitFor();
+        assert.equal(await confirm.isDisabled(), true);
+        await target.reload();
+        await button('Edit device: Changed by another tab', target).waitFor();
+        const [partial] = await Promise.all([
+          target.waitForEvent('download'),
+          button('Download partial directory backup', target).click(),
+        ]);
+        assert.equal(partial.suggestedFilename(), 'breaker-guru-directory-partial.json');
+        const partialText = await readFile(await partial.path(), 'utf8');
+        assert.equal(JSON.parse(partialText).partial, true);
+        assert.doesNotMatch(partialText, /futureLayout|future fields/);
+        await pickFile(Buffer.from(partialText));
+        await preview.getByText(/Restore is blocked.*cannot replace/).waitFor();
+        await preview.getByText(/This is a partial backup/).waitFor();
+        assert.equal(await confirm.isDisabled(), true);
+        await target.reload();
+        await pickFile();
+        await preview.getByText(/Restore is blocked.*cannot replace/).waitFor();
+        assert.equal(await confirm.isDisabled(), true);
+        await target.reload();
+        const stillStored = await target.evaluate(() => new Promise((resolve, reject) => {
+          const open = indexedDB.open('breaker-guru');
+          open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction('workspaces');
+            const read = tx.objectStore('workspaces').get('sample');
+            tx.oncomplete = () => { db.close(); resolve(read.result.breakers[0].positions.futureLayout); };
+            tx.onabort = () => reject(tx.error);
+          };
+          open.onerror = () => reject(open.error);
+        }));
+        assert.deepEqual(stillStored, { projection: 'future fields' });
+      } finally {
+        await sourceContext.close();
+        await targetContext.close();
       }
     }),
   ]);
