@@ -335,7 +335,10 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #switch-editor { max-height: calc(100% - 2rem); overflow: auto; }
 #switch-explanation, #switch-targets, #switch-error { margin-top: .7rem; }
 #switch-targets legend { font-weight: 650; }
-#switch-target-list .pick { overflow-wrap: anywhere; }
+#switch-editor [hidden] { display: none; }
+#switch-target-list .pick { overflow-wrap: anywhere; margin-top: .25rem; }
+#switch-target-list fieldset { margin-top: .9rem; }
+#switch-target-list legend { font-size: .9rem; overflow-wrap: anywhere; }
 #switch-error { color: #a12c16; font-weight: 600; }
 
 #panel-print-preview { width: min(55rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); overflow: auto; }

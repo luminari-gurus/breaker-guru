@@ -10,6 +10,15 @@ export const byBreakerPosition = (a: Breaker, b: Breaker) =>
 export const breakerName = (breaker: Breaker) => orderedPositions(breaker).join(', ') + ' · ' + breaker.name;
 const confidenceOrder = { verified: 0, inferred: 1, unassigned: 2 };
 
+/** Matches text containing every whitespace-separated term, in any order and case. */
+export function textMatcher(search: string) {
+  const terms = search.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  return (value: string) => {
+    const haystack = value.toLowerCase();
+    return terms.every(term => haystack.includes(term));
+  };
+}
+
 export type Sort = 'name' | 'room' | 'slot' | 'kind' | 'confidence';
 export type Filters = { text: string; floor: string; room: string; kind: string; circuit: string; confidence: string; sort: Sort };
 
@@ -29,18 +38,18 @@ export function query(directory: Directory, filters: Filters): Point[] {
     const breaker = locate(point);
     return breaker ? orderedPositions(breaker)[0] : undefined;
   };
-  const terms = filters.text.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const matches = textMatcher(filters.text);
   return directory.points.filter(point => {
     const breaker = locate(point);
     const confidence = confidenceOf(point);
     const haystack = [point.name, point.kind, roomName(point), floors.get(point.floorId),
-      breaker && breakerName(breaker), breaker?.panelLabel, confidence].join(' ').toLowerCase();
+      breaker && breakerName(breaker), breaker?.panelLabel, confidence].join(' ');
     return (!filters.floor || point.floorId === filters.floor) &&
       (!filters.room || (point.roomId ?? 'none') === filters.room) &&
       (!filters.kind || point.kind === filters.kind) &&
       (!filters.circuit || (point.assignment?.breakerId ?? 'none') === filters.circuit) &&
       (!filters.confidence || confidence === filters.confidence) &&
-      terms.every(term => haystack.includes(term));
+      matches(haystack);
   }).sort((a, b) => {
     let order = 0;
     switch (filters.sort) {
