@@ -2,7 +2,7 @@ import { panelRoomChoices } from './panel-config.js';
 import { setupPanelSettings } from './panel-config-ui.js';
 import { setupPanelEditor } from './panel-edit-ui.js';
 import { setupPanelPrint } from './print-ui.js';
-import { renderPanelLayout } from './panel-layout-ui.js';
+import { focusPanelSlot, renderPanelLayout } from './panel-layout-ui.js';
 import { setupSwitchEditor } from './switch-ui.js';
 import { setupVerify } from './verify-ui.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch } from './switches.js';
@@ -101,6 +101,8 @@ let spotlightPin: string | null = null;
 // Verifying removes the button that opened the dialog, so focus returns to its container.
 let verifiedFocus: 'card' | 'detail' = 'card';
 let editing: { type: Edit['type']; id?: string };
+// The layout slot a new breaker is being added from, so focus can return to it.
+let addingAtSlot: number | null = null;
 // Where the last new device was saved. Kept in memory only, so a reload forgets it.
 let lastLocation: { floorId: string; roomId: string } | null = null;
 
@@ -160,6 +162,7 @@ function syncAssignment() {
 
 function edit(type: Edit['type'], id?: string, initialFloor?: string) {
   editing = { type, id };
+  addingAtSlot = null;
   form.reset();
   error.textContent = editorStatus.textContent = '';
   submitAnother.hidden = type !== 'point' || Boolean(id);
@@ -471,14 +474,20 @@ function renderBreakers() {
     breakers.append(card);
   }
   if (!breakers.childElementCount) breakers.append(emptyNote('Add a breaker to start the panel directory.'));
-  if (!layoutView.hidden) renderPanelLayout(layoutView, directory, active?.id, selectCircuit);
+  renderLayout();
+}
+
+function renderLayout() {
+  if (layoutView.hidden) return;
+  renderPanelLayout(layoutView, directory, resolveSelection(directory, activeRecord).breaker?.id, selectCircuit,
+    request => panelPositions.open(request));
 }
 
 layoutToggle.onclick = () => {
   layoutView.hidden = !layoutView.hidden;
   layoutToggle.setAttribute('aria-expanded', String(!layoutView.hidden));
   layoutToggle.textContent = layoutView.hidden ? 'Show panel layout' : 'Hide panel layout';
-  if (!layoutView.hidden) renderPanelLayout(layoutView, directory, resolveSelection(directory, activeRecord).breaker?.id, selectCircuit);
+  renderLayout();
 };
 
 function confidenceLabel(value: Confidence | 'unassigned') {
@@ -991,6 +1000,7 @@ form.onsubmit = async event => {
     nameInput.focus();
     return;
   }
+  if (addingAtSlot !== null) focusPanelSlot(layoutView, addingAtSlot);
   if (id && !focusRecord(id)) element('#add-' + type).focus();
 };
 
@@ -1000,13 +1010,19 @@ const enablePanelSettings = setupPanelSettings(() => directory, next => {
   render();
   status.textContent = 'Main panel settings saved in this browser.';
 });
-const enablePanelEditor = setupPanelEditor(
+const panelPositions = setupPanelEditor(
   () => directory,
   () => resolveSelection(directory, activeRecord).breaker?.id,
   next => {
     directory = next;
     render();
     status.textContent = 'Panel positions saved in this browser.';
+  },
+  slot => focusPanelSlot(layoutView, slot),
+  slot => {
+    edit('breaker');
+    positions.value = String(slot);
+    addingAtSlot = slot;
   },
 );
 
@@ -1075,7 +1091,7 @@ try {
   status.textContent = '';
   for (const control of [...editButtons, filters, layoutToggle]) control.disabled = false;
   enablePanelPrint();
-  enablePanelEditor();
+  panelPositions.enable();
   enablePanelSettings();
 } catch {
   status.className = 'failure';

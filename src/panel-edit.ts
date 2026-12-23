@@ -1,4 +1,4 @@
-import { validate, type Directory } from './model.js';
+import { validate, type Breaker, type Directory } from './model.js';
 import { panelLayout } from './panel-layout.js';
 import { panelSlotLimit, validPhysicalSlots, type PhysicalSlots } from './panel-positions.js';
 import { indexedArrayOnly } from './record-shape.js';
@@ -6,6 +6,24 @@ import { indexedArrayOnly } from './record-shape.js';
 export type PanelEdit =
   | { kind: 'breaker'; breakerId: string; slots: PhysicalSlots | null }
   | { kind: 'empty'; slot: number; marked: boolean };
+
+/** Whole-number labels as slots, in order, or null when any label is not one. */
+function labelSlots(breaker: Breaker) {
+  return breaker.positions.every(label => /^[0-9]+$/.test(label))
+    ? [...new Set(breaker.positions.map(Number))].sort((a, b) => a - b) : null;
+}
+
+/** Whether the entered labels name exactly the recorded slots. */
+export const labelsMatchSlots = (breaker: Breaker) =>
+  labelSlots(breaker)?.join(',') === (breaker.physicalSlots ?? []).join(',');
+
+/** A starting point for recording a breaker at a slot. The user still reviews and saves it. */
+export function proposedSlots(breaker: Breaker, slot: number, limit: number): PhysicalSlots {
+  const labels = labelSlots(breaker);
+  if (labels?.length === 2 && labels.includes(slot) && validPhysicalSlots(labels, limit)) return labels;
+  const moved = [slot, slot + 2];
+  return breaker.physicalSlots?.length === 2 && validPhysicalSlots(moved, limit) ? moved : [slot];
+}
 
 export function previewPanelEdit(directory: Directory, edit: PanelEdit) {
   const noChange = { next: null, displaced: [] };

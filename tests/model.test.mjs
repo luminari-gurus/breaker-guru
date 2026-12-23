@@ -9,7 +9,7 @@ import { panelPrintProjection } from '../dist/panel-print.js';
 import { editSketchRoom } from '../dist/sketch-edit.js';
 import { artboardHeight, artboardWidth, blankSketch, newSketchRoomLabel, resizeRoomCorner, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
 import { panelLayout } from '../dist/panel-layout.js';
-import { previewPanelEdit } from '../dist/panel-edit.js';
+import { labelsMatchSlots, previewPanelEdit, proposedSlots } from '../dist/panel-edit.js';
 import { applyPanelSettings, panelRoomChoices } from '../dist/panel-config.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
 import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, replacementFromWorkspace } from '../dist/workspace-backup.js';
@@ -1407,4 +1407,21 @@ test('stale tracking ignores revisions the tab already holds', () => {
   assert.equal(tab.isStale(), false, 'a late notice is not newer');
   tab.notice('d');
   assert.equal(tab.isStale(), true);
+});
+
+test('slot proposals follow labels and existing pairs without leaving the panel', () => {
+  const breaker = (positions, physicalSlots) => ({ positions, ...(physicalSlots ? { physicalSlots } : {}) });
+  assert.deepEqual(proposedSlots(breaker(['4', '2']), 4, 42), [2, 4]);
+  assert.deepEqual(proposedSlots(breaker(['02', '04']), 2, 42), [2, 4]);
+  // Labels that name other slots, are not adjacent, or are not numbers propose only the chosen slot.
+  assert.deepEqual(proposedSlots(breaker(['2', '4']), 7, 42), [7]);
+  assert.deepEqual(proposedSlots(breaker(['2', '3']), 2, 42), [2]);
+  assert.deepEqual(proposedSlots(breaker(['2', 'A']), 2, 42), [2]);
+  // A recorded pair stays a pair when moved, unless it would run past the panel.
+  assert.deepEqual(proposedSlots(breaker(['A'], [1, 3]), 8, 12), [8, 10]);
+  assert.deepEqual(proposedSlots(breaker(['A'], [1, 3]), 11, 12), [11]);
+
+  assert.equal(labelsMatchSlots(breaker(['4', '02'], [2, 4])), true);
+  assert.equal(labelsMatchSlots(breaker(['2', '4'], [1, 3])), false);
+  assert.equal(labelsMatchSlots(breaker(['A'], [1])), false);
 });

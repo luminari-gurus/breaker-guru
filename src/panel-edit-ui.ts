@@ -1,5 +1,6 @@
 import type { Directory } from './model.js';
-import { previewPanelEdit, type PanelEdit } from './panel-edit.js';
+import { previewPanelEdit, proposedSlots, type PanelEdit } from './panel-edit.js';
+import type { SlotRequest } from './panel-layout-ui.js';
 import { panelSlotLimit } from './panel-positions.js';
 import { breakerName, byBreakerPosition } from './query.js';
 import { save, StaleEdit } from './storage.js';
@@ -7,7 +8,7 @@ import { save, StaleEdit } from './storage.js';
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export function setupPanelEditor(current: () => Directory, selectedBreaker: () => string | undefined,
-  committed: (next: Directory) => void) {
+  committed: (next: Directory) => void, focusSlot: (slot: number) => boolean, addBreakerAt: (slot: number) => void) {
   const trigger = get<HTMLButtonElement>('edit-panel-positions');
   const dialog = get<HTMLDialogElement>('panel-position-editor');
   const form = dialog.querySelector('form')!;
@@ -25,12 +26,17 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
   const error = get('panel-position-error');
   const cancel = get<HTMLButtonElement>('panel-position-cancel');
   const confirm = get<HTMLButtonElement>('panel-position-save');
+  const addBreaker = get<HTMLButtonElement>('panel-position-add');
   let before: Directory;
+  // The slot the editor was opened from, if any.
+  let target: number | null = null;
   let saving = false;
   let stale = false;
 
   const setBreakerFields = () => {
-    const slots = before.breakers.find(item => item.id === breaker.value)?.physicalSlots;
+    const chosen = before.breakers.find(item => item.id === breaker.value);
+    const slots = target === null ? chosen?.physicalSlots
+      : chosen ? proposedSlots(chosen, target, panelSlotLimit(before)) : [target];
     placement.value = slots?.length === 2 ? 'pair' : slots ? 'single' : 'none';
     start.value = slots ? String(slots[0]) : '';
   };
@@ -41,6 +47,7 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
     emptyField.hidden = editingBreaker;
     const hasStart = editingBreaker && placement.value !== 'none';
     startField.hidden = !hasStart;
+    addBreaker.hidden = target === null || !editingBreaker || Boolean(breaker.value);
     const limit = panelSlotLimit(before);
     placement.querySelector<HTMLOptionElement>('option[value="pair"]')!.disabled = limit < 3;
     start.max = String(placement.value === 'pair' ? limit - 2 : limit);
@@ -100,18 +107,28 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
     }
   }
 
-  trigger.onclick = () => {
+  function open(request?: SlotRequest) {
     if (dialog.open || saving) return;
     before = current();
     form.reset();
     stale = false;
     breaker.replaceChildren(new Option('Choose a breaker', ''), ...[...before.breakers].sort(byBreakerPosition)
       .map(item => new Option(breakerName(item), item.id)));
-    breaker.value = selectedBreaker() ?? '';
+    target = request?.slot ?? null;
+    change.value = request?.change ?? 'breaker';
+    empty.value = target === null ? '' : String(target);
+    addBreaker.textContent = 'Add a new breaker at slot ' + target + '…';
+    breaker.value = (request ? request.breakerId : selectedBreaker()) ?? '';
     setBreakerFields();
     updatePreview();
     dialog.showModal();
     dialog.scrollTop = 0;
+  }
+  trigger.onclick = () => open();
+  addBreaker.onclick = () => {
+    if (target === null || saving) return;
+    dialog.close();
+    addBreakerAt(target);
   };
   breaker.onchange = () => { setBreakerFields(); updatePreview(); };
   change.onchange = () => updatePreview();
@@ -120,7 +137,7 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
   empty.oninput = () => updatePreview();
   cancel.onclick = () => dialog.close();
   dialog.oncancel = event => { if (saving) event.preventDefault(); };
-  dialog.onclose = () => { if (!dialog.open) trigger.focus(); };
+  dialog.onclose = () => { if (!dialog.open && (target === null || !focusSlot(target))) trigger.focus(); };
   form.onsubmit = async event => {
     event.preventDefault();
     if (saving || confirm.disabled) return;
@@ -143,5 +160,5 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
     dialog.close();
     committed(next);
   };
-  return () => { trigger.disabled = false; };
+  return { open, enable() { trigger.disabled = false; } };
 }

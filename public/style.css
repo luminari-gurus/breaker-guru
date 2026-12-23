@@ -231,6 +231,23 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   padding: .3rem;
   font-size: .9rem;
 }
+.layout-slot {
+  display: block;
+  width: 100%;
+  padding: .5rem;
+  border: 1px dashed #8ba5b8;
+  background: transparent;
+  color: #476078;
+  text-align: left;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.layout-slot:hover { background: #eef9fa; }
+.layout-slot > * { display: block; }
+.layout-slot strong { color: #005e77; }
+.layout-table td .link { padding: .3rem .5rem; font-size: .88rem; }
+.layout-table td[rowspan] { height: 1px; /* Lets the button fill the linked rows. */ }
+.layout-table td[rowspan] .layout-circuit { height: 100%; }
 .layout-circuit { display: block; width: 100%; text-align: left; padding: .5rem; overflow-wrap: anywhere; }
 .layout-circuit > * { display: block; }
 .layout-circuit[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #14747e; background: #effbfd; }
