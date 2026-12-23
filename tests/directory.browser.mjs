@@ -66,6 +66,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
 
   const button = (name, tab) => tab.getByRole('button', { name, exact: true });
   const combobox = (name, tab) => tab.getByRole('combobox', { name, exact: true });
+  const filterSummary = tab => tab.locator('#filter-summary');
   const submit = async tab => {
     await button('Save', tab).click();
     await tab.getByRole('dialog').waitFor({ state: 'hidden' });
@@ -240,6 +241,16 @@ test('local directory browser flows pass in parallel with zero unexpected networ
 
         // Link switch to Hall light and West wall, independent of breaker links.
         await button('View details: Entry switch', page).click();
+        // Details open right after their card, clear of the sticky bar, and close back to it.
+        const cardBeforeDetail = () => page.evaluate(() =>
+          document.querySelector('#device-detail').previousElementSibling?.querySelector('h3')?.textContent);
+        assert.equal(await cardBeforeDetail(), 'Entry switch');
+        assert.ok(await page.evaluate(() => document.querySelector('#device-detail').getBoundingClientRect().top >=
+          document.querySelector('.sticky-top').getBoundingClientRect().bottom));
+        await button('Close details', page).click();
+        assert.equal(await page.locator('#device-detail').isVisible(), false);
+        assert.equal(await page.evaluate(() => document.activeElement.querySelector('h3').textContent), 'Entry switch');
+        await button('View details: Entry switch', page).click();
         await button('Manage switch controls', page).click();
         const swDialog = page.getByRole('dialog', { name: 'Switch controls: Entry switch' });
         await swDialog.getByRole('combobox', { name: 'Wiring role (optional)' }).selectOption('3-way');
@@ -308,14 +319,22 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Mark verified: Walk one', page).tap();
         await verifyDialog.getByText('Walk one · Upstairs · Landing → Breaker 10 · Hall', { exact: true }).waitFor();
         await button('Cancel', page).click();
+        // Filters start collapsed; the summary counts the ones that are narrowing the list.
+        assert.equal(await combobox('Filter by confidence', page).isVisible(), false);
+        assert.equal(await button('Clear filters', page).isVisible(), false);
+        await filterSummary(page).tap();
         await combobox('Filter by confidence', page).selectOption('inferred');
+        await page.getByText('Filters and sorting · 1 active', { exact: true }).waitFor();
         await button('Mark verified: Walk one', page).click();
         await verifyDialog.getByLabel('Evidence note (optional)').fill('Fictional walk check');
         await button('Mark verified', page).tap();
         await verifyDialog.waitFor({ state: 'hidden' });
         // The filter now hides the device, so focus lands on the filter.
         assert.equal(await page.evaluate(() => document.activeElement.id), 'filter-confidence');
-        await combobox('Filter by confidence', page).selectOption('');
+        await button('Clear filters', page).tap();
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'search');
+        assert.equal(await button('Clear filters', page).isVisible(), false);
+        await page.getByText('Filters and sorting', { exact: true }).waitFor();
         await devices.getByText('Evidence: Fictional walk check', { exact: true }).waitFor();
         assert.equal(await button('Mark verified: Walk one', page).count(), 0);
         for (const [name, state] of [['Walk one', 'Verified'], ['Walk two', 'Unassigned']]) {
@@ -342,8 +361,10 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await page.getByLabel('Name', { exact: true }).fill('Lower outlet');
         await submit(page);
         const check = name => page.getByRole('checkbox', { name: new RegExp('Select ' + name + ' on') });
+        assert.equal(await button('Review bulk assignment', page).isVisible(), false);
         await check('West wall').focus();
         await page.keyboard.press('Space');
+        assert.equal(await button('Review bulk assignment', page).isVisible(), true);
         await check('Hall light').check();
         await check('Lower outlet').check();
         await button('Review bulk assignment', page).click();
@@ -388,6 +409,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await assign.focus();
         await page.keyboard.press('Enter');
         await bulk.waitFor({ state: 'hidden' });
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'filter-summary');
         await page.reload();
         await button('Hall light · Upstairs · Inferred', page).waitFor();
         await button('Lower outlet · Ground floor · Inferred', page).waitFor();
@@ -1218,6 +1240,34 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.notEqual(await wheelPage(), pageTop, 'The page scrolls again once the modal closes.');
 
         // Long linked-device lists stay collapsed, and an opened one survives a re-render.
+        // From deep in the list, the bulk bar stays reachable without covering the focused control,
+        // and clearing the selection keeps the reader's place.
+        const deepBox = page.getByRole('checkbox', { name: /^Select Fixture 40 on/ });
+        const barTop = () => page.locator('#points').evaluate(points => points.getBoundingClientRect().top);
+        const listTop = await barTop();
+        const scrolled = await page.evaluate(() => window.scrollY);
+        await page.getByRole('checkbox', { name: /^Select Fixture 00 on/ }).evaluate(box => box.click());
+        assert.equal(await barTop() + await page.evaluate(() => window.scrollY), listTop + scrolled,
+          'Selecting a device does not move the list.');
+        await deepBox.check();
+        await page.evaluate(() => { document.activeElement.blur(); window.scrollBy(0, 1500); });
+        await page.getByRole('button', { name: 'View details: Fixture 40', exact: true }).focus();
+        assert.ok(await page.evaluate(() => document.activeElement.getBoundingClientRect().top >=
+          document.querySelector('#bulk-actions').getBoundingClientRect().bottom), 'Focus stays clear of the bulk bar.');
+        const place = await page.evaluate(() => window.scrollY);
+        await page.locator('#review-bulk').focus();
+        await page.keyboard.press('Tab');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'clear-selection');
+        assert.equal(await page.evaluate(() => window.scrollY), place, 'Focusing the stuck bar keeps the scroll position.');
+        // A locator click would first scroll the sticky bar toward its place in the page.
+        const clearBox = await button('Clear selection', page).boundingBox();
+        await page.mouse.click(clearBox.x + clearBox.width / 2, clearBox.y + clearBox.height / 2);
+        assert.equal(await page.evaluate(() => window.scrollY), place, 'Clearing keeps the scroll position.');
+        assert.ok(await page.evaluate(() => {
+          const card = document.activeElement.getBoundingClientRect();
+          return document.activeElement.localName === 'article' && card.bottom > 0 && card.top < innerHeight;
+        }), 'Clearing focuses a card that is on screen.');
+
         const longCard = page.locator('#record-b-large');
         const longLink = button('Fixture 01 · Second floor · Inferred', longCard);
         assert.equal(await longLink.isVisible(), false);

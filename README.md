@@ -41,12 +41,14 @@ When recording several devices in one room, use **Save & add another**; new
 devices start on the last-used floor and room until you reload or filter by
 another floor.
 Follow links in either direction and use the search and filters on
-the device directory. A new or different breaker link starts as inferred.
+the device directory. **Filters and sorting** expands the filters and shows how
+many are active. A device's details open directly below its card. A new or
+different breaker link starts as inferred.
 Once you have confirmed a link, select **Mark verified…** on that device and
 add an optional evidence note. Devices are verified one at a time.
 
-For several devices at once, filter by **Unassigned** confidence, select
-the devices, then choose **Review bulk assignment**. The preview includes
+For several devices at once, filter by **Unassigned** confidence, choose
+**Select** on each device, then choose **Review bulk assignment**. The preview includes
 selected devices hidden by filters and stops if any device is already
 assigned. The **Delete breaker** preview shows which devices will become
 unassigned; deleting a breaker never deletes those devices. Devices,

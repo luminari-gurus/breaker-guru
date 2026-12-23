@@ -44,6 +44,11 @@ const submit = element<HTMLButtonElement>('#save');
 const submitAnother = element<HTMLButtonElement>('#save-another');
 const editorStatus = element('#editor-status');
 const filters = element<HTMLFieldSetElement>('#filters');
+const filterOptions = element<HTMLDetailsElement>('#filter-options');
+const filterSummary = element('#filter-summary');
+const clearFilters = element<HTMLButtonElement>('#clear-filters');
+const stickyTop = element('.sticky-top');
+const bulkActions = element('#bulk-actions');
 const layoutToggle = element<HTMLButtonElement>('#panel-layout-toggle');
 const layoutView = element('#panel-layout');
 const search = element<HTMLInputElement>('#search');
@@ -239,6 +244,13 @@ function activeFilters(): Filters {
   };
 }
 
+/** Filters that narrow the list, not the search text or the sort order. */
+const activeFilterCount = () =>
+  [filterFloor, filterRoom, filterKind, filterCircuit, filterConfidence].filter(select => select.value).length;
+
+// The filter fields cannot take focus while they are collapsed.
+const focusFilters = () => (filterOptions.open ? filterConfidence : filterSummary).focus();
+
 function selectRecord(selection: Selection) {
   activeRecord = selection;
   // Activating the explicitly revealed pin (including to edit it) should
@@ -314,6 +326,14 @@ function locationName(point: Directory['points'][number]) {
     directory.rooms.find(room => room.id === point.roomId)?.name].filter(Boolean).join(' · ');
 }
 
+/** Keeps the details beside the card they describe, or above the list when filters hide that card. */
+function placeDetails(content: HTMLElement) {
+  const { point } = resolveSelection(directory, activeRecord);
+  const card = point && document.getElementById('record-' + point.id);
+  if (card) card.after(content);
+  else element('#points').before(content);
+}
+
 function renderDetails() {
   const { point } = resolveSelection(directory, activeRecord);
   const detail = element('#device-detail');
@@ -347,6 +367,10 @@ function renderDetails() {
     actions.append(button('Delete selected device', 'secondary', () => reviewDeviceDelete(point.id)));
   }
   if (point.placement) actions.append(button('Show selected device on map', 'secondary', () => showOnMap(point.id)));
+  actions.append(button('Close details', 'secondary', () => {
+    selectRecord(null);
+    if (!focusRecord(point.id)) search.focus();
+  }));
   content.append(actions);
 }
 
@@ -463,11 +487,16 @@ function confidenceLabel(value: Confidence | 'unassigned') {
 
 function renderPoints() {
   const points = element('#points');
+  const detail = element('#device-detail');
+  // Move the details out first so that replacing the rows does not discard them.
+  points.before(detail);
   points.replaceChildren();
   const rows = query(directory, activeFilters());
   const { point: active } = resolveSelection(directory, activeRecord);
   element('#device-count').textContent = rows.length + ' of ' + directory.points.length + ' devices';
-  syncSelection(rows.map(item => item.id));
+  const filterCount = activeFilterCount();
+  filterSummary.textContent = 'Filters and sorting' + (filterCount ? ' · ' + filterCount + ' active' : '');
+  clearFilters.hidden = !filterCount && !search.value.trim();
   if (!rows.length) points.append(emptyNote(directory.points.length ? 'No devices match these filters.' : 'No devices recorded.'));
   for (const item of rows) {
     const card = row('point', item.id, item.name, item.kind === 'Switch'
@@ -520,19 +549,30 @@ function renderPoints() {
     card.append(actions);
     points.append(card);
   }
+  placeDetails(detail);
+  // Measures the page, so it must follow the rows: an empty list would clamp the scroll position.
+  syncSelection(rows.map(item => item.id));
+}
+
+/** Scroll offsets follow the real height of the bars that cover the top of the page. */
+function syncStickyHeights() {
+  const { style } = document.documentElement;
+  style.setProperty('--sticky-height', stickyTop.offsetHeight + 'px');
+  style.setProperty('--bulk-height', (selected.size ? bulkActions.offsetHeight : 0) + 'px');
 }
 
 function syncSelection(visibleIds: readonly string[]) {
   const visible = new Set(visibleIds);
   const hidden = [...selected].filter(id => !visible.has(id)).length;
   element('#selection-count').textContent = selected.size
-    ? selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by filters' : '')
+    ? selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by filters' : '') +
+      (directory.breakers.length ? '' : ' · Add a breaker before assigning them')
     : 'No devices selected';
+  bulkActions.classList.toggle('active', selected.size > 0);
+  bulkActions.hidden = !directory.points.length;
+  syncStickyHeights();
   reviewBulk.disabled = !selected.size || !directory.breakers.length;
   clearSelection.disabled = !selected.size;
-  element('#bulk-help').textContent = directory.breakers.length
-    ? 'Filter by unassigned confidence, then select the devices to link.'
-    : 'Add a breaker before assigning selected devices.';
 }
 
 function locationFor(point: Directory['points'][number]) {
@@ -726,7 +766,17 @@ reviewBulk.onclick = () => {
   reviewOperation();
   openOperation();
 };
-clearSelection.onclick = () => { selected.clear(); renderPoints(); filterConfidence.focus(); };
+clearSelection.onclick = () => {
+  // The bar works from anywhere in the list, so stay at the first card below it.
+  // Clearing makes it stop sticking, so measure first.
+  const edge = bulkActions.getBoundingClientRect().bottom;
+  selected.clear();
+  renderPoints();
+  const card = Array.from(element('#points').querySelectorAll<HTMLElement>('article'))
+    .find(item => item.getBoundingClientRect().bottom > edge);
+  if (card) card.focus({ preventScroll: true });
+  else focusFilters();
+};
 destination.onchange = reviewOperation;
 stop.onclick = () => operation.close();
 operation.oncancel = event => { if (operating) event.preventDefault(); };
@@ -814,12 +864,15 @@ operationForm.onsubmit = async event => {
               : 'Breaker deleted. Its former devices are still in the directory.';
   status.textContent = message;
   if (command.type === 'remove-plan') element('#plan-status').textContent = message;
-  const focusTarget = command.type === 'bulk' ? '#filter-confidence'
-    : command.type === 'delete-switch' || command.type === 'delete-device' ? '#add-point'
-      : command.type === 'delete-room' ? '#add-room'
-        : command.type === 'delete-floor' ? '#add-floor'
-          : command.type === 'remove-plan' ? '#choose-plan'
-            : '#add-breaker';
+  if (command.type === 'bulk') {
+    focusFilters();
+    return;
+  }
+  const focusTarget = command.type === 'delete-switch' || command.type === 'delete-device' ? '#add-point'
+    : command.type === 'delete-room' ? '#add-room'
+      : command.type === 'delete-floor' ? '#add-floor'
+        : command.type === 'remove-plan' ? '#choose-plan'
+          : '#add-breaker';
   element(focusTarget).focus();
 };
 
@@ -853,6 +906,10 @@ function syncStaleBanner() {
     ? 'Workspace updated in another tab. Reload before editing; unsaved entries here will be lost.'
     : '';
 }
+// Both bars change height as they wrap or show the banner.
+const stickyObserver = new ResizeObserver(syncStickyHeights);
+stickyObserver.observe(stickyTop);
+stickyObserver.observe(bulkActions);
 element('#reload-latest').onclick = () => location.reload();
 onRevision(revision => {
   revisions.notice(revision);
@@ -881,7 +938,8 @@ for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filter
     renderFilteredViews();
   };
 }
-element('#clear-filters').onclick = () => { resetFilters(); renderFilteredViews(); };
+// The button hides once nothing is filtered, so focus moves to the search field.
+clearFilters.onclick = () => { resetFilters(); renderFilteredViews(); search.focus(); };
 
 form.onsubmit = async event => {
   event.preventDefault();
@@ -968,7 +1026,7 @@ const openVerify = setupVerify(() => directory, (next, id) => {
   status.textContent = 'Device marked verified. Saved in this browser.';
   if (verifiedFocus === 'detail') element('#device-detail').focus();
   // A confidence filter can hide the device as soon as it is verified.
-  else if (!focusRecord(id)) filterConfidence.focus();
+  else if (!focusRecord(id)) focusFilters();
 });
 
 const syncBackup = setupBackup(() => directory, next => {
