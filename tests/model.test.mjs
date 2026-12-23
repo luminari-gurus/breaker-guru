@@ -1443,15 +1443,15 @@ test('slot proposals follow labels and existing pairs without claiming taken slo
 test('dragging a room snaps moved edges only and stays on the artboard', () => {
   const room = { x: 110, y: 130, width: 301, height: 200 };
   assert.deepEqual(moveRoom(room, 33, -10), { ...room, x: 143, y: 120 });
-  assert.deepEqual(moveRoom(room, 33, -10, true), { ...room, x: 150, y: 125 });
-  // An axis that did not move keeps its exact value.
-  assert.deepEqual(moveRoom(room, 33, 0, true), { ...room, x: 150 });
+  assert.deepEqual(moveRoom(room, 33, -20, true), { ...room, x: 150, y: 100 });
+  // Slight drift on the other axis keeps its exact value.
+  assert.deepEqual(moveRoom(room, 33, 4, true), { ...room, x: 150 });
   assert.deepEqual(moveRoom(room, 0, 0, true), room);
   assert.deepEqual(moveRoom(room, 5000, 5000, true), { ...room, x: 699, y: 550 });
   assert.deepEqual(moveRoom(room, -5000, -5000, true), { ...room, x: 0, y: 0 });
   assert.deepEqual(moveRoom(room, NaN, 1, true), room);
 
-  assert.deepEqual(resizeRoomCorner(room, 'bottom-right', 20, 0, true), { ...room, width: 315 });
+  assert.deepEqual(resizeRoomCorner(room, 'bottom-right', 20, -4, true), { ...room, width: 315 });
   assert.deepEqual(resizeRoomCorner(room, 'top-left', 0, 0, true), room);
   assert.deepEqual(resizeRoomCorner(room, 'bottom-right', 5000, -5000, true), { ...room, width: 890, height: 40 });
 });

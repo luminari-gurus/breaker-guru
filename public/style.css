@@ -329,7 +329,34 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   #sketch-room-geometry { display: grid; grid-template-columns: 15rem minmax(0, 1fr); grid-template-rows: repeat(4, auto) 1fr; column-gap: 1rem; }
   #room-sketch-preview { grid-column: 2; grid-row: 1 / -1; align-self: start; margin-top: 1.5rem; }
 }
-#room-sketch-draft { background: #acdaeb; outline: 2px dashed #246484; pointer-events: auto; touch-action: none; cursor: move; -webkit-user-select: none; user-select: none; }
+#room-sketch-draft { background: #acdaeb; outline: 2px dashed #246484; pointer-events: auto; cursor: move; -webkit-user-select: none; user-select: none; }
+/* Touch needs its own grip, because a swipe over the room scrolls the dialog. */
+[data-room-move] { display: none; }
+@media (any-pointer: coarse) {
+  [data-room-move] {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+    pointer-events: auto;
+    touch-action: none;
+    cursor: move;
+  }
+  [data-room-move]::before {
+    content: "✥";
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border: 2px solid white;
+    border-radius: 50%;
+    background: #0b5275;
+    color: white;
+    line-height: 1;
+  }
+}
 .sketch-preview-pin {
   position: absolute;
   width: 12px;

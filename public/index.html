@@ -301,11 +301,12 @@
               <label>Width <input id="sketch-room-width" type="number" min="40" step="1" inputmode="numeric"></label>
               <label>Height <input id="sketch-room-height" type="number" min="40" step="1" inputmode="numeric"></label>
             </div>
-            <p>Drag the room to move it, or a corner to resize it. You can also tap elsewhere on the grid or enter exact values. Dots mark device pins, which stay in place. Save to apply any changes.</p>
+            <p>Drag the room to move it, or a corner to resize it. On a touchscreen, drag the round grip in the middle. You can also tap elsewhere on the grid or enter exact values. Dots mark device pins, which stay in place. Save to apply any changes.</p>
             <label class="pick"><input id="sketch-room-snap" type="checkbox" checked> Snap to the grid while dragging</label>
             <div id="room-sketch-preview" aria-hidden="true">
               <div id="room-sketch-draft" class="sketch-room" hidden></div>
               <div id="room-sketch-handles" hidden>
+                <span data-room-move></span>
                 <span data-room-corner="top-left"></span>
                 <span data-room-corner="top-right"></span>
                 <span data-room-corner="bottom-left"></span>

@@ -30,6 +30,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     corner, handle: handles.querySelector<HTMLElement>('[data-room-corner="' + corner + '"]')!,
   }));
   const snap = get<HTMLInputElement>('sketch-room-snap');
+  const grip = handles.querySelector<HTMLElement>('[data-room-move]')!;
   const note = get('sketch-room-preview-note');
   const problem = get('sketch-room-error');
   const cancel = get<HTMLButtonElement>('sketch-room-cancel');
@@ -42,7 +43,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
   let stale = false;
   let openedFromRoom: string | undefined;
   let drag: {
-    // The room's body moves it and has no corner.
+    // Moving the room involves no corner.
     pointer: number; handle: HTMLElement; corner: RoomCorner | null; bounds: RoomBounds; moved: boolean;
     clientX: number; clientY: number; scaleX: number; scaleY: number;
   } | null = null;
@@ -81,6 +82,8 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
         handle.style.left = horizontal / artboardWidth * 100 + '%';
         handle.style.top = vertical / artboardHeight * 100 + '%';
       }
+      grip.style.left = (bounds.x + bounds.width / 2) / artboardWidth * 100 + '%';
+      grip.style.top = (bounds.y + bounds.height / 2) / artboardHeight * 100 + '%';
     }
     confirm.disabled = true;
     problem.textContent = '';
@@ -198,20 +201,22 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     event.stopImmediatePropagation();
   }, true);
 
-  // iOS can start native scrolling despite touch-action: none on a corner or room.
+  // iOS can start native scrolling despite touch-action: none on a corner or grip.
   // Cancel the native touch gesture on its original handle; pointer capture
   // still drives the drag, and a touch that starts anywhere else can scroll.
   const consumeCornerTouch = (event: TouchEvent) => {
     if (event.cancelable) event.preventDefault();
   };
-  for (const handle of [...corners.map(({ handle }) => handle), draftShape]) {
+  for (const handle of [...corners.map(({ handle }) => handle), grip]) {
     handle.addEventListener('touchstart', consumeCornerTouch, { passive: false });
     handle.addEventListener('touchmove', consumeCornerTouch, { passive: false });
   }
 
   canvas.onpointerdown = event => {
     if (!event.isPrimary || event.button !== 0 || drag || removing || stale || saving || handles.hidden) return;
-    const target = event.target === draftShape ? { corner: null, handle: draftShape }
+    // A finger on the room scrolls the dialog; the grip moves the room instead.
+    const moves = event.target === grip || (event.target === draftShape && event.pointerType !== 'touch');
+    const target = moves ? { corner: null, handle: event.target as HTMLElement }
       : corners.find(({ handle }) => handle === event.target);
     if (!target) return;
     const bounds = readBounds();
@@ -251,7 +256,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) ||
         w < minRoomSize || h < minRoomSize || w > artboardWidth || h > artboardHeight) return;
     writeBounds(moveRoom({ x: 0, y: 0, width: w, height: h },
-      point.x * artboardWidth, point.y * artboardHeight, snap.checked));
+      point.x * artboardWidth, point.y * artboardHeight));
     update();
   };
   cancel.onclick = () => dialog.close();

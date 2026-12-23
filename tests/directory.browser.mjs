@@ -934,6 +934,29 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.ok(resized[3] < beforeDraw[3]);
         assert.deepEqual(await roomEditor.evaluate(d => [window.scrollY, d.scrollTop]), beforeScroll);
 
+        // On touch, the grip moves the room.
+        const gripBox = await roomEditor.locator('[data-room-move]').boundingBox();
+        const gripPoint = { x: gripBox.x + 22, y: gripBox.y + 22 };
+        await sendTouch('touchStart', gripPoint);
+        for (const dx of [10, 20, 30]) await sendTouch('touchMove', { x: gripPoint.x - dx, y: gripPoint.y });
+        await sendTouch('touchEnd');
+        const gripped = await drawing();
+        assert.ok(gripped[0] < resized[0]);
+        assert.deepEqual(gripped.slice(1), resized.slice(1));
+        await roomEditor.getByRole('spinbutton', { name: 'Left', exact: true }).fill(String(resized[0]));
+        await sketchPreview.evaluate(el => el.scrollIntoView({ block: 'center' }));
+
+        // A swipe over the room scrolls the dialog without moving the room.
+        const roomBox = await roomEditor.locator('#room-sketch-draft').boundingBox();
+        const onRoom = { x: roomBox.x + 14, y: roomBox.y + roomBox.height / 2 };
+        assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, onRoom), 'room-sketch-draft');
+        const roomScroll = await roomEditor.evaluate(d => d.scrollTop);
+        await sendTouch('touchStart', onRoom);
+        for (const dy of [15, 30, 60]) await sendTouch('touchMove', { x: onRoom.x, y: onRoom.y + dy });
+        await sendTouch('touchEnd');
+        await page.waitForFunction(top => document.getElementById('room-sketch-editor').scrollTop < top, roomScroll);
+        assert.deepEqual(await drawing(), resized, 'Swiping over the room does not move it.');
+
         // An ordinary swipe away from the corner must still scroll the dialog
         // and must not change any field of the resized rectangle.
         const board = await sketchPreview.boundingBox();

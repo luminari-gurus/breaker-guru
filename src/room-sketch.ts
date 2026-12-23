@@ -41,10 +41,10 @@ const clamp = (value: number, minimum: number, maximum: number) => Math.max(mini
 /** Half a square of the drawn grid. */
 export const snapStep = 25;
 
-/** Moves one edge by a drag distance. An edge that was not dragged keeps its exact value. */
+/** Moves one edge by a drag distance. While snapping, slight drift along an axis keeps its exact value. */
 const dragEdge = (edge: number, delta: number, snap: boolean) => {
-  const moved = edge + Math.round(delta);
-  return snap && moved !== edge ? Math.round(moved / snapStep) * snapStep : moved;
+  if (!snap) return edge + Math.round(delta);
+  return Math.abs(delta) <= snapStep / 2 ? edge : Math.round((edge + delta) / snapStep) * snapStep;
 };
 
 export function moveRoom(bounds: RoomBounds, deltaX: number, deltaY: number, snap = false): RoomBounds {
