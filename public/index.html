@@ -92,11 +92,13 @@
           </div>
           <div id="bulk-actions" class="bulk-actions" role="group" aria-label="Bulk assignment">
             <p id="selection-count" role="status">No devices selected</p>
-            <div class="inline" id="bulk-buttons" hidden>
-              <button type="button" id="review-bulk" disabled>Review bulk assignment</button>
-              <button type="button" id="clear-selection" class="secondary" aria-label="Clear selection" disabled>Clear</button>
+            <div class="bulk-slot">
+              <div class="inline" id="bulk-buttons">
+                <button type="button" id="review-bulk" disabled>Review bulk assignment</button>
+                <button type="button" id="clear-selection" class="secondary" aria-label="Clear selection" disabled>Clear</button>
+              </div>
+              <p id="bulk-help">To link several devices to one breaker, choose Select on each one.</p>
             </div>
-            <p id="bulk-help"></p>
           </div>
           <section id="device-detail" class="device-detail" aria-labelledby="device-detail-title" tabindex="-1" hidden>
             <h3 id="device-detail-title">Device details</h3>

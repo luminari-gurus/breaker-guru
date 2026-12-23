@@ -191,8 +191,10 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   gap: .45rem;
   font-size: .9rem;
 }
-/* Matches the height of the buttons that replace it, so choosing a device does not move the list. */
-#bulk-help { min-height: 44px; }
+/* The help and buttons share one space, so choosing a device never moves the list, however they wrap. */
+.bulk-slot { display: grid; }
+.bulk-slot > * { grid-area: 1 / 1; }
+.bulk-actions:not(.active) #bulk-buttons, .bulk-actions.active #bulk-help { visibility: hidden; }
 :is(.device-detail, .bulk-actions.active) .secondary { background: #fff; box-shadow: inset 0 0 0 1px #b7cedd; }
 :is(.device-detail, .bulk-actions.active) .secondary:hover { background: #d9e7ef; }
 .bulk-actions.active {

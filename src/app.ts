@@ -565,18 +565,14 @@ function syncSelection(visibleIds: readonly string[]) {
   const visible = new Set(visibleIds);
   const hidden = [...selected].filter(id => !visible.has(id)).length;
   element('#selection-count').textContent = selected.size
-    ? selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by filters' : '')
+    ? selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by filters' : '') +
+      (directory.breakers.length ? '' : ' · Add a breaker before assigning them')
     : 'No devices selected';
   bulkActions.classList.toggle('active', selected.size > 0);
-  element('#bulk-buttons').hidden = !selected.size;
+  bulkActions.hidden = !directory.points.length;
   syncStickyHeights();
   reviewBulk.disabled = !selected.size || !directory.breakers.length;
   clearSelection.disabled = !selected.size;
-  const help = element('#bulk-help');
-  help.textContent = directory.breakers.length
-    ? 'To link several devices to one breaker, choose Select on each one.'
-    : 'Add a breaker before assigning selected devices.';
-  help.hidden = !directory.points.length || (selected.size > 0 && directory.breakers.length > 0);
 }
 
 function locationFor(point: Directory['points'][number]) {
