@@ -209,7 +209,7 @@
             <label>Device type <select id="kind"></select></label>
             <p id="moving-floor-note" hidden>Moving this device to a different floor clears its pin.</p>
             <label>Breaker <select id="assignment"></select></label>
-            <p id="assignment-hint">New links start as inferred. Verify after saving.</p>
+            <p id="assignment-hint">New links start as inferred. After saving, use Mark verified… on the device.</p>
             <div id="evidence-fields" hidden>
               <label>Confidence <select id="confidence"></select></label>
               <label>Evidence note (optional) <input id="evidence" maxlength="240"></label>
@@ -222,6 +222,22 @@
           <button type="button" id="cancel" class="secondary">Cancel</button>
           <button type="submit" id="save">Save</button>
           <button type="submit" id="save-another" class="secondary" hidden>Save &amp; add another</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="verify-editor" aria-labelledby="verify-title" aria-describedby="verify-link verify-note">
+      <form>
+        <h2 id="verify-title" tabindex="-1" autofocus></h2>
+        <p id="verify-link"></p>
+        <p id="verify-note">Mark this only if you have confirmed that this breaker serves this device. This is a record of what you observed. It does not mean the circuit is off or safe to work on.</p>
+        <fieldset id="verify-fields">
+          <label>Evidence note (optional) <input id="verify-evidence" maxlength="240"></label>
+        </fieldset>
+        <p id="verify-error" role="alert"></p>
+        <div class="actions">
+          <button type="button" id="verify-cancel" class="secondary">Cancel</button>
+          <button type="submit" id="verify-save">Mark verified</button>
         </div>
       </form>
     </dialog>

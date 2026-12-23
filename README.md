@@ -42,8 +42,8 @@ devices start on the last-used floor and room until you reload or filter by
 another floor.
 Follow links in either direction and use the search and filters on
 the device directory. A new or different breaker link starts as inferred.
-Edit the saved device again to mark the same link verified and add an
-optional evidence note.
+Once you have confirmed a link, select **Mark verified…** on that device and
+add an optional evidence note. Devices are verified one at a time.
 
 For several devices at once, filter by **Unassigned** confidence, select
 the devices, then choose **Review bulk assignment**. The preview includes

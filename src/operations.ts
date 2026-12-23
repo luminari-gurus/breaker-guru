@@ -29,6 +29,32 @@ export function bulkAssign(directory: Directory, ids: readonly string[], breaker
   return next;
 }
 
+export function previewVerify(directory: Directory, id: string) {
+  const point = directory.points.find(record => record.id === id);
+  if (!point) throw new Error('Device not found.');
+  const { assignment } = point;
+  const breaker = directory.breakers.find(record => record.id === assignment?.breakerId);
+  if (!assignment || !breaker) throw new Error('Assign a breaker before marking this device verified.');
+  if (assignment.confidence !== 'inferred') throw new Error('This device is already verified.');
+  const location = [directory.floors.find(record => record.id === point.floorId)?.name,
+    directory.rooms.find(record => record.id === point.roomId)?.name].filter(name => name !== undefined);
+  return { point: { ...point, assignment }, breaker, location };
+}
+
+/** Verifies one device's existing inferred link. Deliberately has no bulk form. */
+export function verifyAssignment(directory: Directory, id: string, evidence: string): Directory {
+  const { point } = previewVerify(directory, id);
+  const next: Directory = {
+    ...directory,
+    revision: crypto.randomUUID(),
+    points: directory.points.map(record => record.id === id
+      ? { ...record, assignment: { ...point.assignment, confidence: 'verified', evidence: evidence.trim() || null } }
+      : record),
+  };
+  validate(next);
+  return next;
+}
+
 export function previewDeleteBreaker(directory: Directory, breakerId: string) {
   const breaker = directory.breakers.find(record => record.id === breakerId);
   if (!breaker) throw new Error('Breaker not found.');
