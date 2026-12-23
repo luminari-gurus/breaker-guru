@@ -134,11 +134,13 @@ export function setupPins(
       button.dataset.point === point.id && button.dataset.kind === buttonKind)?.focus();
   }
 
-  function action(label: string, handler: () => void) {
+  /** A name suffix identifies the record for assistive tech while the visible label stays short. */
+  function action(label: string, handler: () => void, nameSuffix?: string) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'secondary';
     button.textContent = label;
+    if (nameSuffix) button.setAttribute('aria-label', label + nameSuffix);
     button.onclick = handler;
     return button;
   }
@@ -219,15 +221,15 @@ export function setupPins(
         summary.textContent = point.name + ' · ' + point.kind + ' · ' + state + (onCircuit ? ' · On selected circuit' : '');
         const actions = document.createElement('div');
         actions.className = 'inline';
-        const inspect = action('Inspect ' + point.name, () => showSelection(point, 'inspect'));
+        const inspect = action('Inspect', () => showSelection(point, 'inspect'), ' ' + point.name);
         inspect.dataset.point = point.id;
         inspect.dataset.kind = 'inspect';
         inspect.setAttribute('aria-pressed', String(selectedPoint?.id === point.id));
         inspect.disabled = Boolean(editing);
-        const details = action('Edit record: ' + point.name, () => openRecord(point.id, point.floorId));
-        actions.append(inspect, action('Device details: ' + point.name, () => selectPoint(point.id, true)), details);
+        const details = action('Edit record', () => openRecord(point.id, point.floorId), ': ' + point.name);
+        actions.append(inspect, action('Device details', () => selectPoint(point.id, true), ': ' + point.name), details);
         if (floorHasPlan) {
-          const place = action((point.placement ? 'Move pin: ' : 'Place pin: ') + point.name, () => begin(point));
+          const place = action(point.placement ? 'Move pin' : 'Place pin', () => begin(point), ': ' + point.name);
           place.disabled = committing || Boolean(editing);
           place.dataset.editPin = point.id;
           actions.append(place);
