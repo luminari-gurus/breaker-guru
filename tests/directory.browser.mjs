@@ -1190,8 +1190,26 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await heading.waitFor();
         assert.equal(await longDel.evaluate(el => el.scrollTop), 0);
         assert.equal(await heading.evaluate(el => document.activeElement === el), true);
+
+        // An open modal captures scrolling, over its content (past its end) and its backdrop.
+        const pageTop = await page.evaluate(() => window.scrollY);
+        const modalBox = await longDel.boundingBox();
+        await page.mouse.move(modalBox.x + modalBox.width / 2, modalBox.y + modalBox.height / 2);
+        await page.mouse.wheel(0, 20_000);
+        await page.waitForFunction(el => el.scrollTop > 0 &&
+          el.scrollTop + el.clientHeight >= el.scrollHeight - 1, await longDel.elementHandle());
+        const wheelPage = async () => {
+          await page.waitForTimeout(250); // End the previous wheel gesture so this one picks a new target.
+          await page.mouse.wheel(0, 400);
+          await page.waitForTimeout(250);
+          return page.evaluate(() => window.scrollY);
+        };
+        assert.equal(await wheelPage(), pageTop, 'Scrolling past the modal end leaves the page still.');
+        await page.mouse.move(2, 2);
+        assert.equal(await wheelPage(), pageTop, 'Scrolling over the backdrop leaves the page still.');
         await page.keyboard.press('Escape');
         await longDel.waitFor({ state: 'hidden' });
+        assert.notEqual(await wheelPage(), pageTop, 'The page scrolls again once the modal closes.');
 
         // Panel layout conflict & nonstandard fallback.
         await button('Show panel layout', page).click();
