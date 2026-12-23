@@ -152,7 +152,9 @@ Create a **Switch** device and choose **Manage switch controls** in its
 details. Wiring role (such as 3-way) and control style (such as dimmer)
 are independent and can both be unknown. A switch can control multiple
 lights, outlets, or hardwired devices, and a device can list several
-controlling switches. These relationships do not imply or change the
+controlling switches. The device list is grouped by floor and room, starting with
+the switch's own, and can be searched. Selected devices stay selected when a
+search hides them. These relationships do not imply or change the
 devices' breaker assignments or verification. Deleting a switch removes
 only that switch and its links, not the devices it controlled.
 

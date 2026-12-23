@@ -1,4 +1,4 @@
-import { validate, type Directory, type Point, type SwitchDetails } from './model.js';
+import { canBeControlled, validate, type Directory, type Point, type SwitchDetails } from './model.js';
 import { byName } from './query.js';
 
 export function controlLinks(directory: Directory, id: string) {
@@ -14,6 +14,23 @@ function requireSwitch(directory: Directory, id: string): Point {
   const point = directory.points.find(item => item.id === id);
   if (point?.kind !== 'Switch') throw new Error('Choose an existing switch.');
   return point;
+}
+
+/** Eligible targets by location: the switch's own room, then its floor, then the rest by name. */
+export function targetGroups(directory: Directory, id: string) {
+  const origin = requireSwitch(directory, id);
+  const eligible = directory.points.filter(item => canBeControlled(item.kind)).sort(byName);
+  const floors = [...directory.floors].sort(byName);
+  const groups = floors.flatMap(floor => {
+    const rooms = directory.rooms.filter(room => room.floorId === floor.id).sort(byName);
+    return [...rooms, null].map(room => ({
+      name: floor.name + ' · ' + (room?.name ?? 'No room'),
+      rank: floor.id !== origin.floorId ? 2 : (room?.id ?? null) !== origin.roomId ? 1 : 0,
+      points: eligible.filter(item => item.floorId === floor.id && item.roomId === (room?.id ?? null)),
+    }));
+  });
+  return groups.filter(group => group.points.length).sort((a, b) => a.rank - b.rank)
+    .map(({ name, points }) => ({ name, points }));
 }
 
 export function setSwitchControls(directory: Directory, id: string, details: SwitchDetails): Directory {

@@ -243,10 +243,33 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Manage switch controls', page).click();
         const swDialog = page.getByRole('dialog', { name: 'Switch controls: Entry switch' });
         await swDialog.getByRole('combobox', { name: 'Wiring role (optional)' }).selectOption('3-way');
-        await swDialog.getByRole('checkbox', { name: /Hall light · Light/ }).check();
-        await swDialog.getByRole('checkbox', { name: /West wall · Outlet/ }).check();
+        // Targets are grouped by location, starting with the switch's own.
+        assert.deepEqual(await swDialog.locator('#switch-target-list legend').allTextContents(),
+          ['Ground floor · No room', 'Upstairs · Landing']);
+        const targetSearch = swDialog.getByRole('searchbox', { name: 'Search devices, rooms, or floors' });
+        const hallTarget = swDialog.getByRole('checkbox', { name: 'Hall light · Light', exact: true });
+        const wallTarget = swDialog.getByRole('checkbox', { name: 'West wall · Outlet', exact: true });
+        await targetSearch.fill('LANDING light');
+        assert.equal(await wallTarget.isVisible(), false);
+        await hallTarget.check();
+        await swDialog.getByText('1 of 2 shown · 1 selected', { exact: true }).waitFor();
+        // Searching elsewhere hides the checked device without dropping it, and Enter does not save.
+        await targetSearch.fill('west');
+        await swDialog.getByText('1 of 2 shown · 1 selected (1 hidden by search)', { exact: true }).waitFor();
+        assert.equal(await hallTarget.isVisible(), false);
+        await targetSearch.press('Enter');
+        assert.equal(await swDialog.isVisible(), true);
+        await wallTarget.check();
+        await targetSearch.fill('nothing here');
+        await swDialog.getByText('No devices match · 2 selected (2 hidden by search)', { exact: true }).waitFor();
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         await button('Save switch controls', page).click();
         await swDialog.waitFor({ state: 'hidden' });
+
+        // Both targets were saved even though the search was hiding them.
+        const details = page.locator('#device-detail');
+        await details.getByRole('button', { name: 'View controlled device: Hall light', exact: true }).waitFor();
+        await details.getByRole('button', { name: 'View controlled device: West wall', exact: true }).waitFor();
 
         // Log several devices without leaving the editor; only the location carries over.
         const deviceEditor = page.getByRole('dialog', { name: 'Add device', exact: true });

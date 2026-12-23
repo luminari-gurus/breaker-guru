@@ -1,7 +1,7 @@
-import { canBeControlled, controlStyles, wiringRoles, type Directory, type SwitchDetails } from './model.js';
-import { byName } from './query.js';
+import { controlStyles, wiringRoles, type Directory, type SwitchDetails } from './model.js';
+import { textMatcher } from './query.js';
 import { save, StaleEdit } from './storage.js';
-import { setSwitchControls } from './switches.js';
+import { setSwitchControls, targetGroups } from './switches.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -13,11 +13,36 @@ export function setupSwitchEditor(current: () => Directory, committed: (next: Di
   const role = get<HTMLSelectElement>('switch-role');
   const style = get<HTMLSelectElement>('switch-style');
   const targets = get('switch-target-list');
+  const search = get<HTMLInputElement>('switch-target-search');
+  const count = get('switch-target-count');
   const cancel = get<HTMLButtonElement>('switch-cancel');
   const submit = get<HTMLButtonElement>('switch-save');
   const error = get('switch-error');
   let pending: { before: Directory; id: string } | null = null;
   let busy = false;
+
+  const boxes = () => Array.from(targets.querySelectorAll<HTMLInputElement>('input'));
+
+  // Filtering only hides rows. Checked devices stay selected, so report any out of view.
+  function filterTargets() {
+    const matches = textMatcher(search.value);
+    for (const group of Array.from(targets.querySelectorAll('fieldset'))) {
+      const location = group.querySelector('legend')!.textContent ?? '';
+      const labels = Array.from(group.querySelectorAll('label'));
+      for (const label of labels) label.hidden = !matches(label.textContent + ' ' + location);
+      group.hidden = labels.every(label => label.hidden);
+    }
+    const all = boxes();
+    const chosen = all.filter(input => input.checked);
+    const hidden = chosen.filter(input => input.closest('label')!.hidden).length;
+    const shown = all.filter(input => !input.closest('label')!.hidden).length;
+    count.textContent = !all.length ? '' : (shown ? shown + ' of ' + all.length + ' shown' : 'No devices match') +
+      ' · ' + chosen.length + ' selected' + (hidden ? ' (' + hidden + ' hidden by search)' : '');
+  }
+  search.oninput = filterTargets;
+  targets.onchange = filterTargets;
+  // Enter in the search box must not save the whole dialog.
+  search.onkeydown = event => { if (event.key === 'Enter') event.preventDefault(); };
 
   cancel.onclick = () => dialog.close();
   dialog.oncancel = event => { if (busy) event.preventDefault(); };
@@ -33,7 +58,7 @@ export function setupSwitchEditor(current: () => Directory, committed: (next: Di
     const details: SwitchDetails = {
       role: role.value as SwitchDetails['role'] || null,
       style: style.value as SwitchDetails['style'] || null,
-      targets: Array.from(targets.querySelectorAll<HTMLInputElement>('input:checked'), input => input.value),
+      targets: boxes().filter(input => input.checked).map(input => input.value),
     };
     busy = fields.disabled = cancel.disabled = submit.disabled = true;
     error.textContent = '';
@@ -65,20 +90,28 @@ export function setupSwitchEditor(current: () => Directory, committed: (next: Di
     role.value = point.switchDetails?.role ?? '';
     style.value = point.switchDetails?.style ?? '';
     targets.replaceChildren();
-    const eligible = before.points.filter(item => canBeControlled(item.kind)).sort(byName);
-    if (!eligible.length) targets.textContent = 'No eligible devices have been recorded.';
-    for (const item of eligible) {
-      const floor = before.floors.find(entry => entry.id === item.floorId)?.name;
-      const room = before.rooms.find(entry => entry.id === item.roomId)?.name;
-      const label = document.createElement('label');
-      label.className = 'pick';
-      const input = document.createElement('input');
-      input.type = 'checkbox';
-      input.value = item.id;
-      input.checked = point.switchDetails?.targets.includes(item.id) ?? false;
-      label.append(input, [item.name, item.kind, floor, room].filter(Boolean).join(' · '));
-      targets.append(label);
+    const groups = targetGroups(before, id);
+    search.value = '';
+    search.parentElement!.hidden = !groups.length;
+    if (!groups.length) targets.textContent = 'No eligible devices have been recorded.';
+    for (const { name, points } of groups) {
+      const group = document.createElement('fieldset');
+      const legend = document.createElement('legend');
+      legend.textContent = name;
+      group.append(legend);
+      for (const item of points) {
+        const label = document.createElement('label');
+        label.className = 'pick';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.value = item.id;
+        input.checked = point.switchDetails?.targets.includes(item.id) ?? false;
+        label.append(input, item.name + ' · ' + item.kind);
+        group.append(label);
+      }
+      targets.append(group);
     }
+    filterTargets();
     error.textContent = '';
     submit.disabled = false;
     dialog.showModal();

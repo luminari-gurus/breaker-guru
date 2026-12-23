@@ -4,7 +4,7 @@ import { applyEdit, clearPlacement, emptyDirectory, migrateLegacy, removeFloorPl
 import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dist/plan-format.js';
 import { percentPosition, pointOnImage } from '../dist/placement.js';
 import { circuitView, resolveSelection } from '../dist/circuits.js';
-import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls } from '../dist/switches.js';
+import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls, targetGroups } from '../dist/switches.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
 import { editSketchRoom } from '../dist/sketch-edit.js';
 import { artboardHeight, artboardWidth, blankSketch, newSketchRoomLabel, resizeRoomCorner, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
@@ -198,6 +198,33 @@ test('verifying changes one inferred link and refuses unassigned, verified, or m
   assert.throws(() => verifyAssignment(directory, loose.id, ''), /Assign a breaker/);
   assert.throws(() => verifyAssignment(next, tested.id, ''), /already verified/);
   assert.throws(() => verifyAssignment(directory, 'missing', ''), /not found/);
+});
+
+test('switch targets group by location with the switch room first, then its floor', () => {
+  let d = applyEdit(emptyDirectory(), { type: 'floor', name: 'Attic' });
+  const attic = d.floors.find(floor => floor.name === 'Attic').id;
+  for (const name of ['Den', 'Kitchen']) d = applyEdit(d, { type: 'room', name, floorId: 'ground' });
+  const [den, kitchen] = d.rooms.map(room => room.id);
+  const add = (name, roomId, kind = 'Light', floorId = 'ground') => {
+    d = applyEdit(d, { ...point, name, kind, floorId, roomId, breakerId: null });
+    return d.points.at(-1).id;
+  };
+  const kitchenSwitch = add('Kitchen switch', kitchen, 'Switch');
+  const looseSwitch = add('Loose switch', null, 'Switch');
+  add('Attic light', null, 'Light', attic);
+  add('Porch light', null);
+  add('Den lamp', den);
+  add('Sink light', kitchen);
+  add('Counter outlet', kitchen, 'Outlet');
+  add('Mystery box', kitchen, 'Other');
+  const ground = d.floors.find(floor => floor.id === 'ground').name;
+  const view = id => targetGroups(d, id).map(group => [group.name, group.points.map(item => item.name)]);
+  const kitchenGroup = [ground + ' · Kitchen', ['Counter outlet', 'Sink light']];
+  const denGroup = [ground + ' · Den', ['Den lamp']];
+  const looseGroup = [ground + ' · No room', ['Porch light']];
+  const atticGroup = ['Attic · No room', ['Attic light']];
+  assert.deepEqual(view(kitchenSwitch), [kitchenGroup, denGroup, looseGroup, atticGroup]);
+  assert.deepEqual(view(looseSwitch), [looseGroup, denGroup, kitchenGroup, atticGroup]);
 });
 
 test('delete preview retains exact linked points; confirmed deletion unassigns instead of removing devices', () => {
