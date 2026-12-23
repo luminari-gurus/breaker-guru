@@ -1240,6 +1240,25 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.notEqual(await wheelPage(), pageTop, 'The page scrolls again once the modal closes.');
 
         // Long linked-device lists stay collapsed, and an opened one survives a re-render.
+        // From deep in the list, the bulk bar stays reachable without covering the focused control,
+        // and clearing the selection keeps the reader's place.
+        const deepBox = page.getByRole('checkbox', { name: /^Select Fixture 40 on/ });
+        const barTop = () => page.locator('#points').evaluate(points => points.getBoundingClientRect().top);
+        const listTop = await barTop();
+        const scrolled = await page.evaluate(() => window.scrollY);
+        await page.getByRole('checkbox', { name: /^Select Fixture 00 on/ }).evaluate(box => box.click());
+        assert.equal(await barTop() + await page.evaluate(() => window.scrollY), listTop + scrolled,
+          'Selecting a device does not move the list.');
+        await deepBox.check();
+        await page.evaluate(() => { document.activeElement.blur(); window.scrollBy(0, 1500); });
+        await page.getByRole('button', { name: 'View details: Fixture 40', exact: true }).focus();
+        assert.ok(await page.evaluate(() => document.activeElement.getBoundingClientRect().top >=
+          document.querySelector('#bulk-actions').getBoundingClientRect().bottom), 'Focus stays clear of the bulk bar.');
+        const place = await page.evaluate(() => window.scrollY);
+        await button('Clear selection', page).click();
+        assert.equal(await page.evaluate(() => window.scrollY), place, 'Clearing keeps the scroll position.');
+        assert.equal(await page.evaluate(() => document.activeElement.localName), 'article');
+
         const longCard = page.locator('#record-b-large');
         const longLink = button('Fixture 01 · Second floor · Inferred', longCard);
         assert.equal(await longLink.isVisible(), false);

@@ -108,8 +108,8 @@ dialog::backdrop { background: #001e37a8; }
   /* Hold the page still behind an open modal; the reserved gutter avoids a sideways jump. */
   html { scrollbar-gutter: stable; }
   html:has(dialog:modal) { overflow: hidden; }
-  /* Keep jump targets and focused records clear of the sticky bar. app.ts keeps the height current. */
-  html { --sticky-height: 3.5rem; scroll-padding-top: calc(var(--sticky-height) + .75rem); }
+  /* Keep jump targets and focused records clear of the sticky bars. app.ts keeps the heights current. */
+  html { --sticky-height: 3.5rem; --bulk-height: 0px; scroll-padding-top: calc(var(--sticky-height) + var(--bulk-height) + .75rem); }
 }
 fieldset { padding: 0; border: 0; min-width: 0; }
 label { display: block; font-weight: 600; margin-top: 1rem; }
@@ -191,7 +191,8 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   gap: .45rem;
   font-size: .9rem;
 }
-.bulk-actions p:empty { display: none; }
+/* Matches the height of the buttons that replace it, so choosing a device does not move the list. */
+#bulk-help { min-height: 44px; }
 :is(.device-detail, .bulk-actions.active) .secondary { background: #fff; box-shadow: inset 0 0 0 1px #b7cedd; }
 :is(.device-detail, .bulk-actions.active) .secondary:hover { background: #d9e7ef; }
 .bulk-actions.active {
@@ -199,9 +200,8 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   top: var(--sticky-height);
   z-index: 5;
   background: #eaf5fb;
-  border-bottom: 1px solid #dce6ee;
+  box-shadow: 0 1px #dce6ee;
 }
-.bulk-actions.active ~ #points article, .bulk-actions.active ~ #points .device-detail, .bulk-actions.active ~ .device-detail { scroll-margin-top: 10rem; }
 .pick { display: flex; gap: .5rem; align-items: center; font-size: .9rem; min-height: 44px; }
 .pick input { width: 1.15rem; min-height: auto; flex: none; margin: 0; }
 .breaker-actions { display: flex; flex: none; gap: .5rem; }

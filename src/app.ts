@@ -47,6 +47,8 @@ const filters = element<HTMLFieldSetElement>('#filters');
 const filterOptions = element<HTMLDetailsElement>('#filter-options');
 const filterSummary = element('#filter-summary');
 const clearFilters = element<HTMLButtonElement>('#clear-filters');
+const stickyTop = element('.sticky-top');
+const bulkActions = element('#bulk-actions');
 const layoutToggle = element<HTMLButtonElement>('#panel-layout-toggle');
 const layoutView = element('#panel-layout');
 const search = element<HTMLInputElement>('#search');
@@ -551,14 +553,22 @@ function renderPoints() {
   placeDetails(detail);
 }
 
+/** Scroll offsets follow the real height of the bars that cover the top of the page. */
+function syncStickyHeights() {
+  const { style } = document.documentElement;
+  style.setProperty('--sticky-height', stickyTop.offsetHeight + 'px');
+  style.setProperty('--bulk-height', (selected.size ? bulkActions.offsetHeight : 0) + 'px');
+}
+
 function syncSelection(visibleIds: readonly string[]) {
   const visible = new Set(visibleIds);
   const hidden = [...selected].filter(id => !visible.has(id)).length;
   element('#selection-count').textContent = selected.size
     ? selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by filters' : '')
-    : '';
-  element('#bulk-actions').classList.toggle('active', selected.size > 0);
+    : 'No devices selected';
+  bulkActions.classList.toggle('active', selected.size > 0);
   element('#bulk-buttons').hidden = !selected.size;
+  syncStickyHeights();
   reviewBulk.disabled = !selected.size || !directory.breakers.length;
   clearSelection.disabled = !selected.size;
   const help = element('#bulk-help');
@@ -759,7 +769,16 @@ reviewBulk.onclick = () => {
   reviewOperation();
   openOperation();
 };
-clearSelection.onclick = () => { selected.clear(); renderPoints(); focusFilters(); };
+clearSelection.onclick = () => {
+  selected.clear();
+  renderPoints();
+  // The sticky bar works from anywhere in the list, so stay at the first card below it.
+  const edge = bulkActions.getBoundingClientRect().bottom;
+  const card = Array.from(element('#points').querySelectorAll<HTMLElement>('article'))
+    .find(item => item.getBoundingClientRect().bottom > edge);
+  if (card) card.focus({ preventScroll: true });
+  else focusFilters();
+};
 destination.onchange = reviewOperation;
 stop.onclick = () => operation.close();
 operation.oncancel = event => { if (operating) event.preventDefault(); };
@@ -889,11 +908,10 @@ function syncStaleBanner() {
     ? 'Workspace updated in another tab. Reload before editing; unsaved entries here will be lost.'
     : '';
 }
-// The bar grows when the banner shows or wraps; scroll offsets follow its real height.
-const stickyTop = element('.sticky-top');
-new ResizeObserver(() => {
-  document.documentElement.style.setProperty('--sticky-height', stickyTop.offsetHeight + 'px');
-}).observe(stickyTop);
+// Both bars change height as they wrap or show the banner.
+const stickyObserver = new ResizeObserver(syncStickyHeights);
+stickyObserver.observe(stickyTop);
+stickyObserver.observe(bulkActions);
 element('#reload-latest').onclick = () => location.reload();
 onRevision(revision => {
   revisions.notice(revision);
