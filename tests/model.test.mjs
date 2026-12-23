@@ -13,6 +13,8 @@ import { previewPanelEdit } from '../dist/panel-edit.js';
 import { applyPanelSettings, panelRoomChoices } from '../dist/panel-config.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
 import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, replacementFromWorkspace } from '../dist/workspace-backup.js';
+import { backupFilename, describeRecency, localDate, parseLastBackup } from '../dist/backup-recency.js';
+import { staleTracker } from '../dist/revision-notice.js';
 import { breakerName, byBreakerPosition, query } from '../dist/query.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
 import {
@@ -1375,4 +1377,34 @@ test('breaker position ordering sorts naturally across numeric and literal label
     '12 · Upper',
     'A-1 · Custom',
   ]);
+});
+
+test('backup recency uses the local date and compares revisions', () => {
+  const date = localDate(new Date(2026, 0, 5, 23, 59));
+  assert.equal(date, '2026-01-05');
+  assert.equal(localDate(new Date(2026, 0, 6, 0, 0)), '2026-01-06');
+  assert.equal(backupFilename('breaker-guru-workspace', date), 'breaker-guru-workspace-2026-01-05.json');
+
+  const last = parseLastBackup(JSON.stringify({ revision: 'a', date }));
+  assert.deepEqual(last, { revision: 'a', date });
+  for (const bad of [null, '', '{', '1', '{"revision":1,"date":"2026-01-05"}', '{"revision":"a","date":"soon"}']) {
+    assert.equal(parseLastBackup(bad), null);
+  }
+  assert.match(describeRecency(null, 'a', false), /No complete backup/);
+  assert.match(describeRecency(last, 'a', false), /2026-01-05.*No changes since/);
+  assert.match(describeRecency(last, 'b', false), /2026-01-05.*has changed since/);
+  assert.match(describeRecency(last, 'a', true), /older data/);
+});
+
+test('stale tracking ignores revisions the tab already holds', () => {
+  const tab = staleTracker();
+  tab.notice('b');
+  assert.equal(tab.isStale(), false, 'nothing is loaded yet');
+  tab.hold('b');
+  assert.equal(tab.isStale(), false, 'the load already included the noticed write');
+  tab.hold('c');
+  tab.notice('b');
+  assert.equal(tab.isStale(), false, 'a late notice is not newer');
+  tab.notice('d');
+  assert.equal(tab.isStale(), true);
 });

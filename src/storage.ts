@@ -1,6 +1,7 @@
 import { emptyDirectory, migrateLegacy, validate, type Directory } from './model.js';
 import { applyPanelSettings } from './panel-config.js';
 import { type PanelSettings } from './panel-positions.js';
+import { announceRevision } from './revision-notice.js';
 import { editSketchRoom, type SketchRoomEdit } from './sketch-edit.js';
 
 import { replacementFromBackup } from './backup.js';
@@ -67,7 +68,10 @@ async function transact(write?: Write): Promise<Directory> {
       const keys = store.getAllKeys();
       let result: Directory;
       tx.onabort = () => reject(tx.error);
-      tx.oncomplete = () => resolve(result);
+      tx.oncomplete = () => {
+        if (write) announceRevision(result.revision);
+        resolve(result);
+      };
       const abort = (error: unknown) => { tx.abort(); reject(error); };
       keys.onsuccess = () => {
         if (keys.result.length > 1 || keys.result.some(keyValue => keyValue !== key && keyValue !== resetKey)) {

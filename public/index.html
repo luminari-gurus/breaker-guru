@@ -15,6 +15,10 @@
       <strong>Breaker Guru</strong>
       <span class="sample">Sample home</span>
     </div></header>
+    <div id="stale-banner" class="stale-banner" hidden>
+      <p id="stale-message" role="status"></p>
+      <button id="reload-latest" type="button">Reload latest data</button>
+    </div>
     <main>
       <h1>Circuit directory</h1>
       <p>Look up a breaker or find the devices linked to it.</p>
@@ -179,6 +183,7 @@
             <input id="backup-file" type="file" accept=".json,application/json" hidden>
           </div>
           <div><button id="open-erase-preview" type="button" class="danger" disabled>Delete local workspace</button></div>
+          <p id="backup-recency"></p>
           <p id="backup-status" role="status"></p>
         </div>
       </section>

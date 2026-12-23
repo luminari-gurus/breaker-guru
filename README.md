@@ -60,9 +60,11 @@ Data stays in this browser's IndexedDB for this origin; switching the host,
 port or profile gives a separate workspace. Storage can be cleared or
 evicted. The directory automatically upgrades older local-only records;
 existing positions and links remain intact. If you have older directory
-tabs open, close them and reload. If another tab saves first, reload
-before editing again to avoid overwriting newer changes. Unsaved drafts
-do not survive reload.
+tabs open, close them and reload. When another tab in the same browser
+profile saves first, this tab shows a banner with **Reload latest data**.
+The notice stays inside the browser and carries only a revision ID. Reload
+before editing again; a save from the older tab is refused so it cannot
+overwrite newer changes. Unsaved drafts do not survive reload.
 
 ## Physical panel view
 
@@ -184,6 +186,13 @@ private; the app does not upload it. Move it to another browser by choosing
 **Choose backup file**, reviewing the counts, and confirming replacement.
 Restore does not merge. Imported image pixels are re-encoded locally to
 discard incoming metadata, while preserving normalized dimensions.
+Backup filenames end with the local date, such as
+`breaker-guru-workspace-2026-01-31.json`. The backup section shows when this
+browser last requested a complete backup and whether the workspace has
+changed since. Partial directory backups do not count. The app cannot tell
+whether the file was saved or still exists. The date and revision ID are kept
+in this browser's local storage, not in the backup, and are cleared when you
+delete the local workspace.
 The full format limits files to 32 MiB and images to 24 MiB total. New full
 backups use version 4. Full v1–v3 files remain readable, but cannot replace
 a workspace with main panel settings. Versions 1 and 2 also cannot replace

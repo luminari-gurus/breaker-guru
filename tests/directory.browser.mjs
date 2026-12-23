@@ -399,7 +399,11 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Edit breaker: 2 · Study', page).click();
         await page.getByLabel('Panel positions (one per line)').fill('2\n4');
         await page.getByLabel('Rating in amps (optional)').fill('15');
+        assert.equal(await stale.locator('#stale-banner').isVisible(), false);
         await submit(page);
+        // The other tab learns immediately; the saving tab does not warn itself.
+        await stale.getByText(/Workspace updated in another tab/).waitFor();
+        assert.equal(await page.locator('#stale-banner').isVisible(), false);
         await button('Save', stale).click();
         await stale.getByText(/Not saved.*another tab/).waitFor();
         await button('Cancel', stale).click();
@@ -408,6 +412,10 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Mark verified', stale).click();
         await stale.locator('#verify-error').getByText(/Not saved.*another tab/).waitFor();
         assert.equal(await button('Mark verified', stale).isDisabled(), true);
+        await stale.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
+        await button('Reload latest data', stale).click();
+        await button('Edit breaker: 2, 4 · Study', stale).waitFor();
+        assert.equal(await stale.locator('#stale-banner').isVisible(), false);
         await stale.close();
 
         // Author an empty observation and a linked footprint in the touch-width UI.
@@ -844,12 +852,46 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await source.getByText('4 of 4 devices').waitFor();
 
         // Download full workspace backup from touch context.
+        const recency = source.locator('#backup-recency');
+        await recency.getByText(/No complete backup is recorded/).waitFor();
+        const [partialDownload] = await Promise.all([
+          source.waitForEvent('download'),
+          button('Download partial directory backup', source).click(),
+        ]);
+        assert.match(partialDownload.suggestedFilename(), /^breaker-guru-directory-partial-\d{4}-\d{2}-\d{2}\.json$/);
+        await recency.getByText(/No complete backup is recorded/).waitFor();
         const [download] = await Promise.all([
           source.waitForEvent('download'),
           button('Download full workspace backup', source).click(),
         ]);
-        assert.equal(download.suggestedFilename(), 'breaker-guru-workspace.json');
+        assert.match(download.suggestedFilename(), /^breaker-guru-workspace-\d{4}-\d{2}-\d{2}\.json$/);
         const workspaceBytes = await readFile(await download.path());
+        await recency.getByText(/No changes since then/).waitFor();
+        await source.reload();
+        await recency.getByText(/No changes since then/).waitFor();
+
+        // Another tab's edit makes this tab stale; its export must not count
+        // as a backup of the newer data.
+        const editorTab = await sourceContext.newPage();
+        await editorTab.goto(url);
+        await button('Add floor', editorTab).click();
+        await editorTab.getByLabel('Name', { exact: true }).fill('Attic');
+        await submit(editorTab);
+        await editorTab.locator('#backup-recency').getByText(/has changed since then/).waitFor();
+        await recency.getByText(/older data/).waitFor();
+        await Promise.all([
+          source.waitForEvent('download'),
+          button('Download full workspace backup', source).click(),
+        ]);
+        await source.getByText(/contains the older data shown in this tab/).waitFor();
+        await button('Reload latest data', source).click();
+        await recency.getByText(/has changed since then/).waitFor();
+        await Promise.all([
+          editorTab.waitForEvent('download'),
+          button('Download full workspace backup', editorTab).click(),
+        ]);
+        await recency.getByText(/No changes since then/).waitFor();
+        await editorTab.close();
 
         // Restore into clean 1280x800 desktop context while another empty tab holds a draft.
         const emptyTab = await targetContext.newPage();
@@ -1042,6 +1084,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(await pinX.inputValue(), '');
         await target.reload();
         await target.getByText('0 of 0 devices').waitFor();
+        await target.locator('#backup-recency').getByText(/No complete backup is recorded/).waitFor();
         const keys = await target.evaluate(() => new Promise((resolve, reject) => {
           const open = indexedDB.open('breaker-guru');
           open.onsuccess = () => {
@@ -1245,7 +1288,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           source.waitForEvent('download'),
           button('Download directory backup', source).click(),
         ]);
-        assert.equal(download.suggestedFilename(), 'breaker-guru-directory.json');
+        assert.match(download.suggestedFilename(), /^breaker-guru-directory-\d{4}-\d{2}-\d{2}\.json$/);
+        await source.locator('#backup-recency').getByText(/No changes since then/).waitFor();
         const buffer = await readFile(await download.path());
         const target = await targetContext.newPage();
         await target.goto(url);
@@ -1355,7 +1399,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           target.waitForEvent('download'),
           button('Download partial directory backup', target).click(),
         ]);
-        assert.equal(partial.suggestedFilename(), 'breaker-guru-directory-partial.json');
+        assert.match(partial.suggestedFilename(), /^breaker-guru-directory-partial-\d{4}-\d{2}-\d{2}\.json$/);
         const partialText = await readFile(await partial.path(), 'utf8');
         assert.equal(JSON.parse(partialText).partial, true);
         assert.doesNotMatch(partialText, /futureLayout|future fields/);

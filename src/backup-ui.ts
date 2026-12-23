@@ -1,4 +1,7 @@
 import { exportBackup, hasNonDirectoryData, LossyRestoreError } from './backup.js';
+import {
+  backupFilename, describeRecency, localDate, onLastBackupChange, readLastBackup, recordLastBackup,
+} from './backup-recency.js';
 import { type Directory } from './model.js';
 import { normalizeBackupPlan } from './plan-image.js';
 import { clearWorkspace, restore, StaleEdit } from './storage.js';
@@ -40,6 +43,7 @@ export function setupBackup(
   current: () => Directory,
   restored: (next: Directory) => void,
   mayOpenPreview: () => boolean,
+  isStale: () => boolean,
 ) {
   const download = get<HTMLButtonElement>('download-backup');
   const full = get<HTMLButtonElement>('download-full-backup');
@@ -62,6 +66,16 @@ export function setupBackup(
   let reading = false;
   let exporting = false;
 
+  const syncRecency = () => {
+    get('backup-recency').textContent = describeRecency(readLastBackup(), current().revision, isStale());
+  };
+  // A stale tab's export is not a backup of the latest data, so it leaves the record alone.
+  const recordExport = (directory: Directory, date: string) => {
+    if (!isStale()) recordLastBackup({ revision: directory.revision, date });
+    syncRecency();
+  };
+  const staleNote = () => isStale() ? ' It contains the older data shown in this tab.' : '';
+
   const sync = () => {
     const partial = hasNonDirectoryData(current());
     const unsupported = hasUnsupportedWorkspaceData(current());
@@ -71,15 +85,18 @@ export function setupBackup(
     get('workspace-backup-guard').hidden = !unsupported;
     choose.disabled = reading || exporting || preview.open;
     download.textContent = partial ? 'Download partial directory backup' : 'Download directory backup';
+    syncRecency();
   };
 
   download.onclick = () => {
     try {
       const { text, partial } = exportBackup(current());
-      requestDownload(text, partial ? 'breaker-guru-directory-partial.json' : 'breaker-guru-directory.json');
-      status.textContent = partial
+      const date = localDate(new Date());
+      requestDownload(text, backupFilename(partial ? 'breaker-guru-directory-partial' : 'breaker-guru-directory', date));
+      if (!partial) recordExport(current(), date);
+      status.textContent = (partial
         ? 'This partial backup excludes data that is not in the directory format.'
-        : 'Backup download requested. Keep this file private.';
+        : 'Backup download requested. Keep this file private.') + staleNote();
     } catch (reason) {
       status.textContent = 'Cannot export. ' + (reason instanceof Error ? reason.message : 'Try again.');
     }
@@ -94,8 +111,10 @@ export function setupBackup(
     try {
       const text = await exportWorkspace(before);
       if (before.revision !== current().revision) throw new Error('The workspace changed. Download again.');
-      requestDownload(text, 'breaker-guru-workspace.json');
-      status.textContent = 'Full backup download requested. It contains private plans and notes.';
+      const date = localDate(new Date());
+      requestDownload(text, backupFilename('breaker-guru-workspace', date));
+      recordExport(before, date);
+      status.textContent = 'Full backup download requested. It contains private plans and notes.' + staleNote();
     } catch (reason) {
       status.textContent = 'Cannot export. ' + (reason instanceof Error ? reason.message : 'Try again.');
     } finally {
@@ -228,10 +247,12 @@ export function setupBackup(
     } finally {
       saving = eraseCancel.disabled = eraseInput.disabled = false;
     }
+    recordLastBackup(null);
     restored(next);
     status.textContent = 'Local workspace deleted. Downloaded files were not changed.';
     erase.close();
   };
 
+  onLastBackupChange(() => { if (current()) syncRecency(); });
   return sync;
 }
