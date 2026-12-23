@@ -104,6 +104,11 @@ button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 3px solid #11718d; outline-offset: 3px; }
 dialog { width: min(26rem, calc(100% - 2rem)); padding: 1.4rem; }
 dialog::backdrop { background: #001e37a8; }
+@media screen {
+  /* Hold the page still behind an open modal; the reserved gutter avoids a sideways jump. */
+  html { scrollbar-gutter: stable; }
+  html:has(dialog:modal) { overflow: hidden; }
+}
 fieldset { padding: 0; border: 0; min-width: 0; }
 label { display: block; font-weight: 600; margin-top: 1rem; }
 input, select {
