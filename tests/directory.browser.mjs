@@ -1255,6 +1255,10 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.ok(await page.evaluate(() => document.activeElement.getBoundingClientRect().top >=
           document.querySelector('#bulk-actions').getBoundingClientRect().bottom), 'Focus stays clear of the bulk bar.');
         const place = await page.evaluate(() => window.scrollY);
+        await page.locator('#review-bulk').focus();
+        await page.keyboard.press('Tab');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'clear-selection');
+        assert.equal(await page.evaluate(() => window.scrollY), place, 'Focusing the stuck bar keeps the scroll position.');
         // A locator click would first scroll the sticky bar toward its place in the page.
         const clearBox = await button('Clear selection', page).boundingBox();
         await page.mouse.click(clearBox.x + clearBox.width / 2, clearBox.y + clearBox.height / 2);

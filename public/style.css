@@ -109,7 +109,9 @@ dialog::backdrop { background: #001e37a8; }
   html { scrollbar-gutter: stable; }
   html:has(dialog:modal) { overflow: hidden; }
   /* Keep jump targets and focused records clear of the sticky bars. app.ts keeps the heights current. */
-  html { --sticky-height: 3.5rem; --bulk-height: 0px; scroll-padding-top: calc(var(--sticky-height) + var(--bulk-height) + .75rem); }
+  html { --sticky-height: 3.5rem; --bulk-height: 0px; --covered: calc(var(--sticky-height) + var(--bulk-height) + .75rem); scroll-padding-top: var(--covered); }
+  /* Controls inside the bars are already visible, so focusing them must not scroll the page. */
+  .sticky-top :is(a, button), .bulk-actions.active button { scroll-margin-top: calc(-1 * var(--covered)); }
 }
 fieldset { padding: 0; border: 0; min-width: 0; }
 label { display: block; font-weight: 600; margin-top: 1rem; }
