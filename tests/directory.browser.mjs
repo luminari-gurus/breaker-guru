@@ -201,7 +201,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await hallCard.getByText('Inferred', { exact: true }).waitFor();
         await button('Edit device: Hall light', page).click();
         await combobox('Confidence', page).selectOption('verified');
-        await page.getByLabel('Evidence note (optional)').fill('Manual verification of Study');
+        await page.getByRole('textbox', { name: 'Evidence note (optional)' }).fill('Manual verification of Study');
         await submit(page);
         await page.reload();
         await button('Hall light · Upstairs · Verified', page).waitFor();
@@ -279,7 +279,23 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await nameField.fill('Walk two');
         await page.keyboard.press('Enter');
         await deviceEditor.waitFor({ state: 'hidden' });
-        for (const [name, state] of [['Walk one', 'Inferred'], ['Walk two', 'Unassigned']]) {
+        // Verify one tested device without reopening its editor.
+        const verifyDialog = page.getByRole('dialog', { name: 'Mark verified: Walk one', exact: true });
+        assert.equal(await button('Mark verified: Walk two', page).count(), 0);
+        await button('Mark verified: Walk one', page).tap();
+        await verifyDialog.getByText('Walk one · Upstairs · Landing → Breaker 10 · Hall', { exact: true }).waitFor();
+        await button('Cancel', page).click();
+        await combobox('Filter by confidence', page).selectOption('inferred');
+        await button('Mark verified: Walk one', page).click();
+        await verifyDialog.getByLabel('Evidence note (optional)').fill('Fictional walk check');
+        await button('Mark verified', page).tap();
+        await verifyDialog.waitFor({ state: 'hidden' });
+        // The filter now hides the device, so focus lands on the filter.
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'filter-confidence');
+        await combobox('Filter by confidence', page).selectOption('');
+        await devices.getByText('Evidence: Fictional walk check', { exact: true }).waitFor();
+        assert.equal(await button('Mark verified: Walk one', page).count(), 0);
+        for (const [name, state] of [['Walk one', 'Verified'], ['Walk two', 'Unassigned']]) {
           const card = devices.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
           await card.getByText(state, { exact: true }).waitFor();
           assert.match(await card.innerText(), /Upstairs[\s\S]*Landing/);
@@ -363,6 +379,12 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await submit(page);
         await button('Save', stale).click();
         await stale.getByText(/Not saved.*another tab/).waitFor();
+        await button('Cancel', stale).click();
+        await button('View details: Hall light', stale).click();
+        await button('Mark selected device verified…', stale).click();
+        await button('Mark verified', stale).click();
+        await stale.locator('#verify-error').getByText(/Not saved.*another tab/).waitFor();
+        assert.equal(await button('Mark verified', stale).isDisabled(), true);
         await stale.close();
 
         // Author an empty observation and a linked footprint in the touch-width UI.
@@ -1189,7 +1211,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('West wall · Ground floor · Inferred', source).waitFor();
         await button('Edit device: West wall', source).click();
         await combobox('Confidence', source).selectOption('verified');
-        await source.getByLabel('Evidence note (optional)').fill('Fictional observation');
+        await source.getByRole('textbox', { name: 'Evidence note (optional)' }).fill('Fictional observation');
         await submit(source);
         await button('Add device', source).click();
         await source.getByLabel('Name', { exact: true }).fill('Lower outlet');

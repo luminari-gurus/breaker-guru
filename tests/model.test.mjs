@@ -17,7 +17,7 @@ import { breakerName, byBreakerPosition, query } from '../dist/query.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
 import {
   bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewDeleteBreaker,
-  previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan,
+  previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan, verifyAssignment,
 } from '../dist/operations.js';
 
 const breaker = { type: 'breaker', positions: [' 2 ', '4'], name: ' Reading nook ', panelLabel: ' OLD ',
@@ -178,6 +178,26 @@ test('cross-floor bulk assignment is atomic and starts inferred, leaving other a
   }
   const existing = d => d.points.find(point => point.id === existingId).assignment;
   assert.deepEqual(existing(next), existing(directory));
+});
+
+test('verifying changes one inferred link and refuses unassigned, verified, or missing devices', () => {
+  let directory = applyEdit(emptyDirectory(), breaker);
+  const breakerId = directory.breakers[0].id;
+  for (const name of ['Tested', 'Neighbor']) directory = applyEdit(directory, { ...point, name, breakerId });
+  directory = applyEdit(directory, { ...point, name: 'Loose', breakerId: null });
+  const [tested, neighbor, loose] = directory.points;
+  const before = structuredClone(directory);
+  const next = verifyAssignment(directory, tested.id, '  Fictional check ');
+  assert.deepEqual(directory, before);
+  assert.notEqual(next.revision, directory.revision);
+  assert.deepEqual(next.points, [
+    { ...tested, assignment: { breakerId, confidence: 'verified', evidence: 'Fictional check' } }, neighbor, loose,
+  ]);
+  assert.equal(verifyAssignment(directory, tested.id, ' ').points[0].assignment.evidence, null);
+  assert.throws(() => verifyAssignment(directory, tested.id, 'x'.repeat(241)), /evidence/);
+  assert.throws(() => verifyAssignment(directory, loose.id, ''), /Assign a breaker/);
+  assert.throws(() => verifyAssignment(next, tested.id, ''), /already verified/);
+  assert.throws(() => verifyAssignment(directory, 'missing', ''), /not found/);
 });
 
 test('delete preview retains exact linked points; confirmed deletion unassigns instead of removing devices', () => {

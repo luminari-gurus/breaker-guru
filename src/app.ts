@@ -4,6 +4,7 @@ import { setupPanelEditor } from './panel-edit-ui.js';
 import { setupPanelPrint } from './print-ui.js';
 import { renderPanelLayout } from './panel-layout-ui.js';
 import { setupSwitchEditor } from './switch-ui.js';
+import { setupVerify } from './verify-ui.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch } from './switches.js';
 import { circuitView, resolveSelection, type Selection } from './circuits.js';
 import { setupPins } from './pins-ui.js';
@@ -57,6 +58,7 @@ const reviewBulk = element<HTMLButtonElement>('#review-bulk');
 const clearSelection = element<HTMLButtonElement>('#clear-selection');
 const operation = element<HTMLDialogElement>('#operation');
 const switchDialog = element<HTMLDialogElement>('#switch-editor');
+const verifyDialog = element<HTMLDialogElement>('#verify-editor');
 const printDialog = element<HTMLDialogElement>('#panel-print-preview');
 const panelEditor = element<HTMLDialogElement>('#panel-position-editor');
 const panelSettings = element<HTMLDialogElement>('#panel-settings');
@@ -86,6 +88,8 @@ const confidenceOptions = [['inferred', 'Inferred'], ['verified', 'Verified']] a
 let directory: Directory;
 let activeRecord: Selection = null;
 let spotlightPin: string | null = null;
+// Verifying removes the button that opened the dialog, so focus returns to its container.
+let verifiedFocus: 'card' | 'detail' = 'card';
 let editing: { type: Edit['type']; id?: string };
 // Where the last new device was saved. Kept in memory only, so a reload forgets it.
 let lastLocation: { floorId: string; roomId: string } | null = null;
@@ -305,6 +309,12 @@ function renderDetails() {
   const actions = document.createElement('div');
   actions.className = 'inline';
   actions.append(button('Edit selected device', 'secondary', () => edit('point', point.id)));
+  if (confidenceOf(point) === 'inferred') {
+    actions.append(button('Mark selected device verified…', 'secondary', () => {
+      verifiedFocus = 'detail';
+      openVerify(point.id);
+    }));
+  }
   if (point.kind === 'Switch') {
     const manage = button('Manage switch controls', 'secondary', () => openSwitchEditor(point.id));
     manage.id = 'manage-switch-controls';
@@ -441,6 +451,14 @@ function renderPoints() {
     card.append(text('p', confidenceLabel(confidenceOf(item))));
     if (b) card.append(link(b.id, breakerName(b), 'breaker'));
     if (item.assignment?.evidence) card.append(text('p', 'Evidence: ' + item.assignment.evidence));
+    if (confidenceOf(item) === 'inferred') {
+      const verify = button('Mark verified…', 'secondary', () => {
+        verifiedFocus = 'card';
+        openVerify(item.id);
+      });
+      verify.setAttribute('aria-label', 'Mark verified: ' + item.name);
+      card.append(verify);
+    }
     const label = document.createElement('label');
     label.className = 'pick';
     const checkbox = document.createElement('input');
@@ -877,6 +895,15 @@ const openSwitchEditor = setupSwitchEditor(() => directory, next => {
   }
 });
 
+const openVerify = setupVerify(() => directory, (next, id) => {
+  directory = next;
+  render();
+  status.textContent = 'Device marked verified. Saved in this browser.';
+  if (verifiedFocus === 'detail') element('#device-detail').focus();
+  // A confidence filter can hide the device as soon as it is verified.
+  else if (!focusRecord(id)) filterConfidence.focus();
+});
+
 const syncBackup = setupBackup(() => directory, next => {
   pinControls.resetWorkspace();
   directory = next;
@@ -886,7 +913,7 @@ const syncBackup = setupBackup(() => directory, next => {
   resetFilters();
   status.textContent = '';
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !element<HTMLDialogElement>('#plan-preview').open);
+}, () => !editor.open && !operation.open && !switchDialog.open && !verifyDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !element<HTMLDialogElement>('#plan-preview').open);
 
 const pinControls = setupPins(() => directory, next => {
   directory = next;
@@ -913,7 +940,7 @@ const openSketchEditor = setupSketchEditor(() => directory, next => {
 const planControls = setupFloorPlans(() => directory, next => {
   directory = next;
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins, openSketchEditor, reviewRemovePlan);
+}, () => !editor.open && !operation.open && !switchDialog.open && !verifyDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins, openSketchEditor, reviewRemovePlan);
 
 try {
   directory = await load();
