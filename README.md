@@ -150,8 +150,11 @@ pins and remove rectangles first if you want to remove the sketch.
 
 Choose **Edit room sketch** to draw and name a new room or select an
 existing room on that floor. Drag any corner to resize its rectangle;
-the opposite corner stays put. Tap elsewhere on the grid to move the room,
-or use the numbered fields to position and resize it. Changes remain a
+the opposite corner stays put. Drag the room itself (on a
+touchscreen, the round grip in its middle) or tap elsewhere on the grid to move it, or use the numbered fields to position and resize it.
+Dragging snaps to the grid unless you turn off **Snap to the grid while
+dragging**; the numbered fields always take exact values. Dots show where
+device pins are. Changes remain a
 draft until you save. Escape during a drag restores the pre-drag draft.
 Choose a room’s **Edit rectangle** button to select it directly. Cancel
 leaves the saved geometry alone. **Remove rectangle…** removes only the

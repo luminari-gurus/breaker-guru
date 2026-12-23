@@ -860,6 +860,43 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           return { x: target.x + 18, y: target.y + 18 };
         };
         const initialDrawing = await drawing();
+        // The existing device pin is shown for reference.
+        assert.equal(await sketchPreview.locator('.sketch-preview-pin').count(), 1);
+
+        // Dragging the room moves it without resizing: snapped by default, exact when turned off.
+        const body = await roomEditor.locator('#room-sketch-draft').boundingBox();
+        const grab = { x: body.x + body.width / 2, y: body.y + body.height / 2 };
+        const dragRoom = async (dx, dy) => {
+          await page.mouse.move(grab.x, grab.y);
+          await page.mouse.down();
+          await page.mouse.move(grab.x + dx, grab.y + dy, { steps: 3 });
+        };
+        await dragRoom(2, 0);
+        await page.mouse.up();
+        assert.deepEqual(await drawing(), initialDrawing, 'An unsteady tap does not move the room.');
+        await dragRoom(20, 15);
+        const snapped = await drawing();
+        assert.ok(snapped[0] > initialDrawing[0] && snapped[1] > initialDrawing[1]);
+        assert.deepEqual([snapped[0] % 25, snapped[1] % 25], [0, 0]);
+        assert.deepEqual(snapped.slice(2), initialDrawing.slice(2));
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        assert.deepEqual(await drawing(), initialDrawing, 'Escape restores a moved room.');
+        await roomEditor.getByRole('checkbox', { name: 'Snap to the grid while dragging' }).uncheck();
+        await sketchPreview.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        const bodyAgain = await roomEditor.locator('#room-sketch-draft').boundingBox();
+        grab.x = bodyAgain.x + bodyAgain.width / 2;
+        grab.y = bodyAgain.y + bodyAgain.height / 2;
+        await dragRoom(20, 0);
+        await page.mouse.up();
+        const exact = await drawing();
+        const unitsPerPixel = 1000 / (await sketchPreview.boundingBox()).width;
+        assert.ok(Math.abs(exact[0] - initialDrawing[0] - 20 * unitsPerPixel) <= 1);
+        assert.deepEqual(exact.slice(1), initialDrawing.slice(1));
+        await roomEditor.getByRole('spinbutton', { name: 'Left', exact: true }).fill(String(initialDrawing[0]));
+        await roomEditor.getByRole('checkbox', { name: 'Snap to the grid while dragging' }).check();
+        await sketchPreview.evaluate(el => el.scrollIntoView({ block: 'center' }));
+
         const escapePoint = await cornerPoint();
         await page.mouse.move(escapePoint.x, escapePoint.y);
         await page.mouse.down();
@@ -896,6 +933,47 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         const resized = await drawing();
         assert.ok(resized[3] < beforeDraw[3]);
         assert.deepEqual(await roomEditor.evaluate(d => [window.scrollY, d.scrollTop]), beforeScroll);
+
+        // On touch, the grip moves the room.
+        const gripBox = await roomEditor.locator('[data-room-move]').boundingBox();
+        const gripPoint = { x: gripBox.x + 22, y: gripBox.y + 22 };
+        await sendTouch('touchStart', gripPoint);
+        for (const dx of [10, 20, 30]) await sendTouch('touchMove', { x: gripPoint.x - dx, y: gripPoint.y });
+        await sendTouch('touchEnd');
+        const gripped = await drawing();
+        assert.ok(gripped[0] < resized[0]);
+        assert.deepEqual(gripped.slice(1), resized.slice(1));
+        await roomEditor.getByRole('spinbutton', { name: 'Left', exact: true }).fill(String(resized[0]));
+        await sketchPreview.evaluate(el => el.scrollIntoView({ block: 'center' }));
+
+        // Even on the smallest room, the grip and every corner can be touched.
+        const size = async (w, h) => {
+          await roomEditor.getByRole('spinbutton', { name: 'Width', exact: true }).fill(String(w));
+          await roomEditor.getByRole('spinbutton', { name: 'Height', exact: true }).fill(String(h));
+          await sketchPreview.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        };
+        await size(40, 40);
+        const reach = await roomEditor.locator('#room-sketch-draft').evaluate(room => {
+          const box = room.getBoundingClientRect();
+          const at = (dx, dy) => {
+            const node = document.elementFromPoint(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy);
+            return node?.dataset.roomCorner ?? ('roomMove' in (node?.dataset ?? {}) ? 'grip' : node?.id);
+          };
+          return [at(0, 0), at(12, 12), at(-28, -28), at(28, -28), at(-28, 28), at(28, 28)];
+        });
+        assert.deepEqual(reach, ['grip', 'grip', 'top-left', 'top-right', 'bottom-left', 'bottom-right']);
+        await size(resized[2], resized[3]);
+
+        // A swipe over the room scrolls the dialog without moving the room.
+        const roomBox = await roomEditor.locator('#room-sketch-draft').boundingBox();
+        const onRoom = { x: roomBox.x + 14, y: roomBox.y + roomBox.height / 2 };
+        assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, onRoom), 'room-sketch-draft');
+        const roomScroll = await roomEditor.evaluate(d => d.scrollTop);
+        await sendTouch('touchStart', onRoom);
+        for (const dy of [15, 30, 60]) await sendTouch('touchMove', { x: onRoom.x, y: onRoom.y + dy });
+        await sendTouch('touchEnd');
+        await page.waitForFunction(top => document.getElementById('room-sketch-editor').scrollTop < top, roomScroll);
+        assert.deepEqual(await drawing(), resized, 'Swiping over the room does not move it.');
 
         // An ordinary swipe away from the corner must still scroll the dialog
         // and must not change any field of the resized rectangle.

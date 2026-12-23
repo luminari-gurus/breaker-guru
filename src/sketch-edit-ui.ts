@@ -1,7 +1,7 @@
 import type { Directory } from './model.js';
 import { pointOnImage } from './placement.js';
 import {
-  artboardHeight, artboardWidth, minRoomSize, newSketchRoomLabel, rectangleStyle, resizeRoomCorner, roomCorners,
+  artboardHeight, artboardWidth, minRoomSize, moveRoom, newSketchRoomLabel, rectangleStyle, resizeRoomCorner, roomCorners,
   sketchRoomChoices, validRoomRect, type RoomBounds, type RoomCorner,
 } from './room-sketch.js';
 import { type SketchRoomEdit } from './sketch-edit.js';
@@ -29,6 +29,8 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
   const corners = roomCorners.map(corner => ({
     corner, handle: handles.querySelector<HTMLElement>('[data-room-corner="' + corner + '"]')!,
   }));
+  const snap = get<HTMLInputElement>('sketch-room-snap');
+  const grip = handles.querySelector<HTMLElement>('[data-room-move]')!;
   const note = get('sketch-room-preview-note');
   const problem = get('sketch-room-error');
   const cancel = get<HTMLButtonElement>('sketch-room-cancel');
@@ -41,7 +43,8 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
   let stale = false;
   let openedFromRoom: string | undefined;
   let drag: {
-    pointer: number; handle: HTMLElement; corner: RoomCorner; bounds: RoomBounds;
+    // Moving the room involves no corner.
+    pointer: number; handle: HTMLElement; corner: RoomCorner | null; bounds: RoomBounds; moved: boolean;
     clientX: number; clientY: number; scaleX: number; scaleY: number;
   } | null = null;
   let suppressDragClick = false;
@@ -79,6 +82,8 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
         handle.style.left = horizontal / artboardWidth * 100 + '%';
         handle.style.top = vertical / artboardHeight * 100 + '%';
       }
+      grip.style.left = (bounds.x + bounds.width / 2) / artboardWidth * 100 + '%';
+      grip.style.top = (bounds.y + bounds.height / 2) / artboardHeight * 100 + '%';
     }
     confirm.disabled = true;
     problem.textContent = '';
@@ -117,7 +122,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     const bounds = rectangle() ?? startingBounds;
     name.value = before?.rooms.find(room => room.id === selected)?.name ?? '';
     writeBounds(bounds);
-    canvas.querySelectorAll('.sketch-preview-existing').forEach(shape => shape.remove());
+    canvas.querySelectorAll('.sketch-preview-existing, .sketch-preview-pin').forEach(shape => shape.remove());
     const shapes = before?.floors.find(floor => floor.id === floorId)?.sketch?.rooms ?? [];
     const named = new Map(before?.rooms.filter(room => room.floorId === floorId).map(room => [room.id, room.name]));
     for (const rect of shapes) {
@@ -127,6 +132,15 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
       Object.assign(shape.style, rectangleStyle(rect));
       shape.textContent = named.get(rect.roomId) ?? '';
       canvas.insertBefore(shape, draftShape);
+    }
+    // Device pins are for reference only; they stay put while rooms change.
+    for (const point of before?.points ?? []) {
+      if (point.floorId !== floorId || !point.placement) continue;
+      const pin = document.createElement('span');
+      pin.className = 'sketch-preview-pin';
+      pin.style.left = point.placement.x * 100 + '%';
+      pin.style.top = point.placement.y * 100 + '%';
+      canvas.insertBefore(pin, handles);
     }
     update();
   }
@@ -164,8 +178,14 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
 
   function dragTo(event: PointerEvent) {
     if (!drag || event.pointerId !== drag.pointer) return;
-    writeBounds(resizeRoomCorner(drag.bounds, drag.corner,
-      (event.clientX - drag.clientX) * drag.scaleX, (event.clientY - drag.clientY) * drag.scaleY));
+    const x = event.clientX - drag.clientX;
+    const y = event.clientY - drag.clientY;
+    // An unsteady tap is not a drag, and must not snap the room somewhere else.
+    if (!drag.moved && Math.hypot(x, y) <= 3) return;
+    drag.moved = true;
+    writeBounds(drag.corner
+      ? resizeRoomCorner(drag.bounds, drag.corner, x * drag.scaleX, y * drag.scaleY, snap.checked)
+      : moveRoom(drag.bounds, x * drag.scaleX, y * drag.scaleY, snap.checked));
     update();
   }
 
@@ -181,20 +201,23 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     event.stopImmediatePropagation();
   }, true);
 
-  // iOS can start native scrolling despite touch-action: none on a corner.
+  // iOS can start native scrolling despite touch-action: none on a corner or grip.
   // Cancel the native touch gesture on its original handle; pointer capture
-  // still drives resizing, and a touch that starts anywhere else can scroll.
+  // still drives the drag, and a touch that starts anywhere else can scroll.
   const consumeCornerTouch = (event: TouchEvent) => {
     if (event.cancelable) event.preventDefault();
   };
-  for (const { handle } of corners) {
+  for (const handle of [...corners.map(({ handle }) => handle), grip]) {
     handle.addEventListener('touchstart', consumeCornerTouch, { passive: false });
     handle.addEventListener('touchmove', consumeCornerTouch, { passive: false });
   }
 
   canvas.onpointerdown = event => {
     if (!event.isPrimary || event.button !== 0 || drag || removing || stale || saving || handles.hidden) return;
-    const target = corners.find(({ handle }) => handle === event.target);
+    // A finger or stylus on the room scrolls the dialog; the grip moves the room instead.
+    const moves = event.target === grip || (event.target === draftShape && event.pointerType === 'mouse');
+    const target = moves ? { corner: null, handle: event.target as HTMLElement }
+      : corners.find(({ handle }) => handle === event.target);
     if (!target) return;
     const bounds = readBounds();
     const view = canvas.getBoundingClientRect();
@@ -203,7 +226,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     // its enlarged touch target never jumps the rectangle to the pointer.
     target.handle.setPointerCapture(event.pointerId);
     drag = {
-      ...target, pointer: event.pointerId, bounds, clientX: event.clientX, clientY: event.clientY,
+      ...target, pointer: event.pointerId, bounds, moved: false, clientX: event.clientX, clientY: event.clientY,
       scaleX: artboardWidth / view.width, scaleY: artboardHeight / view.height,
     };
     suppressDragClick = true;
@@ -232,8 +255,8 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     const h = height.valueAsNumber;
     if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) ||
         w < minRoomSize || h < minRoomSize || w > artboardWidth || h > artboardHeight) return;
-    x.value = String(Math.min(Math.round(point.x * artboardWidth), artboardWidth - w));
-    y.value = String(Math.min(Math.round(point.y * artboardHeight), artboardHeight - h));
+    writeBounds(moveRoom({ x: 0, y: 0, width: w, height: h },
+      point.x * artboardWidth, point.y * artboardHeight));
     update();
   };
   cancel.onclick = () => dialog.close();
