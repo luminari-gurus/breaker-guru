@@ -860,6 +860,43 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           return { x: target.x + 18, y: target.y + 18 };
         };
         const initialDrawing = await drawing();
+        // The existing device pin is shown for reference.
+        assert.equal(await sketchPreview.locator('.sketch-preview-pin').count(), 1);
+
+        // Dragging the room moves it without resizing: snapped by default, exact when turned off.
+        const body = await roomEditor.locator('#room-sketch-draft').boundingBox();
+        const grab = { x: body.x + body.width / 2, y: body.y + body.height / 2 };
+        const dragRoom = async (dx, dy) => {
+          await page.mouse.move(grab.x, grab.y);
+          await page.mouse.down();
+          await page.mouse.move(grab.x + dx, grab.y + dy, { steps: 3 });
+        };
+        await dragRoom(2, 0);
+        await page.mouse.up();
+        assert.deepEqual(await drawing(), initialDrawing, 'An unsteady tap does not move the room.');
+        await dragRoom(20, 15);
+        const snapped = await drawing();
+        assert.ok(snapped[0] > initialDrawing[0] && snapped[1] > initialDrawing[1]);
+        assert.deepEqual([snapped[0] % 25, snapped[1] % 25], [0, 0]);
+        assert.deepEqual(snapped.slice(2), initialDrawing.slice(2));
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        assert.deepEqual(await drawing(), initialDrawing, 'Escape restores a moved room.');
+        await roomEditor.getByRole('checkbox', { name: 'Snap to the grid while dragging' }).uncheck();
+        await sketchPreview.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        const bodyAgain = await roomEditor.locator('#room-sketch-draft').boundingBox();
+        grab.x = bodyAgain.x + bodyAgain.width / 2;
+        grab.y = bodyAgain.y + bodyAgain.height / 2;
+        await dragRoom(20, 0);
+        await page.mouse.up();
+        const exact = await drawing();
+        const unitsPerPixel = 1000 / (await sketchPreview.boundingBox()).width;
+        assert.ok(Math.abs(exact[0] - initialDrawing[0] - 20 * unitsPerPixel) <= 1);
+        assert.deepEqual(exact.slice(1), initialDrawing.slice(1));
+        await roomEditor.getByRole('spinbutton', { name: 'Left', exact: true }).fill(String(initialDrawing[0]));
+        await roomEditor.getByRole('checkbox', { name: 'Snap to the grid while dragging' }).check();
+        await sketchPreview.evaluate(el => el.scrollIntoView({ block: 'center' }));
+
         const escapePoint = await cornerPoint();
         await page.mouse.move(escapePoint.x, escapePoint.y);
         await page.mouse.down();

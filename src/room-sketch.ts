@@ -36,17 +36,36 @@ export function validateRoomSketch(value: unknown): asserts value is RoomSketch 
   }
 }
 
-export function resizeRoomCorner(bounds: RoomBounds, corner: RoomCorner, deltaX: number, deltaY: number): RoomBounds {
+const clamp = (value: number, minimum: number, maximum: number) => Math.max(minimum, Math.min(maximum, value));
+
+/** Half a square of the drawn grid. */
+export const snapStep = 25;
+
+/** Moves one edge by a drag distance. An edge that was not dragged keeps its exact value. */
+const dragEdge = (edge: number, delta: number, snap: boolean) => {
+  const moved = edge + Math.round(delta);
+  return snap && moved !== edge ? Math.round(moved / snapStep) * snapStep : moved;
+};
+
+export function moveRoom(bounds: RoomBounds, deltaX: number, deltaY: number, snap = false): RoomBounds {
   if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return bounds;
-  const clamp = (value: number, minimum: number, maximum: number) => Math.max(minimum, Math.min(maximum, value));
+  return {
+    ...bounds,
+    x: clamp(dragEdge(bounds.x, deltaX, snap), 0, artboardWidth - bounds.width),
+    y: clamp(dragEdge(bounds.y, deltaY, snap), 0, artboardHeight - bounds.height),
+  };
+}
+
+export function resizeRoomCorner(bounds: RoomBounds, corner: RoomCorner, deltaX: number, deltaY: number, snap = false): RoomBounds {
+  if (!Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return bounds;
   let left = bounds.x;
   let right = left + bounds.width;
   let top = bounds.y;
   let bottom = top + bounds.height;
-  if (corner.endsWith('left')) left = clamp(left + Math.round(deltaX), 0, right - minRoomSize);
-  else right = clamp(right + Math.round(deltaX), left + minRoomSize, artboardWidth);
-  if (corner.startsWith('top')) top = clamp(top + Math.round(deltaY), 0, bottom - minRoomSize);
-  else bottom = clamp(bottom + Math.round(deltaY), top + minRoomSize, artboardHeight);
+  if (corner.endsWith('left')) left = clamp(dragEdge(left, deltaX, snap), 0, right - minRoomSize);
+  else right = clamp(dragEdge(right, deltaX, snap), left + minRoomSize, artboardWidth);
+  if (corner.startsWith('top')) top = clamp(dragEdge(top, deltaY, snap), 0, bottom - minRoomSize);
+  else bottom = clamp(dragEdge(bottom, deltaY, snap), top + minRoomSize, artboardHeight);
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 

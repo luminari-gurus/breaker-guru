@@ -7,7 +7,7 @@ import { circuitView, resolveSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls, targetGroups } from '../dist/switches.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
 import { editSketchRoom } from '../dist/sketch-edit.js';
-import { artboardHeight, artboardWidth, blankSketch, newSketchRoomLabel, resizeRoomCorner, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
+import { artboardHeight, artboardWidth, blankSketch, moveRoom, newSketchRoomLabel, resizeRoomCorner, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
 import { panelLayout } from '../dist/panel-layout.js';
 import { labelsMatchSlots, previewPanelEdit, proposedSlots, vacatedSlots } from '../dist/panel-edit.js';
 import { applyPanelSettings, panelRoomChoices } from '../dist/panel-config.js';
@@ -1438,4 +1438,20 @@ test('slot proposals follow labels and existing pairs without claiming taken slo
   assert.deepEqual(vacatedSlots(panel([breaker('a', ['2', '4'])]), 'a', [2, 4]), []);
   assert.deepEqual(vacatedSlots(panel([breaker('a', ['2', '4']), breaker('b', ['4'])]), 'a', [2]), [4]);
   assert.deepEqual(vacatedSlots(panel([breaker('a', ['5'], [1, 3]), breaker('b', ['5']), breaker('c', ['5'])]), 'a', [7]), [1, 3]);
+});
+
+test('dragging a room snaps moved edges only and stays on the artboard', () => {
+  const room = { x: 110, y: 130, width: 301, height: 200 };
+  assert.deepEqual(moveRoom(room, 33, -10), { ...room, x: 143, y: 120 });
+  assert.deepEqual(moveRoom(room, 33, -10, true), { ...room, x: 150, y: 125 });
+  // An axis that did not move keeps its exact value.
+  assert.deepEqual(moveRoom(room, 33, 0, true), { ...room, x: 150 });
+  assert.deepEqual(moveRoom(room, 0, 0, true), room);
+  assert.deepEqual(moveRoom(room, 5000, 5000, true), { ...room, x: 699, y: 550 });
+  assert.deepEqual(moveRoom(room, -5000, -5000, true), { ...room, x: 0, y: 0 });
+  assert.deepEqual(moveRoom(room, NaN, 1, true), room);
+
+  assert.deepEqual(resizeRoomCorner(room, 'bottom-right', 20, 0, true), { ...room, width: 315 });
+  assert.deepEqual(resizeRoomCorner(room, 'top-left', 0, 0, true), room);
+  assert.deepEqual(resizeRoomCorner(room, 'bottom-right', 5000, -5000, true), { ...room, width: 890, height: 40 });
 });
