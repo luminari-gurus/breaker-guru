@@ -497,7 +497,6 @@ function renderPoints() {
   const filterCount = activeFilterCount();
   filterSummary.textContent = 'Filters and sorting' + (filterCount ? ' · ' + filterCount + ' active' : '');
   clearFilters.hidden = !filterCount && !search.value.trim();
-  syncSelection(rows.map(item => item.id));
   if (!rows.length) points.append(emptyNote(directory.points.length ? 'No devices match these filters.' : 'No devices recorded.'));
   for (const item of rows) {
     const card = row('point', item.id, item.name, item.kind === 'Switch'
@@ -551,6 +550,8 @@ function renderPoints() {
     points.append(card);
   }
   placeDetails(detail);
+  // Measures the page, so it must follow the rows: an empty list would clamp the scroll position.
+  syncSelection(rows.map(item => item.id));
 }
 
 /** Scroll offsets follow the real height of the bars that cover the top of the page. */
@@ -770,10 +771,11 @@ reviewBulk.onclick = () => {
   openOperation();
 };
 clearSelection.onclick = () => {
+  // The bar works from anywhere in the list, so stay at the first card below it.
+  // Clearing makes it stop sticking, so measure first.
+  const edge = bulkActions.getBoundingClientRect().bottom;
   selected.clear();
   renderPoints();
-  // The sticky bar works from anywhere in the list, so stay at the first card below it.
-  const edge = bulkActions.getBoundingClientRect().bottom;
   const card = Array.from(element('#points').querySelectorAll<HTMLElement>('article'))
     .find(item => item.getBoundingClientRect().bottom > edge);
   if (card) card.focus({ preventScroll: true });

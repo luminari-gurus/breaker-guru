@@ -1255,9 +1255,14 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.ok(await page.evaluate(() => document.activeElement.getBoundingClientRect().top >=
           document.querySelector('#bulk-actions').getBoundingClientRect().bottom), 'Focus stays clear of the bulk bar.');
         const place = await page.evaluate(() => window.scrollY);
-        await button('Clear selection', page).click();
+        // A locator click would first scroll the sticky bar toward its place in the page.
+        const clearBox = await button('Clear selection', page).boundingBox();
+        await page.mouse.click(clearBox.x + clearBox.width / 2, clearBox.y + clearBox.height / 2);
         assert.equal(await page.evaluate(() => window.scrollY), place, 'Clearing keeps the scroll position.');
-        assert.equal(await page.evaluate(() => document.activeElement.localName), 'article');
+        assert.ok(await page.evaluate(() => {
+          const card = document.activeElement.getBoundingClientRect();
+          return document.activeElement.localName === 'article' && card.bottom > 0 && card.top < innerHeight;
+        }), 'Clearing focuses a card that is on screen.');
 
         const longCard = page.locator('#record-b-large');
         const longLink = button('Fixture 01 · Second floor · Inferred', longCard);
