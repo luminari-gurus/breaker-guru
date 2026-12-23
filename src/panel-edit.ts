@@ -25,15 +25,20 @@ export function proposedSlots(directory: Directory, breaker: Breaker, slot: numb
       directory.breakers.some(other => other.id !== breaker.id && other.physicalSlots?.includes(item))));
   const labels = labelSlots(breaker);
   if (labels?.length === 2 && labels.includes(slot) && usable(labels)) return labels;
-  const moved = [slot, slot + 2];
-  return breaker.physicalSlots?.length === 2 && usable(moved) ? moved : [slot];
+  if (breaker.physicalSlots?.length === 2) {
+    for (const moved of [[slot, slot + 2], [slot - 2, slot]]) if (usable(moved)) return moved;
+  }
+  return [slot];
 }
 
-/** Slots showing this breaker now that would stop showing it once it is recorded at the given slots. */
+/** Slots showing or claimed by this breaker now that would stop being so once it is recorded at the given slots. */
 export function vacatedSlots(directory: Directory, breakerId: string, slots: PhysicalSlots) {
+  const labels = directory.breakers.find(item => item.id === breakerId)?.positions.map(Number) ?? [];
   const shown = panelLayout(directory).rows.flatMap(row => row.kind === 'pair' ? [row.odd, row.even] : [])
     .filter(slot => slot?.kind === 'recorded' ? slot.entry.breaker.id === breakerId
-      : slot?.kind === 'positioned' && slot.breaker.id === breakerId)
+      : slot?.kind === 'positioned' ? slot.breaker.id === breakerId
+        // The breaker is one of several listed for a contested slot.
+        : slot?.kind === 'conflict' && labels.includes(slot.position))
     .map(slot => slot!.position);
   return shown.filter(position => !slots.includes(position)).sort((a, b) => a - b);
 }

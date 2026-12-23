@@ -86,8 +86,9 @@ Non-numeric labels, out-of-range positions, and collisions (like `2` and
 position to open its circuit and navigate to connected devices. A blank
 position means there is no record, not that a physical slot is empty.
 Numbered labels suggest positions only until a position is explicitly recorded.
-Choose a blank, empty, or conflicting slot in the layout to record a breaker
-there, add a new one, or change its empty mark. **Confirm position…** turns a
+Choose a blank slot in the layout to record a breaker there, add a new one, or
+mark it empty. Choose a slot with conflicting entries to record which breaker
+is there, or a slot marked empty to clear its mark. **Confirm position…** turns a
 suggestion into a recorded position after you review it. Two linked slots
 appear as one block, and entered labels that differ from the recorded slots
 are pointed out. You can also choose **Edit panel positions** to record one

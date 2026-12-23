@@ -479,6 +479,15 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(await linkedPair.evaluate(node => node.closest('td').rowSpan), 2);
         await linkedPair.getByText('Entered labels differ: 2, 4').waitFor();
 
+        // Canceling returns focus to the button that opened the editor.
+        await button('Confirm position… Slot 10: 10 · Hall', authoredLayout).focus();
+        await page.keyboard.press('Enter');
+        await panelEdit.waitFor();
+        await page.keyboard.press('Escape');
+        await panelEdit.waitFor({ state: 'hidden' });
+        await page.waitForTimeout(50); // The close event runs after the dialog hides.
+        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Confirm position…');
+
         // Confirming a label suggestion opens the editor ready to save, and focus returns to the slot.
         await button('Confirm position… Slot 10: 10 · Hall', authoredLayout).tap();
         await panelEdit.getByText('Record slot 10 for 10 · Hall.', { exact: true }).waitFor();
@@ -498,7 +507,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         // Choosing a breaker that is already placed says which slots it leaves.
         const targetBreaker = panelEdit.getByRole('combobox', { name: 'Breaker', exact: true });
         await targetBreaker.selectOption({ label: '2, 4 · Study' });
-        await panelEdit.getByText('Slots 1, 3 will no longer show this breaker.', { exact: true }).waitFor();
+        await panelEdit.getByText('Slots 1, 3 will no longer be linked to this breaker.', { exact: true }).waitFor();
         await targetBreaker.selectOption('');
         await button('Add a new breaker at slot 9…', panelEdit).tap();
         const newBreaker = page.getByRole('dialog', { name: 'Add breaker', exact: true });

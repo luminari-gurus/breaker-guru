@@ -1423,9 +1423,10 @@ test('slot proposals follow labels and existing pairs without claiming taken slo
   // A partner slot that is recorded for another breaker or marked empty is left alone.
   assert.deepEqual(propose(breaker('a', ['2', '4']), 2, [breaker('b', ['B'], [4])]), [2]);
   assert.deepEqual(propose(breaker('a', ['2', '4']), 2, [], { recordedEmptySlots: [4] }), [2]);
-  // A recorded pair stays a pair when moved, unless it would run past the panel.
+  // A recorded pair stays a pair when moved, preferring the chosen slot as the upper one.
   assert.deepEqual(propose(breaker('a', ['A'], [1, 3]), 8), [8, 10]);
-  assert.deepEqual(propose(breaker('a', ['A'], [1, 3]), 11), [11]);
+  assert.deepEqual(propose(breaker('a', ['A'], [1, 3]), 11), [9, 11]);
+  assert.deepEqual(propose(breaker('a', ['A'], [1, 3]), 11, [], { recordedEmptySlots: [9] }), [11]);
 
   assert.equal(labelsMatchSlots(breaker('a', ['4', '02'], [2, 4])), true);
   assert.equal(labelsMatchSlots(breaker('a', ['2', '4'], [1, 3])), false);
@@ -1435,4 +1436,5 @@ test('slot proposals follow labels and existing pairs without claiming taken slo
   assert.deepEqual(vacatedSlots(panel([breaker('a', ['2', '4', '6'])]), 'a', [2]), [4, 6]);
   assert.deepEqual(vacatedSlots(panel([breaker('a', ['A'], [1, 3])]), 'a', [8, 10]), [1, 3]);
   assert.deepEqual(vacatedSlots(panel([breaker('a', ['2', '4'])]), 'a', [2, 4]), []);
+  assert.deepEqual(vacatedSlots(panel([breaker('a', ['2', '4']), breaker('b', ['4'])]), 'a', [2]), [4]);
 });

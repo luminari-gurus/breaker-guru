@@ -100,7 +100,7 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
       if (edit.kind === 'breaker' && edit.slots) {
         const vacated = vacatedSlots(before, edit.breakerId, edit.slots);
         if (vacated.length) {
-          notes.push((vacated.length === 1 ? 'Slot ' : 'Slots ') + vacated.join(', ') + ' will no longer show this breaker.');
+          notes.push((vacated.length === 1 ? 'Slot ' : 'Slots ') + vacated.join(', ') + ' will no longer be linked to this breaker.');
         }
       }
       if (displaced.length) {
@@ -147,7 +147,12 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
   empty.oninput = () => updatePreview();
   cancel.onclick = () => dialog.close();
   dialog.oncancel = event => { if (saving) event.preventDefault(); };
-  dialog.onclose = () => { if (!dialog.open && (target === null || !focusSlot(target))) trigger.focus(); };
+  dialog.onclose = () => {
+    if (dialog.open) return;
+    // Canceling returns focus to the slot's own button; saving re-renders the slots, which drops it.
+    if (target !== null && (document.activeElement?.closest('[data-slots]') || focusSlot(target))) return;
+    trigger.focus();
+  };
   form.onsubmit = async event => {
     event.preventDefault();
     if (saving || confirm.disabled) return;
