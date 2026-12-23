@@ -9,7 +9,7 @@ import { panelPrintProjection } from '../dist/panel-print.js';
 import { editSketchRoom } from '../dist/sketch-edit.js';
 import { artboardHeight, artboardWidth, blankSketch, newSketchRoomLabel, resizeRoomCorner, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
 import { panelLayout } from '../dist/panel-layout.js';
-import { labelsMatchSlots, previewPanelEdit, proposedSlots } from '../dist/panel-edit.js';
+import { labelsMatchSlots, previewPanelEdit, proposedSlots, vacatedSlots } from '../dist/panel-edit.js';
 import { applyPanelSettings, panelRoomChoices } from '../dist/panel-config.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
 import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, replacementFromWorkspace } from '../dist/workspace-backup.js';
@@ -1409,19 +1409,30 @@ test('stale tracking ignores revisions the tab already holds', () => {
   assert.equal(tab.isStale(), true);
 });
 
-test('slot proposals follow labels and existing pairs without leaving the panel', () => {
-  const breaker = (positions, physicalSlots) => ({ positions, ...(physicalSlots ? { physicalSlots } : {}) });
-  assert.deepEqual(proposedSlots(breaker(['4', '2']), 4, 42), [2, 4]);
-  assert.deepEqual(proposedSlots(breaker(['02', '04']), 2, 42), [2, 4]);
+test('slot proposals follow labels and existing pairs without claiming taken slots', () => {
+  const breaker = (id, positions, physicalSlots) =>
+    ({ id, panelId: 'main', name: id, positions, panelLabel: null, amps: null, poles: null, ...(physicalSlots ? { physicalSlots } : {}) });
+  const panel = (breakers, extra = {}) => ({ breakers, panelSettings: { roomId: null, slotCount: 12 }, ...extra });
+  const propose = (item, slot, others = [], extra = {}) => proposedSlots(panel([item, ...others], extra), item, slot);
+  assert.deepEqual(propose(breaker('a', ['4', '2']), 4), [2, 4]);
+  assert.deepEqual(propose(breaker('a', ['02', '04']), 2), [2, 4]);
   // Labels that name other slots, are not adjacent, or are not numbers propose only the chosen slot.
-  assert.deepEqual(proposedSlots(breaker(['2', '4']), 7, 42), [7]);
-  assert.deepEqual(proposedSlots(breaker(['2', '3']), 2, 42), [2]);
-  assert.deepEqual(proposedSlots(breaker(['2', 'A']), 2, 42), [2]);
+  assert.deepEqual(propose(breaker('a', ['2', '4']), 7), [7]);
+  assert.deepEqual(propose(breaker('a', ['2', '3']), 2), [2]);
+  assert.deepEqual(propose(breaker('a', ['2', 'A']), 2), [2]);
+  // A partner slot that is recorded for another breaker or marked empty is left alone.
+  assert.deepEqual(propose(breaker('a', ['2', '4']), 2, [breaker('b', ['B'], [4])]), [2]);
+  assert.deepEqual(propose(breaker('a', ['2', '4']), 2, [], { recordedEmptySlots: [4] }), [2]);
   // A recorded pair stays a pair when moved, unless it would run past the panel.
-  assert.deepEqual(proposedSlots(breaker(['A'], [1, 3]), 8, 12), [8, 10]);
-  assert.deepEqual(proposedSlots(breaker(['A'], [1, 3]), 11, 12), [11]);
+  assert.deepEqual(propose(breaker('a', ['A'], [1, 3]), 8), [8, 10]);
+  assert.deepEqual(propose(breaker('a', ['A'], [1, 3]), 11), [11]);
 
-  assert.equal(labelsMatchSlots(breaker(['4', '02'], [2, 4])), true);
-  assert.equal(labelsMatchSlots(breaker(['2', '4'], [1, 3])), false);
-  assert.equal(labelsMatchSlots(breaker(['A'], [1])), false);
+  assert.equal(labelsMatchSlots(breaker('a', ['4', '02'], [2, 4])), true);
+  assert.equal(labelsMatchSlots(breaker('a', ['2', '4'], [1, 3])), false);
+  assert.equal(labelsMatchSlots(breaker('a', ['A'], [1])), false);
+
+  // Recording some of a breaker's slots names the ones that stop showing it.
+  assert.deepEqual(vacatedSlots(panel([breaker('a', ['2', '4', '6'])]), 'a', [2]), [4, 6]);
+  assert.deepEqual(vacatedSlots(panel([breaker('a', ['A'], [1, 3])]), 'a', [8, 10]), [1, 3]);
+  assert.deepEqual(vacatedSlots(panel([breaker('a', ['2', '4'])]), 'a', [2, 4]), []);
 });

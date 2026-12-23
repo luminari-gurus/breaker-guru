@@ -11,7 +11,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, label?: string) => {
 };
 
 /** What to preselect when the position editor opens from a slot. */
-export type SlotRequest = { slot: number; change: 'breaker' | 'unmark'; breakerId?: string };
+export type SlotRequest = { slot: number; change: 'breaker' | 'unmark'; breakerId?: string; canAdd?: boolean };
 
 export function focusPanelSlot(view: HTMLElement, slot: number) {
   const target = view.querySelector<HTMLButtonElement>('[data-slots~="' + slot + '"] button');
@@ -71,7 +71,11 @@ export function renderPanelLayout(view: HTMLElement, directory: Directory, activ
     } else {
       const descriptions = { empty: 'Recorded empty', conflict: 'Conflicting entries', blank: 'No record' };
       const actions = { empty: 'Change…', conflict: 'Resolve…', blank: 'Record…' };
-      const button = edit('', 'layout-slot', { change: slot.kind === 'empty' ? 'unmark' : 'breaker' });
+      const button = edit('', 'layout-slot', {
+        change: slot.kind === 'empty' ? 'unmark' : 'breaker',
+        // A new breaker's label would not show at a slot that is marked empty or already contested.
+        canAdd: slot.kind === 'blank',
+      });
       button.append(el('span', position + ' · ' + descriptions[slot.kind]), el('strong', actions[slot.kind]));
       cell.append(button);
     }

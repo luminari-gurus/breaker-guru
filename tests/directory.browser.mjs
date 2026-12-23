@@ -490,9 +490,16 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         // An empty slot opens ready to clear its mark; a blank one can take a new breaker.
         await authoredLayout.getByRole('button', { name: /^Slot 2 · Recorded empty/ }).tap();
         await panelEdit.getByText('Slot 2 will no longer be marked empty.', { exact: true }).waitFor();
+        await panelChange.selectOption('breaker');
+        assert.equal(await panelEdit.locator('#panel-position-add').isVisible(), false);
         await panelEdit.getByRole('button', { name: 'Cancel' }).tap();
         await panelEdit.waitFor({ state: 'hidden' });
         await authoredLayout.getByRole('button', { name: /^Slot 9 · No record/ }).tap();
+        // Choosing a breaker that is already placed says which slots it leaves.
+        const targetBreaker = panelEdit.getByRole('combobox', { name: 'Breaker', exact: true });
+        await targetBreaker.selectOption({ label: '2, 4 · Study' });
+        await panelEdit.getByText('Slots 1, 3 will no longer show this breaker.', { exact: true }).waitFor();
+        await targetBreaker.selectOption('');
         await button('Add a new breaker at slot 9…', panelEdit).tap();
         const newBreaker = page.getByRole('dialog', { name: 'Add breaker', exact: true });
         await newBreaker.waitFor();

@@ -18,11 +18,24 @@ export const labelsMatchSlots = (breaker: Breaker) =>
   labelSlots(breaker)?.join(',') === (breaker.physicalSlots ?? []).join(',');
 
 /** A starting point for recording a breaker at a slot. The user still reviews and saves it. */
-export function proposedSlots(breaker: Breaker, slot: number, limit: number): PhysicalSlots {
+export function proposedSlots(directory: Directory, breaker: Breaker, slot: number): PhysicalSlots {
+  const limit = panelSlotLimit(directory);
+  const usable = (slots: number[]): slots is PhysicalSlots => validPhysicalSlots(slots, limit) &&
+    slots.every(item => item === slot || !(directory.recordedEmptySlots?.includes(item) ||
+      directory.breakers.some(other => other.id !== breaker.id && other.physicalSlots?.includes(item))));
   const labels = labelSlots(breaker);
-  if (labels?.length === 2 && labels.includes(slot) && validPhysicalSlots(labels, limit)) return labels;
+  if (labels?.length === 2 && labels.includes(slot) && usable(labels)) return labels;
   const moved = [slot, slot + 2];
-  return breaker.physicalSlots?.length === 2 && validPhysicalSlots(moved, limit) ? moved : [slot];
+  return breaker.physicalSlots?.length === 2 && usable(moved) ? moved : [slot];
+}
+
+/** Slots showing this breaker now that would stop showing it once it is recorded at the given slots. */
+export function vacatedSlots(directory: Directory, breakerId: string, slots: PhysicalSlots) {
+  const shown = panelLayout(directory).rows.flatMap(row => row.kind === 'pair' ? [row.odd, row.even] : [])
+    .filter(slot => slot?.kind === 'recorded' ? slot.entry.breaker.id === breakerId
+      : slot?.kind === 'positioned' && slot.breaker.id === breakerId)
+    .map(slot => slot!.position);
+  return shown.filter(position => !slots.includes(position)).sort((a, b) => a - b);
 }
 
 export function previewPanelEdit(directory: Directory, edit: PanelEdit) {

@@ -1,5 +1,5 @@
 import type { Directory } from './model.js';
-import { previewPanelEdit, proposedSlots, type PanelEdit } from './panel-edit.js';
+import { previewPanelEdit, proposedSlots, vacatedSlots, type PanelEdit } from './panel-edit.js';
 import type { SlotRequest } from './panel-layout-ui.js';
 import { panelSlotLimit } from './panel-positions.js';
 import { breakerName, byBreakerPosition } from './query.js';
@@ -30,13 +30,14 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
   let before: Directory;
   // The slot the editor was opened from, if any.
   let target: number | null = null;
+  let canAdd = false;
   let saving = false;
   let stale = false;
 
   const setBreakerFields = () => {
     const chosen = before.breakers.find(item => item.id === breaker.value);
     const slots = target === null ? chosen?.physicalSlots
-      : chosen ? proposedSlots(chosen, target, panelSlotLimit(before)) : [target];
+      : chosen ? proposedSlots(before, chosen, target) : [target];
     placement.value = slots?.length === 2 ? 'pair' : slots ? 'single' : 'none';
     start.value = slots ? String(slots[0]) : '';
   };
@@ -47,7 +48,7 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
     emptyField.hidden = editingBreaker;
     const hasStart = editingBreaker && placement.value !== 'none';
     startField.hidden = !hasStart;
-    addBreaker.hidden = target === null || !editingBreaker || Boolean(breaker.value);
+    addBreaker.hidden = !canAdd || !editingBreaker || Boolean(breaker.value);
     const limit = panelSlotLimit(before);
     placement.querySelector<HTMLOptionElement>('option[value="pair"]')!.disabled = limit < 3;
     start.max = String(placement.value === 'pair' ? limit - 2 : limit);
@@ -95,10 +96,18 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
           : 'Record ' + (edit.slots.length === 2 ? 'linked slots ' + edit.slots.join(' and ') : 'slot ' + edit.slots[0]) +
             ' for ' + breaker.selectedOptions[0]!.textContent + '.'
         : 'Slot ' + edit.slot + (edit.marked ? ' will be marked empty.' : ' will no longer be marked empty.');
-      if (displaced.length) {
-        warning.textContent = 'Overlapping labels will remain available below the layout. No breaker or device links will change: ' +
-          displaced.map(item => item.breaker.name + ' (' + item.label + ')').join(', ') + '.';
+      const notes: string[] = [];
+      if (edit.kind === 'breaker' && edit.slots) {
+        const vacated = vacatedSlots(before, edit.breakerId, edit.slots);
+        if (vacated.length) {
+          notes.push((vacated.length === 1 ? 'Slot ' : 'Slots ') + vacated.join(', ') + ' will no longer show this breaker.');
+        }
       }
+      if (displaced.length) {
+        notes.push('Overlapping labels will remain available below the layout. No breaker or device links will change: ' +
+          displaced.map(item => item.breaker.name + ' (' + item.label + ')').join(', ') + '.');
+      }
+      warning.textContent = notes.join(' ');
       confirm.disabled = saving;
       return next;
     } catch (reason) {
@@ -115,6 +124,7 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
     breaker.replaceChildren(new Option('Choose a breaker', ''), ...[...before.breakers].sort(byBreakerPosition)
       .map(item => new Option(breakerName(item), item.id)));
     target = request?.slot ?? null;
+    canAdd = request?.canAdd ?? false;
     change.value = request?.change ?? 'breaker';
     empty.value = target === null ? '' : String(target);
     addBreaker.textContent = 'Add a new breaker at slot ' + target + '…';
