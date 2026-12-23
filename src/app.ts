@@ -790,8 +790,8 @@ for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filter
   target.onchange = () => {
     if (target === filterFloor) {
       populateFilterRooms();
-      // Choosing a floor to view is a newer cue than where the last device went.
-      if (filterFloor.value) lastLocation = null;
+      // Choosing a different floor to view is a newer cue than where the last device went.
+      if (filterFloor.value && filterFloor.value !== lastLocation?.floorId) lastLocation = null;
     }
     renderFilteredViews();
   };

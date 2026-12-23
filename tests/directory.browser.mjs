@@ -287,7 +287,11 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           await button('Delete device', page).click();
           await page.getByRole('dialog').waitFor({ state: 'hidden' });
         }
-        // Filtering to another floor replaces the remembered location.
+        // Filtering to the remembered floor keeps its room; another floor replaces the location.
+        await combobox('Filter by floor', page).selectOption({ label: 'Upstairs' });
+        await button('Add device', page).click();
+        assert.deepEqual([await chosen(floorField), await chosen(roomField)], ['Upstairs', 'Landing']);
+        await button('Cancel', page).click();
         await combobox('Filter by floor', page).selectOption({ label: 'Ground floor' });
         await combobox('Filter by floor', page).selectOption({ label: 'Any floor' });
         await button('Add device', page).click();
