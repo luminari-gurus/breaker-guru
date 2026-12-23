@@ -33,7 +33,9 @@ export function proposedSlots(directory: Directory, breaker: Breaker, slot: numb
 
 /** Slots showing or claimed by this breaker now that would stop being so once it is recorded at the given slots. */
 export function vacatedSlots(directory: Directory, breakerId: string, slots: PhysicalSlots) {
-  const labels = directory.breakers.find(item => item.id === breakerId)?.positions.map(Number) ?? [];
+  const breaker = directory.breakers.find(item => item.id === breakerId);
+  // Once a breaker has recorded slots, the layout no longer reads its labels.
+  const labels = breaker && !breaker.physicalSlots ? breaker.positions.map(Number) : [];
   const shown = panelLayout(directory).rows.flatMap(row => row.kind === 'pair' ? [row.odd, row.even] : [])
     .filter(slot => slot?.kind === 'recorded' ? slot.entry.breaker.id === breakerId
       : slot?.kind === 'positioned' ? slot.breaker.id === breakerId

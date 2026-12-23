@@ -1437,4 +1437,5 @@ test('slot proposals follow labels and existing pairs without claiming taken slo
   assert.deepEqual(vacatedSlots(panel([breaker('a', ['A'], [1, 3])]), 'a', [8, 10]), [1, 3]);
   assert.deepEqual(vacatedSlots(panel([breaker('a', ['2', '4'])]), 'a', [2, 4]), []);
   assert.deepEqual(vacatedSlots(panel([breaker('a', ['2', '4']), breaker('b', ['4'])]), 'a', [2]), [4]);
+  assert.deepEqual(vacatedSlots(panel([breaker('a', ['5'], [1, 3]), breaker('b', ['5']), breaker('c', ['5'])]), 'a', [7]), [1, 3]);
 });
