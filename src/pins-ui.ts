@@ -10,6 +10,8 @@ const symbols: Record<DeviceKind, string> = { Outlet: 'O', Light: 'L', Switch: '
 const stateText = { inferred: 'Inferred', verified: 'Verified', unassigned: 'Unassigned' };
 const stateMark = { inferred: 'I', verified: 'V', unassigned: 'U' };
 
+const percentText = (fraction: number, digits: number) => String(Number((fraction * 100).toFixed(digits)));
+
 function position(element: HTMLElement, point: Placement) {
   element.style.left = point.x * 100 + '%';
   element.style.top = point.y * 100 + '%';
@@ -38,6 +40,7 @@ export function setupPins(
   const zoomIn = get<HTMLButtonElement>('zoom-in');
   const zoomOut = get<HTMLButtonElement>('zoom-out');
   const reset = get<HTMLButtonElement>('zoom-reset');
+  const names = get<HTMLInputElement>('show-pin-names');
   const add = get<HTMLButtonElement>('map-add-device');
   const form = get<HTMLFormElement>('placement-editor');
   const editorFields = get<HTMLFieldSetElement>('placement-editor-fields');
@@ -58,20 +61,28 @@ export function setupPins(
   let committing = false;
   let down: { id: number; x: number; y: number } | null = null;
   let dragged = false;
+  let wheel = 0;
 
-  function updateZoom(next: number, center = true) {
+  /** Zooms around a point in the viewport, or back to the top left when there is none. */
+  function updateZoom(next: number, anchor: { x: number; y: number } | null) {
     const old = levels[level]!;
     const scale = levels[Math.max(0, Math.min(levels.length - 1, next))]!;
-    const origin = { x: viewport.scrollLeft + viewport.clientWidth / 2, y: viewport.scrollTop + viewport.clientHeight / 2 };
+    const origin = anchor && { x: viewport.scrollLeft + anchor.x, y: viewport.scrollTop + anchor.y };
     level = levels.indexOf(scale);
     stage.style.width = scale * 100 + '%';
-    if (center) viewport.scrollTo(origin.x * scale / old - viewport.clientWidth / 2,
-      origin.y * scale / old - viewport.clientHeight / 2);
+    if (anchor && origin) {
+      // Only the stage scales; the viewport's padding does not.
+      const padding = { x: stage.offsetLeft, y: stage.offsetTop };
+      viewport.scrollTo((origin.x - padding.x) * scale / old + padding.x - anchor.x,
+        (origin.y - padding.y) * scale / old + padding.y - anchor.y);
+    }
     else viewport.scrollTo(0, 0);
     get('zoom-level').textContent = Math.round(scale * 100) + '%';
     zoomIn.disabled = level === levels.length - 1;
     zoomOut.disabled = level === 0;
   }
+
+  const center = () => ({ x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 });
 
   const pointField = () => percentPosition(x.valueAsNumber, y.valueAsNumber);
   function updateDraft() {
@@ -98,8 +109,9 @@ export function setupPins(
     editing = { before, id: point.id, placed: Boolean(point.placement) };
     removing = false;
     get('placement-title').textContent = 'Edit pin location: ' + point.name;
-    x.value = point.placement ? String(point.placement.x * 100) : '';
-    y.value = point.placement ? String(point.placement.y * 100) : '';
+    // Drops floating-point noise only, so saving an untouched field keeps its stored location.
+    x.value = point.placement ? percentText(point.placement.x, 10) : '';
+    y.value = point.placement ? percentText(point.placement.y, 10) : '';
     error.textContent = '';
     status.textContent = '';
     form.hidden = false;
@@ -107,7 +119,9 @@ export function setupPins(
     clearButton.disabled = false;
     selectPoint(point.id, false);
     syncPlacementMode();
-    x.focus();
+    // The editor sits directly above the map, so aligning its top shows both.
+    x.focus({ preventScroll: true });
+    form.scrollIntoView({ block: 'start' });
   }
 
   function stopEditing() {
@@ -250,6 +264,15 @@ export function setupPins(
         pin.setAttribute('aria-label', point.name + ' pin · ' + point.kind + ' · ' + state);
         pin.setAttribute('aria-pressed', String(selectedPoint?.id === point.id));
         position(pin, point.placement);
+        // The accessible name already covers this. Names near an edge open inwards.
+        const name = document.createElement('span');
+        name.className = 'pin-name';
+        name.setAttribute('aria-hidden', 'true');
+        name.textContent = point.name;
+        if (point.placement.x < .25) name.classList.add('from-left');
+        else if (point.placement.x > .75) name.classList.add('from-right');
+        if (point.placement.y > .8) name.classList.add('above');
+        pin.append(name);
         pins.append(pin);
       }
       list.append(group);
@@ -257,8 +280,9 @@ export function setupPins(
   }
 
   function focusPlacement(id: string) {
-    Array.from(list.querySelectorAll<HTMLButtonElement>('button'))
-      .find(button => button.dataset.editPin === id)?.focus();
+    // Filters changed during the edit can hide the device from the list.
+    (Array.from(list.querySelectorAll<HTMLButtonElement>('button'))
+      .find(button => button.dataset.editPin === id) ?? viewport).focus();
   }
 
   function sync() {
@@ -271,7 +295,7 @@ export function setupPins(
       if (editing) status.textContent = 'Pin edit canceled when the floor changed.';
       stopEditing();
     }
-    if (lastFloor !== floor.value || lastImage !== blob || hadSketch !== usesSketch) updateZoom(0, false);
+    if (lastFloor !== floor.value || lastImage !== blob || hadSketch !== usesSketch) updateZoom(0, null);
     lastFloor = floor.value;
     lastImage = blob;
     hadSketch = usesSketch;
@@ -311,30 +335,64 @@ export function setupPins(
   };
 
   stage.onpointerdown = event => {
-    down = event.target === activeSurface() ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+    down = event.target === activeSurface() && event.button === 0
+      ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
     dragged = false;
   };
   stage.onpointermove = event => {
-    if (down?.id === event.pointerId && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 7) dragged = true;
+    if (down?.id !== event.pointerId) return;
+    // The button can be released outside the window, before the drag was captured.
+    if (event.buttons === 0) { down = null; return; }
+    const moved = { x: event.clientX - down.x, y: event.clientY - down.y };
+    if (!dragged && Math.hypot(moved.x, moved.y) <= 7) return;
+    // Touch already pans natively. Capturing only once a drag starts leaves plain clicks on the image.
+    if (event.pointerType === 'mouse' && !hadSketch) {
+      if (!dragged) stage.setPointerCapture(event.pointerId);
+      // Pan by each step, so zooming or scrolling mid-drag does not make the map jump.
+      viewport.scrollBy(-moved.x, -moved.y);
+      down.x = event.clientX;
+      down.y = event.clientY;
+    }
+    dragged = true;
   };
+  stage.onpointerup = () => { down = null; };
   stage.onpointercancel = () => { dragged = true; down = null; };
+  // Trackpad pinches also arrive as wheel events with Ctrl held.
+  viewport.addEventListener('wheel', event => {
+    if (hadSketch || !event.ctrlKey) return;
+    event.preventDefault();
+    // Some browsers report mouse wheels in lines rather than pixels.
+    const delta = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? event.deltaY : event.deltaY * 20;
+    wheel = Math.sign(delta) === Math.sign(wheel) ? wheel + delta : delta;
+    if (Math.abs(wheel) < 40) return;
+    const view = viewport.getBoundingClientRect();
+    updateZoom(level + (wheel < 0 ? 1 : -1), {
+      x: event.clientX - view.left - viewport.clientLeft, y: event.clientY - view.top - viewport.clientTop,
+    });
+    wheel = 0;
+  }, { passive: false });
+  const syncNames = () => { pins.classList.toggle('show-names', names.checked); };
+  names.onchange = syncNames;
+  // Some browsers restore a checkbox on reload without a change event.
+  syncNames();
   stage.onclick = event => {
     const surface = activeSurface();
     if (!editing || removing || committing || submit.disabled || !surface || event.target !== surface || dragged ||
         (surface === image && (!image.complete || image.naturalWidth === 0))) return;
     const point = pointOnImage(event.clientX, event.clientY, surface.getBoundingClientRect());
     if (!point) return;
-    x.value = String(point.x * 100);
-    y.value = String(point.y * 100);
+    // A hundredth of a percent is readable and well under a pixel on screen.
+    x.value = percentText(point.x, 2);
+    y.value = percentText(point.y, 2);
     updateDraft();
     status.textContent = 'Location previewed. Use Save pin location to apply it.';
   };
   x.oninput = y.oninput = updateDraft;
   add.onclick = () => openRecord(undefined, floor.value);
   get('clear-active-record').onclick = () => { clearActive(); floor.focus(); };
-  zoomIn.onclick = () => { if (!hadSketch) updateZoom(level + 1); };
-  zoomOut.onclick = () => { if (!hadSketch) updateZoom(level - 1); };
-  reset.onclick = () => { if (!hadSketch) updateZoom(0, false); };
+  zoomIn.onclick = () => { if (!hadSketch) updateZoom(level + 1, center()); };
+  zoomOut.onclick = () => { if (!hadSketch) updateZoom(level - 1, center()); };
+  reset.onclick = () => { if (!hadSketch) updateZoom(0, null); };
   clearButton.onclick = () => {
     if (!editing?.placed || committing) return;
     removing = !removing;
@@ -400,7 +458,10 @@ export function setupPins(
     stopEditing();
     committed(next);
     submit.disabled = false;
-    focusPlacement(id);
+    // Stay at the map to show the result; filters can hide the pin, and clearing removes it.
+    const pin = Array.from(pins.querySelectorAll<HTMLButtonElement>('button')).find(button => button.dataset.point === id);
+    if (pin) pin.focus();
+    else focusPlacement(id);
     status.textContent = clearing
       ? 'Pin location cleared. The device record stays in the directory.'
       : 'Pin location saved in this browser.';

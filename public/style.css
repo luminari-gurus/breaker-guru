@@ -197,8 +197,8 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 .bulk-slot { display: grid; }
 .bulk-slot > * { grid-area: 1 / 1; }
 .bulk-actions:not(.active) #bulk-buttons, .bulk-actions.active #bulk-help { visibility: hidden; }
-:is(.device-detail, .bulk-actions.active) .secondary { background: #fff; box-shadow: inset 0 0 0 1px #b7cedd; }
-:is(.device-detail, .bulk-actions.active) .secondary:hover { background: #d9e7ef; }
+:is(.device-detail, .bulk-actions.active, #placement-editor) .secondary { background: #fff; box-shadow: inset 0 0 0 1px #b7cedd; }
+:is(.device-detail, .bulk-actions.active, #placement-editor) .secondary:hover { background: #d9e7ef; }
 .bulk-actions.active {
   position: sticky;
   top: var(--sticky-height);
@@ -271,6 +271,7 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 .map-explore { display: grid; gap: .5rem; min-width: 0; }
 #map-explore[hidden], #map-zoom-controls[hidden], #map-draft-pin[hidden], #placement-editor[hidden] { display: none; }
 #map-viewport {
+  position: relative; /* The stage's offsets are measured from here when zooming. */
   width: 100%;
   min-width: 0;
   max-height: min(50vh, 30rem);
@@ -286,7 +287,7 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   overflow: visible;
   overscroll-behavior: auto;
 }
-#map-stage { position: relative; width: 100%; }
+#map-stage { position: relative; width: 100%; -webkit-user-select: none; user-select: none; }
 #saved-plan, #saved-sketch { position: absolute; inset: 0; width: 100%; height: 100%; }
 #saved-plan { display: block; max-height: none; }
 #saved-plan[hidden], #saved-sketch[hidden] { display: none; }
@@ -367,10 +368,40 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   pointer-events: auto;
 }
 .map-pin[aria-pressed="true"] { background: #743916; outline: 3px solid #f9b84a; }
-#map-stage.placing { cursor: crosshair; }
+.map-pin[aria-pressed="true"] { z-index: 1; }
+.map-pin:is(:hover, :focus-visible) { z-index: 2; }
+.pin-name {
+  display: none;
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 9rem;
+  overflow: hidden;
+  padding: .05rem .4rem;
+  border: 1px solid #082c4e;
+  border-radius: .35rem;
+  background: #fff;
+  color: #102e47;
+  font-size: .78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* One name at a time has room to show in full. */
+.map-pin:is([aria-pressed="true"], :hover, :focus-visible) .pin-name { white-space: normal; overflow-wrap: anywhere; }
+.pin-name.from-left { left: 0; transform: none; }
+.pin-name.from-right { left: auto; right: 0; transform: none; }
+.pin-name.above { top: auto; bottom: calc(100% + 5px); }
+.show-names .pin-name, .map-pin:is([aria-pressed="true"], :hover, :focus-visible) .pin-name { display: block; }
+#map-viewport:not(.map-viewport-sketch) #map-stage { cursor: grab; }
+#map-viewport:not(.map-viewport-sketch) #map-stage:active { cursor: grabbing; }
+#map-viewport #map-stage.placing { cursor: crosshair; }
 #map-stage.placing .map-pin { pointer-events: none; }
 #map-draft-pin {
   position: absolute;
+  z-index: 3;
   width: 22px;
   height: 22px;
   border-radius: 50%;
@@ -383,7 +414,8 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #map-device-lists h4 { margin: .5rem 0; }
 #map-device-lists ul { padding-left: 1.2rem; margin-block: .5rem 1rem; }
 #map-device-lists li { margin-block: .5rem; }
-#placement-editor { border: 1px solid #9ab9cc; border-radius: .65rem; padding: 1rem; }
+#placement-editor { border: 1px solid #9ab9cc; border-radius: .65rem; padding: 1rem; background: #eaf5fb; }
+#map-status { min-height: 1.5rem; }
 #placement-editor legend { font-weight: 700; }
 #placement-editor .inline { margin-top: .7rem; }
 #placement-editor input { width: 8rem; max-width: 100%; }

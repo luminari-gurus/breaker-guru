@@ -114,9 +114,11 @@ edit devices without using the image. Select **Place pin** or **Move pin** to
 edit a location deliberately. Tap the image to preview a location, or enter
 horizontal and vertical percentages. Save to apply it, or choose **Clear
 pin…** while editing a placed pin to remove only its map location without
-deleting the device. Touch scrolling or
-arrow keys pan the focused map; zooming and resizing do not move stored
-pins. Moving a device to a different floor clears its old location.
+deleting the device. The editor opens
+directly above the map. Dragging, touch scrolling, or arrow keys pan an image;
+the zoom buttons or Ctrl with the scroll wheel zoom it.
+None of these move stored pins. A selected pin shows its device name; choose
+**Show device names on the map** to label them all. Moving a device to a different floor clears its old location.
 
 Select a breaker in the panel or inspect a device to see its circuit on
 the map. The floor breakdown shows total placed and unplaced devices and
