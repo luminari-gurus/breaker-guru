@@ -471,7 +471,57 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Show panel layout', page).click();
         const authoredLayout = page.getByRole('region', { name: 'Panel layout', exact: true });
         await authoredLayout.getByText('Slot 2 · Recorded empty', { exact: true }).waitFor();
-        await authoredLayout.getByRole('button', { name: /^Slot 3 · Linked slots 1 and 3/ }).waitFor();
+        await authoredLayout.getByRole('button', { name: /^Linked slots 1 and 3/ }).waitFor();
+
+        // The linked pair is one block, and its differing labels are pointed out.
+        const linkedPair = authoredLayout.getByRole('button', { name: /^Linked slots 1 and 3/ });
+        assert.equal(await linkedPair.count(), 1);
+        assert.equal(await linkedPair.evaluate(node => node.closest('td').rowSpan), 2);
+        await linkedPair.getByText('Entered labels differ: 2, 4').waitFor();
+
+        // Canceling returns focus to the button that opened the editor.
+        await button('Confirm position… Slot 10: 10 · Hall', authoredLayout).focus();
+        await page.keyboard.press('Enter');
+        await panelEdit.waitFor();
+        await page.keyboard.press('Escape');
+        await panelEdit.waitFor({ state: 'hidden' });
+        await page.waitForTimeout(50); // The close event runs after the dialog hides.
+        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Confirm position…');
+
+        // Confirming a label suggestion opens the editor ready to save, and focus returns to the slot.
+        await button('Confirm position… Slot 10: 10 · Hall', authoredLayout).tap();
+        await panelEdit.getByText('Record slot 10 for 10 · Hall.', { exact: true }).waitFor();
+        await panelSave.tap();
+        await panelEdit.waitFor({ state: 'hidden' });
+        await authoredLayout.getByText('Slot 10 · Recorded position', { exact: true }).waitFor();
+        await page.waitForFunction(() => document.activeElement.closest('td')?.dataset.slots === '10');
+
+        // An empty slot opens ready to clear its mark; a blank one can take a new breaker.
+        await authoredLayout.getByRole('button', { name: /^Slot 2 · Recorded empty/ }).tap();
+        await panelEdit.getByText('Slot 2 will no longer be marked empty.', { exact: true }).waitFor();
+        await panelChange.selectOption('breaker');
+        assert.equal(await panelEdit.locator('#panel-position-add').isVisible(), false);
+        await panelEdit.getByRole('button', { name: 'Cancel' }).tap();
+        await panelEdit.waitFor({ state: 'hidden' });
+        await authoredLayout.getByRole('button', { name: /^Slot 9 · No record/ }).tap();
+        // Choosing a breaker that is already placed says which slots it leaves.
+        const targetBreaker = panelEdit.getByRole('combobox', { name: 'Breaker', exact: true });
+        await targetBreaker.selectOption({ label: '2, 4 · Study' });
+        await panelEdit.getByText('Slots 1, 3 will no longer be linked to this breaker.', { exact: true }).waitFor();
+        await targetBreaker.selectOption('');
+        await button('Add a new breaker at slot 9…', panelEdit).tap();
+        const newBreaker = page.getByRole('dialog', { name: 'Add breaker', exact: true });
+        await newBreaker.waitFor();
+        assert.equal(await panelEdit.isVisible(), false);
+        assert.equal(await page.getByLabel('Panel positions (one per line)').inputValue(), '9');
+        await page.getByLabel('Name', { exact: true }).fill('Attic fan');
+        await submit(page);
+        await authoredLayout.getByRole('button', { name: /^Slot 9 · Suggested by label/ }).waitFor();
+        assert.equal(await page.evaluate(() => document.activeElement.closest('td')?.dataset.slots), '9');
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        await button('Delete breaker: 9 · Attic fan', page).click();
+        await page.getByRole('dialog').getByRole('button', { name: 'Delete breaker', exact: true }).click();
+        await page.getByRole('dialog').waitFor({ state: 'hidden' });
 
         // Delete breaker unassigns device without deleting it.
         await button('Delete breaker: 10 · Hall', page).click();
@@ -1041,13 +1091,13 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Show panel layout', target).click();
         const layout = target.getByRole('region', { name: 'Panel layout', exact: true });
         await layout.getByText('Slot 2 · Recorded empty', { exact: true }).waitFor();
-        await layout.getByRole('button', { name: /^Slot 3 · Linked slots 1 and 3/ }).waitFor();
+        await layout.getByRole('button', { name: /^Linked slots 1 and 3/ }).waitFor();
         await button('View assigned room', target).click();
         assert.equal(await target.evaluate(() => document.activeElement.id), 'record-r1');
 
         // Circuit/map UI integration across an image and a sketch, with a filtered
         // and an unplaced device. Show an excluded device without changing search.
-        const slot = layout.getByRole('button', { name: /^Slot 3 · Linked slots 1 and 3/ });
+        const slot = layout.getByRole('button', { name: /^Linked slots 1 and 3/ });
         await slot.focus();
         await target.keyboard.press('Enter');
         assert.equal(await target.evaluate(() => document.activeElement.id), 'record-b1');

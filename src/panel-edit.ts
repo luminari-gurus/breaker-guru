@@ -1,4 +1,4 @@
-import { validate, type Directory } from './model.js';
+import { validate, type Breaker, type Directory } from './model.js';
 import { panelLayout } from './panel-layout.js';
 import { panelSlotLimit, validPhysicalSlots, type PhysicalSlots } from './panel-positions.js';
 import { indexedArrayOnly } from './record-shape.js';
@@ -6,6 +6,44 @@ import { indexedArrayOnly } from './record-shape.js';
 export type PanelEdit =
   | { kind: 'breaker'; breakerId: string; slots: PhysicalSlots | null }
   | { kind: 'empty'; slot: number; marked: boolean };
+
+/** Whole-number labels as slots, in order, or null when any label is not one. */
+function labelSlots(breaker: Breaker) {
+  return breaker.positions.every(label => /^[0-9]+$/.test(label))
+    ? [...new Set(breaker.positions.map(Number))].sort((a, b) => a - b) : null;
+}
+
+/** Whether the entered labels name exactly the recorded slots. */
+export const labelsMatchSlots = (breaker: Breaker) =>
+  labelSlots(breaker)?.join(',') === (breaker.physicalSlots ?? []).join(',');
+
+/** A starting point for recording a breaker at a slot. The user still reviews and saves it. */
+export function proposedSlots(directory: Directory, breaker: Breaker, slot: number): PhysicalSlots {
+  const limit = panelSlotLimit(directory);
+  const usable = (slots: number[]): slots is PhysicalSlots => validPhysicalSlots(slots, limit) &&
+    slots.every(item => item === slot || !(directory.recordedEmptySlots?.includes(item) ||
+      directory.breakers.some(other => other.id !== breaker.id && other.physicalSlots?.includes(item))));
+  const labels = labelSlots(breaker);
+  if (labels?.length === 2 && labels.includes(slot) && usable(labels)) return labels;
+  if (breaker.physicalSlots?.length === 2) {
+    for (const moved of [[slot, slot + 2], [slot - 2, slot]]) if (usable(moved)) return moved;
+  }
+  return [slot];
+}
+
+/** Slots showing or claimed by this breaker now that would stop being so once it is recorded at the given slots. */
+export function vacatedSlots(directory: Directory, breakerId: string, slots: PhysicalSlots) {
+  const breaker = directory.breakers.find(item => item.id === breakerId);
+  // Once a breaker has recorded slots, the layout no longer reads its labels.
+  const labels = breaker && !breaker.physicalSlots ? breaker.positions.map(Number) : [];
+  const shown = panelLayout(directory).rows.flatMap(row => row.kind === 'pair' ? [row.odd, row.even] : [])
+    .filter(slot => slot?.kind === 'recorded' ? slot.entry.breaker.id === breakerId
+      : slot?.kind === 'positioned' ? slot.breaker.id === breakerId
+        // The breaker is one of several listed for a contested slot.
+        : slot?.kind === 'conflict' && labels.includes(slot.position))
+    .map(slot => slot!.position);
+  return shown.filter(position => !slots.includes(position)).sort((a, b) => a - b);
+}
 
 export function previewPanelEdit(directory: Directory, edit: PanelEdit) {
   const noChange = { next: null, displaced: [] };
