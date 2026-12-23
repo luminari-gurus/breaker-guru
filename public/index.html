@@ -15,16 +15,18 @@
       <strong>Breaker Guru</strong>
       <span class="sample">Local workspace</span>
     </div></header>
-    <div id="stale-banner" class="stale-banner" hidden>
-      <p id="stale-message" role="status"></p>
-      <button id="reload-latest" type="button">Reload latest data</button>
+    <div class="sticky-top">
+      <div id="stale-banner" class="stale-banner" hidden>
+        <p id="stale-message" role="status"></p>
+        <button id="reload-latest" type="button">Reload latest data</button>
+      </div>
+      <nav class="view-links" aria-label="Directory views">
+        <a href="#locations">Rooms</a><a href="#panel-view">Panel</a><a href="#device-view">Devices</a><a href="#floor-plans">Map</a><a href="#backup-tools">Backups</a>
+      </nav>
     </div>
     <main>
       <h1>Circuit directory</h1>
       <p>Look up a breaker or find the devices linked to it.</p>
-      <nav class="inline view-links" aria-label="Directory views">
-        <a href="#panel-view">Panel</a><a href="#device-view">Device table</a><a href="#floor-plans">Map</a>
-      </nav>
       <p id="status" role="status">Opening local directory…</p>
       <noscript>Enable JavaScript to use the local directory.</noscript>
       <section id="locations" aria-labelledby="location-title">
@@ -65,35 +67,42 @@
           </div>
           <fieldset id="filters" class="filters" disabled>
             <legend>Find devices</legend>
-            <label class="wide">Search devices <input id="search" type="search" placeholder="Name, room or breaker"></label>
-            <label>Filter by floor <select id="filter-floor"></select></label>
-            <label>Filter by room <select id="filter-room"></select></label>
-            <label>Filter by type <select id="filter-kind"></select></label>
-            <label>Filter by circuit <select id="filter-circuit"></select></label>
-            <label>Filter by confidence <select id="filter-confidence"></select></label>
-            <label>Sort devices by
-              <select id="sort">
-                <option value="name">Name</option><option value="room">Room</option>
-                <option value="slot">Panel position</option><option value="kind">Type</option>
-                <option value="confidence">Confidence</option>
-              </select>
-            </label>
-            <button id="clear-filters" class="secondary wide">Clear filters</button>
+            <label>Search devices <input id="search" type="search" placeholder="Name, room or breaker"></label>
+            <details id="filter-options">
+              <summary id="filter-summary">Filters and sorting</summary>
+              <div class="filter-grid">
+                <label>Filter by floor <select id="filter-floor"></select></label>
+                <label>Filter by room <select id="filter-room"></select></label>
+                <label>Filter by type <select id="filter-kind"></select></label>
+                <label>Filter by circuit <select id="filter-circuit"></select></label>
+                <label>Filter by confidence <select id="filter-confidence"></select></label>
+                <label>Sort devices by
+                  <select id="sort">
+                    <option value="name">Name</option><option value="room">Room</option>
+                    <option value="slot">Panel position</option><option value="kind">Type</option>
+                    <option value="confidence">Confidence</option>
+                  </select>
+                </label>
+              </div>
+            </details>
           </fieldset>
-          <p id="device-count" role="status"></p>
-          <div class="bulk-actions" aria-label="Bulk assignment">
-            <p id="selection-count" role="status">No devices selected</p>
-            <div class="inline">
+          <div class="device-results">
+            <p id="device-count" role="status"></p>
+            <button type="button" id="clear-filters" class="secondary" hidden>Clear filters</button>
+          </div>
+          <div id="bulk-actions" class="bulk-actions" role="group" aria-label="Bulk assignment">
+            <p id="selection-count" role="status"></p>
+            <div class="inline" id="bulk-buttons" hidden>
               <button type="button" id="review-bulk" disabled>Review bulk assignment</button>
               <button type="button" id="clear-selection" class="secondary" disabled>Clear selection</button>
             </div>
-            <p id="bulk-help">Filter by unassigned confidence, then select the devices to link.</p>
+            <p id="bulk-help"></p>
           </div>
-          <div id="points"></div>
           <section id="device-detail" class="device-detail" aria-labelledby="device-detail-title" tabindex="-1" hidden>
             <h3 id="device-detail-title">Device details</h3>
             <div id="device-detail-content"></div>
           </section>
+          <div id="points"></div>
         </section>
       </div>
       <section id="floor-plans" aria-labelledby="plan-title">

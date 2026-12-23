@@ -44,6 +44,9 @@ const submit = element<HTMLButtonElement>('#save');
 const submitAnother = element<HTMLButtonElement>('#save-another');
 const editorStatus = element('#editor-status');
 const filters = element<HTMLFieldSetElement>('#filters');
+const filterOptions = element<HTMLDetailsElement>('#filter-options');
+const filterSummary = element('#filter-summary');
+const clearFilters = element<HTMLButtonElement>('#clear-filters');
 const layoutToggle = element<HTMLButtonElement>('#panel-layout-toggle');
 const layoutView = element('#panel-layout');
 const search = element<HTMLInputElement>('#search');
@@ -239,6 +242,13 @@ function activeFilters(): Filters {
   };
 }
 
+/** Filters that narrow the list, not the search text or the sort order. */
+const activeFilterCount = () =>
+  [filterFloor, filterRoom, filterKind, filterCircuit, filterConfidence].filter(select => select.value).length;
+
+// The filter fields cannot take focus while they are collapsed.
+const focusFilters = () => (filterOptions.open ? filterConfidence : filterSummary).focus();
+
 function selectRecord(selection: Selection) {
   activeRecord = selection;
   // Activating the explicitly revealed pin (including to edit it) should
@@ -314,6 +324,14 @@ function locationName(point: Directory['points'][number]) {
     directory.rooms.find(room => room.id === point.roomId)?.name].filter(Boolean).join(' · ');
 }
 
+/** Keeps the details beside the card they describe, or above the list when filters hide that card. */
+function placeDetails(content: HTMLElement) {
+  const { point } = resolveSelection(directory, activeRecord);
+  const card = point && document.getElementById('record-' + point.id);
+  if (card) card.after(content);
+  else element('#points').before(content);
+}
+
 function renderDetails() {
   const { point } = resolveSelection(directory, activeRecord);
   const detail = element('#device-detail');
@@ -347,6 +365,10 @@ function renderDetails() {
     actions.append(button('Delete selected device', 'secondary', () => reviewDeviceDelete(point.id)));
   }
   if (point.placement) actions.append(button('Show selected device on map', 'secondary', () => showOnMap(point.id)));
+  actions.append(button('Close details', 'secondary', () => {
+    selectRecord(null);
+    if (!focusRecord(point.id)) search.focus();
+  }));
   content.append(actions);
 }
 
@@ -463,10 +485,16 @@ function confidenceLabel(value: Confidence | 'unassigned') {
 
 function renderPoints() {
   const points = element('#points');
+  const detail = element('#device-detail');
+  // Move the details out first so that replacing the rows does not discard them.
+  points.before(detail);
   points.replaceChildren();
   const rows = query(directory, activeFilters());
   const { point: active } = resolveSelection(directory, activeRecord);
   element('#device-count').textContent = rows.length + ' of ' + directory.points.length + ' devices';
+  const filterCount = activeFilterCount();
+  filterSummary.textContent = 'Filters and sorting' + (filterCount ? ' · ' + filterCount + ' active' : '');
+  clearFilters.hidden = !filterCount && !search.value.trim();
   syncSelection(rows.map(item => item.id));
   if (!rows.length) points.append(emptyNote(directory.points.length ? 'No devices match these filters.' : 'No devices recorded.'));
   for (const item of rows) {
@@ -520,6 +548,7 @@ function renderPoints() {
     card.append(actions);
     points.append(card);
   }
+  placeDetails(detail);
 }
 
 function syncSelection(visibleIds: readonly string[]) {
@@ -527,12 +556,16 @@ function syncSelection(visibleIds: readonly string[]) {
   const hidden = [...selected].filter(id => !visible.has(id)).length;
   element('#selection-count').textContent = selected.size
     ? selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by filters' : '')
-    : 'No devices selected';
+    : '';
+  element('#bulk-actions').classList.toggle('active', selected.size > 0);
+  element('#bulk-buttons').hidden = !selected.size;
   reviewBulk.disabled = !selected.size || !directory.breakers.length;
   clearSelection.disabled = !selected.size;
-  element('#bulk-help').textContent = directory.breakers.length
-    ? 'Filter by unassigned confidence, then select the devices to link.'
+  const help = element('#bulk-help');
+  help.textContent = directory.breakers.length
+    ? 'To link several devices to one breaker, choose Select on each one.'
     : 'Add a breaker before assigning selected devices.';
+  help.hidden = !directory.points.length || (selected.size > 0 && directory.breakers.length > 0);
 }
 
 function locationFor(point: Directory['points'][number]) {
@@ -726,7 +759,7 @@ reviewBulk.onclick = () => {
   reviewOperation();
   openOperation();
 };
-clearSelection.onclick = () => { selected.clear(); renderPoints(); filterConfidence.focus(); };
+clearSelection.onclick = () => { selected.clear(); renderPoints(); focusFilters(); };
 destination.onchange = reviewOperation;
 stop.onclick = () => operation.close();
 operation.oncancel = event => { if (operating) event.preventDefault(); };
@@ -814,12 +847,15 @@ operationForm.onsubmit = async event => {
               : 'Breaker deleted. Its former devices are still in the directory.';
   status.textContent = message;
   if (command.type === 'remove-plan') element('#plan-status').textContent = message;
-  const focusTarget = command.type === 'bulk' ? '#filter-confidence'
-    : command.type === 'delete-switch' || command.type === 'delete-device' ? '#add-point'
-      : command.type === 'delete-room' ? '#add-room'
-        : command.type === 'delete-floor' ? '#add-floor'
-          : command.type === 'remove-plan' ? '#choose-plan'
-            : '#add-breaker';
+  if (command.type === 'bulk') {
+    focusFilters();
+    return;
+  }
+  const focusTarget = command.type === 'delete-switch' || command.type === 'delete-device' ? '#add-point'
+    : command.type === 'delete-room' ? '#add-room'
+      : command.type === 'delete-floor' ? '#add-floor'
+        : command.type === 'remove-plan' ? '#choose-plan'
+          : '#add-breaker';
   element(focusTarget).focus();
 };
 
@@ -853,6 +889,11 @@ function syncStaleBanner() {
     ? 'Workspace updated in another tab. Reload before editing; unsaved entries here will be lost.'
     : '';
 }
+// The bar grows when the banner shows or wraps; scroll offsets follow its real height.
+const stickyTop = element('.sticky-top');
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty('--sticky-height', stickyTop.offsetHeight + 'px');
+}).observe(stickyTop);
 element('#reload-latest').onclick = () => location.reload();
 onRevision(revision => {
   revisions.notice(revision);
@@ -881,7 +922,8 @@ for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filter
     renderFilteredViews();
   };
 }
-element('#clear-filters').onclick = () => { resetFilters(); renderFilteredViews(); };
+// The button hides once nothing is filtered, so focus moves to the search field.
+clearFilters.onclick = () => { resetFilters(); renderFilteredViews(); search.focus(); };
 
 form.onsubmit = async event => {
   event.preventDefault();
@@ -968,7 +1010,7 @@ const openVerify = setupVerify(() => directory, (next, id) => {
   status.textContent = 'Device marked verified. Saved in this browser.';
   if (verifiedFocus === 'detail') element('#device-detail').focus();
   // A confidence filter can hide the device as soon as it is verified.
-  else if (!focusRecord(id)) filterConfidence.focus();
+  else if (!focusRecord(id)) focusFilters();
 });
 
 const syncBackup = setupBackup(() => directory, next => {
