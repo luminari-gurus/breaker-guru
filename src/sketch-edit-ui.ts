@@ -214,8 +214,8 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
 
   canvas.onpointerdown = event => {
     if (!event.isPrimary || event.button !== 0 || drag || removing || stale || saving || handles.hidden) return;
-    // A finger on the room scrolls the dialog; the grip moves the room instead.
-    const moves = event.target === grip || (event.target === draftShape && event.pointerType !== 'touch');
+    // A finger or stylus on the room scrolls the dialog; the grip moves the room instead.
+    const moves = event.target === grip || (event.target === draftShape && event.pointerType === 'mouse');
     const target = moves ? { corner: null, handle: event.target as HTMLElement }
       : corners.find(({ handle }) => handle === event.target);
     if (!target) return;

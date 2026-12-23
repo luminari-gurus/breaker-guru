@@ -340,6 +340,9 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
     width: 44px;
     height: 44px;
     transform: translate(-50%, -50%);
+    /* On a tiny room the grip wins its circle; the corners' larger targets still reach past it. */
+    z-index: 1;
+    border-radius: 50%;
     pointer-events: auto;
     touch-action: none;
     cursor: move;

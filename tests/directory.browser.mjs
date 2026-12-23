@@ -946,6 +946,24 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await roomEditor.getByRole('spinbutton', { name: 'Left', exact: true }).fill(String(resized[0]));
         await sketchPreview.evaluate(el => el.scrollIntoView({ block: 'center' }));
 
+        // Even on the smallest room, the grip and every corner can be touched.
+        const size = async (w, h) => {
+          await roomEditor.getByRole('spinbutton', { name: 'Width', exact: true }).fill(String(w));
+          await roomEditor.getByRole('spinbutton', { name: 'Height', exact: true }).fill(String(h));
+          await sketchPreview.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        };
+        await size(40, 40);
+        const reach = await roomEditor.locator('#room-sketch-draft').evaluate(room => {
+          const box = room.getBoundingClientRect();
+          const at = (dx, dy) => {
+            const node = document.elementFromPoint(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy);
+            return node?.dataset.roomCorner ?? ('roomMove' in (node?.dataset ?? {}) ? 'grip' : node?.id);
+          };
+          return [at(0, 0), at(12, 12), at(-28, -28), at(28, -28), at(-28, 28), at(28, 28)];
+        });
+        assert.deepEqual(reach, ['grip', 'grip', 'top-left', 'top-right', 'bottom-left', 'bottom-right']);
+        await size(resized[2], resized[3]);
+
         // A swipe over the room scrolls the dialog without moving the room.
         const roomBox = await roomEditor.locator('#room-sketch-draft').boundingBox();
         const onRoom = { x: roomBox.x + 14, y: roomBox.y + roomBox.height / 2 };
