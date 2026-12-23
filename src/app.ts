@@ -13,6 +13,7 @@ import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
 import { applyEdit, canBeControlled, deviceKinds, removeFloorPlan, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
 import { breakerName, byBreakerPosition, byName, confidenceOf, query, type Filters, type Sort } from './query.js';
+import { onRevision, staleTracker } from './revision-notice.js';
 import { load, save, StaleEdit } from './storage.js';
 import {
   bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewDeleteBreaker,
@@ -86,6 +87,7 @@ const editNames = { floor: 'floor', room: 'room', breaker: 'breaker', point: 'de
 const confidenceOptions = [['inferred', 'Inferred'], ['verified', 'Verified']] as const;
 
 let directory: Directory;
+const revisions = staleTracker();
 let activeRecord: Selection = null;
 let spotlightPin: string | null = null;
 // Verifying removes the button that opened the dialog, so focus returns to its container.
@@ -790,9 +792,29 @@ function render() {
   renderBreakers();
   renderPoints();
   renderDetails();
+  revisions.hold(directory.revision);
+  syncStaleBanner();
   syncBackup();
   planControls.sync();
 }
+
+function syncStaleBanner() {
+  const banner = element('#stale-banner');
+  const stale = revisions.isStale();
+  if (banner.hidden === !stale) return;
+  banner.hidden = !stale;
+  // Filled after the live region is shown so screen readers announce it.
+  element('#stale-message').textContent = stale
+    ? 'Workspace updated in another tab. Reload before editing; unsaved entries here will be lost.'
+    : '';
+}
+element('#reload-latest').onclick = () => location.reload();
+onRevision(revision => {
+  revisions.notice(revision);
+  if (!directory) return;
+  syncStaleBanner();
+  syncBackup();
+});
 
 function busy(value: boolean) {
   fields.disabled = cancel.disabled = submit.disabled = submitAnother.disabled = value;
@@ -913,7 +935,7 @@ const syncBackup = setupBackup(() => directory, next => {
   resetFilters();
   status.textContent = '';
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !verifyDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !element<HTMLDialogElement>('#plan-preview').open);
+}, () => !editor.open && !operation.open && !switchDialog.open && !verifyDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !element<HTMLDialogElement>('#plan-preview').open, revisions.isStale);
 
 const pinControls = setupPins(() => directory, next => {
   directory = next;
