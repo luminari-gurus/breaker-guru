@@ -37,6 +37,9 @@ Visit **http://127.0.0.1:4173**. Add a sample floor, room, breaker, and
 devices. In the breaker editor, enter one position per line (for example
 `2` on one line and `4` on the next). A reading's amperage and pole count
 can stay unknown. Add a device with or without an assigned room or breaker.
+When recording several devices in one room, use **Save & add another**; new
+devices start on the last-used floor and room until you reload or filter by
+another floor.
 Follow links in either direction and use the search and filters on
 the device directory. A new or different breaker link starts as inferred.
 Edit the saved device again to mark the same link verified and add an

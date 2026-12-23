@@ -39,6 +39,8 @@ const evidence = element<HTMLInputElement>('#evidence');
 const error = element('#error');
 const cancel = element<HTMLButtonElement>('#cancel');
 const submit = element<HTMLButtonElement>('#save');
+const submitAnother = element<HTMLButtonElement>('#save-another');
+const editorStatus = element('#editor-status');
 const filters = element<HTMLFieldSetElement>('#filters');
 const layoutToggle = element<HTMLButtonElement>('#panel-layout-toggle');
 const layoutView = element('#panel-layout');
@@ -85,6 +87,8 @@ let directory: Directory;
 let activeRecord: Selection = null;
 let spotlightPin: string | null = null;
 let editing: { type: Edit['type']; id?: string };
+// Where the last new device was saved. Kept in memory only, so a reload forgets it.
+let lastLocation: { floorId: string; roomId: string } | null = null;
 
 function text(tag: string, value: string) {
   const node = document.createElement(tag);
@@ -124,7 +128,8 @@ function syncAssignment() {
 function edit(type: Edit['type'], id?: string, initialFloor?: string) {
   editing = { type, id };
   form.reset();
-  error.textContent = '';
+  error.textContent = editorStatus.textContent = '';
+  submitAnother.hidden = type !== 'point' || Boolean(id);
   element('#editor-title').textContent = (id ? 'Edit ' : 'Add ') + editNames[type];
   element('#breaker-fields').hidden = type !== 'breaker';
   element('#location-fields').hidden = type !== 'room' && type !== 'point';
@@ -150,16 +155,16 @@ function edit(type: Edit['type'], id?: string, initialFloor?: string) {
   } else {
     const item = currentPoint();
     nameInput.value = item?.name ?? '';
-    options(floor, names(directory.floors), item?.floorId ?? initialFloor ?? filterFloor.value);
+    options(floor, names(directory.floors), item?.floorId ?? initialFloor ?? lastLocation?.floorId ?? filterFloor.value);
     element('#moving-floor-note').hidden = !item?.placement;
-    roomOptions(item?.roomId ?? '');
+    roomOptions(item ? item.roomId ?? '' : lastLocation?.roomId ?? '');
     options(kind, deviceKinds.map(k => [k, k]), item?.kind ?? 'Outlet');
     options(assignment, [['', 'Unassigned'], ...breakerOptions()], item?.assignment?.breakerId ?? '');
     options(confidence, confidenceOptions, item?.assignment?.confidence ?? 'inferred');
     evidence.value = item?.assignment?.evidence ?? '';
     syncAssignment();
   }
-  editor.showModal();
+  if (!editor.open) editor.showModal();
 }
 
 floor.onchange = () => { if (editing.type === 'point') roomOptions(''); };
@@ -772,7 +777,7 @@ function render() {
 }
 
 function busy(value: boolean) {
-  fields.disabled = cancel.disabled = submit.disabled = value;
+  fields.disabled = cancel.disabled = submit.disabled = submitAnother.disabled = value;
   submit.textContent = value ? 'Saving…' : 'Save';
 }
 
@@ -783,7 +788,11 @@ editor.oncancel = event => { if (submit.disabled) event.preventDefault(); };
 search.oninput = renderFilteredViews;
 for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filterConfidence, sort]) {
   target.onchange = () => {
-    if (target === filterFloor) populateFilterRooms();
+    if (target === filterFloor) {
+      populateFilterRooms();
+      // Choosing a floor to view is a newer cue than where the last device went.
+      if (filterFloor.value) lastLocation = null;
+    }
     renderFilteredViews();
   };
 }
@@ -793,6 +802,7 @@ form.onsubmit = async event => {
   event.preventDefault();
   if (submit.disabled) return;
   const { type, id } = editing;
+  const addAnother = event.submitter === submitAnother;
   const name = nameInput.value;
   let next: Directory;
   try {
@@ -815,7 +825,7 @@ form.onsubmit = async event => {
     return;
   }
   busy(true);
-  error.textContent = '';
+  error.textContent = editorStatus.textContent = '';
   status.textContent = '';
   try {
     directory = await save(directory, next);
@@ -827,9 +837,17 @@ form.onsubmit = async event => {
   } finally {
     busy(false);
   }
-  editor.close();
+  if (type === 'point' && !id) lastLocation = { floorId: floor.value, roomId: room.value };
+  if (!addAnother) editor.close();
   render();
   status.textContent = 'Saved in this browser.';
+  if (addAnother) {
+    const place = [floor, room].filter(select => select.value).map(select => select.selectedOptions[0]!.text);
+    edit('point');
+    editorStatus.textContent = 'Saved ' + name.trim() + ' · ' + place.join(' · ') + '. Add the next device.';
+    nameInput.focus();
+    return;
+  }
   if (id && !focusRecord(id)) element('#add-' + type).focus();
 };
 

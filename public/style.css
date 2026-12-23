@@ -102,9 +102,9 @@ input, select {
   font-weight: normal;
   margin-block: .25rem;
 }
-.actions { justify-content: flex-end; margin-top: 1.4rem; }
+.actions { justify-content: flex-end; flex-wrap: wrap; margin-top: 1.4rem; }
 #error, #status.failure { color: #a12c16; font-weight: 600; }
-#error:not(:empty) { margin-top: 1rem; }
+#error:not(:empty), #editor-status:not(:empty) { margin-top: 1rem; }
 
 #locations { margin-block: 0 1.25rem; }
 .inline { display: flex; gap: .5rem; flex-wrap: wrap; }

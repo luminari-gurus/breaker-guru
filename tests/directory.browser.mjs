@@ -181,6 +181,13 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await submit(page);
         await button('Add device', page).click();
         await page.getByLabel('Name', { exact: true }).fill('Entry switch');
+        // New devices start where the last one was saved.
+        const floorField = combobox('Floor', page);
+        const roomField = combobox('Room (optional)', page);
+        const chosen = field => field.evaluate(select => select.selectedOptions[0].text);
+        assert.deepEqual([await chosen(floorField), await chosen(roomField)], ['Upstairs', 'Landing']);
+        await floorField.selectOption({ label: 'Ground floor' });
+        assert.equal(await chosen(roomField), 'No room');
         await combobox('Device type', page).selectOption('Switch');
         await submit(page);
 
@@ -240,6 +247,52 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await swDialog.getByRole('checkbox', { name: /West wall · Outlet/ }).check();
         await button('Save switch controls', page).click();
         await swDialog.waitFor({ state: 'hidden' });
+
+        // Log several devices without leaving the editor; only the location carries over.
+        const deviceEditor = page.getByRole('dialog', { name: 'Add device', exact: true });
+        const another = button('Save & add another', page);
+        const nameField = page.getByLabel('Name', { exact: true });
+        await button('Add floor', page).click();
+        assert.equal(await another.isVisible(), false);
+        await button('Cancel', page).click();
+        await button('Edit device: Hall light', page).click();
+        assert.equal(await another.isVisible(), false);
+        await button('Cancel', page).click();
+        await button('Add device', page).click();
+        await nameField.fill('Walk one');
+        await floorField.selectOption({ label: 'Upstairs' });
+        await roomField.selectOption({ label: 'Landing' });
+        await combobox('Device type', page).selectOption('Light');
+        await combobox('Breaker', page).selectOption({ label: '10 · Hall' });
+        await another.tap();
+        await deviceEditor.getByText('Saved Walk one · Upstairs · Landing. Add the next device.').waitFor();
+        assert.equal(await nameField.inputValue(), '');
+        assert.equal(await nameField.evaluate(node => node === document.activeElement), true);
+        assert.deepEqual(await Promise.all([floorField, roomField, combobox('Device type', page),
+          combobox('Breaker', page)].map(chosen)), ['Upstairs', 'Landing', 'Outlet', 'Unassigned']);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        assert.ok((await another.boundingBox()).height >= 44);
+        // An empty name keeps the editor open without saving a record.
+        await another.tap();
+        assert.equal(await deviceEditor.isVisible(), true);
+        // Enter still performs the plain save and closes the editor.
+        await nameField.fill('Walk two');
+        await page.keyboard.press('Enter');
+        await deviceEditor.waitFor({ state: 'hidden' });
+        for (const [name, state] of [['Walk one', 'Inferred'], ['Walk two', 'Unassigned']]) {
+          const card = devices.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
+          await card.getByText(state, { exact: true }).waitFor();
+          assert.match(await card.innerText(), /Upstairs[\s\S]*Landing/);
+          await button('Delete device: ' + name, page).click();
+          await button('Delete device', page).click();
+          await page.getByRole('dialog').waitFor({ state: 'hidden' });
+        }
+        // Filtering to another floor replaces the remembered location.
+        await combobox('Filter by floor', page).selectOption({ label: 'Ground floor' });
+        await combobox('Filter by floor', page).selectOption({ label: 'Any floor' });
+        await button('Add device', page).click();
+        assert.deepEqual([await chosen(floorField), await chosen(roomField)], ['Ground floor', 'No room']);
+        await button('Cancel', page).click();
 
         // Exercise a real cross-floor batch, including an item hidden by filters.
         await button('Add device', page).click();
