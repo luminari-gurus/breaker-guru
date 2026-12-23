@@ -567,6 +567,12 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         }, 6);
         await page.getByText('2 of 2 devices').waitFor();
 
+        // The app's own buttons open the pickers; the native inputs stay hidden.
+        for (const id of ['#plan-file', '#backup-file']) assert.equal(await page.locator(id).isVisible(), false);
+        // Row actions show a short label but keep the device in the accessible name.
+        assert.equal(await button('View details: West wall', page).innerText(), 'View details');
+        assert.equal(await button('Edit record: West wall', page).innerText(), 'Edit record');
+
         // Upload PNG, verify object URL revocation, then replace with EXIF-rotated JPEG.
         await page.evaluate(() => {
           window.revokedPlans = [];
@@ -1210,6 +1216,16 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await page.keyboard.press('Escape');
         await longDel.waitFor({ state: 'hidden' });
         assert.notEqual(await wheelPage(), pageTop, 'The page scrolls again once the modal closes.');
+
+        // Long linked-device lists stay collapsed, and an opened one survives a re-render.
+        const longCard = page.locator('#record-b-large');
+        const longLink = button('Fixture 01 · Second floor · Inferred', longCard);
+        assert.equal(await longLink.isVisible(), false);
+        await longCard.getByText('Linked devices: 51', { exact: true }).click();
+        await longLink.waitFor();
+        await button('Select circuit: 10, 12 · Upper fixtures', page).click();
+        assert.equal(await longLink.isVisible(), true);
+        await longCard.getByText('Linked devices: 51', { exact: true }).click();
 
         // Panel layout conflict & nonstandard fallback.
         await button('Show panel layout', page).click();

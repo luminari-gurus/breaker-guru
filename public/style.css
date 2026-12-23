@@ -4,6 +4,8 @@
   font: 1rem/1.5 system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
+/* Author display rules would otherwise reveal hidden controls such as file inputs. */
+[hidden] { display: none !important; }
 body, h1, h2, p, fieldset { margin: 0; }
 h1, h2 { line-height: 1.2; letter-spacing: -.035em; }
 h1 { font-size: clamp(1.8rem, 5vw, 2.5rem); margin-bottom: .45rem; }
@@ -127,11 +129,35 @@ input, select {
 #verify-link, #verify-note { margin-top: .75rem; }
 #error:not(:empty), #editor-status:not(:empty) { margin-top: 1rem; }
 
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .1rem .6rem;
+  border: 1px solid;
+  border-radius: 1rem;
+  font-size: .84rem;
+  font-weight: 650;
+}
+/* The mark is decorative: the label carries the state, so it has empty alternative text. */
+.badge::before { content: "–"; content: "–" / ""; }
+.badge-verified { color: #14572f; background: #e4f5ea; }
+.badge-verified::before { content: "✓"; content: "✓" / ""; }
+.badge-inferred { color: #6b4200; background: #fff3d9; }
+.badge-inferred::before { content: "~"; content: "~" / ""; }
+.badge-unassigned { color: #45586a; background: #f0f3f6; }
+.card-circuit { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .75rem; }
+.card-actions { align-items: center; margin-top: .3rem; }
+.card-actions .pick { margin: 0; padding-inline: .5rem; }
+article summary { min-height: 44px; padding-block: .6rem; font-size: .92rem; font-weight: 650; cursor: pointer; }
+
 #locations { margin-block: 0 1.25rem; }
 .inline { display: flex; gap: .5rem; flex-wrap: wrap; }
 .location-group { padding: .7rem 1.25rem; border-top: 1px solid #dce6ee; }
 .location-group li { margin-block: .4rem; overflow-wrap: anywhere; }
-.location-group li .secondary { margin-inline-start: .6rem; margin-top: .25rem; }
+.location-group ul { padding: 0; margin-block: .5rem 0; list-style: none; }
+.location-group li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.location-group li > span { min-width: 0; padding-inline-start: 1rem; }
 .filters {
   margin: 1.1rem 1.25rem .5rem;
   display: grid;
@@ -155,7 +181,7 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 }
 .pick { display: flex; gap: .5rem; align-items: center; font-size: .9rem; min-height: 44px; }
 .pick input { width: 1.15rem; min-height: auto; flex: none; margin: 0; }
-.breaker-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.breaker-actions { display: flex; flex: none; gap: .5rem; }
 .layout-controls { padding: .65rem 1.25rem; }
 .panel-settings-summary { padding: .65rem 1.25rem 0; overflow-wrap: anywhere; }
 #view-panel-room[hidden] { display: none; }

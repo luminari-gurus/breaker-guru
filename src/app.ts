@@ -72,6 +72,9 @@ const stop = element<HTMLButtonElement>('#operation-cancel');
 const destination = element<HTMLSelectElement>('#destination');
 const operationError = element('#operation-error');
 const selected = new Set<string>();
+// Breaker cards whose long device list is open, so a re-render keeps them open.
+const expandedBreakers = new Set<string>();
+const maxOpenLinks = 6;
 let pending:
   | { type: 'bulk'; ids: string[] }
   | { type: 'delete'; breakerId: string }
@@ -102,6 +105,12 @@ function text(tag: string, value: string) {
   return node;
 }
 
+function emptyNote(value: string) {
+  const note = text('p', value);
+  note.className = 'empty';
+  return note;
+}
+
 function button(label: string, style: string, action: () => void) {
   const node = document.createElement('button');
   node.type = 'button';
@@ -109,6 +118,19 @@ function button(label: string, style: string, action: () => void) {
   node.className = style;
   node.onclick = action;
   return node;
+}
+
+/** Shows a short label but names the record for assistive tech, so rows stay scannable. */
+function namedButton(label: string, name: string, action: () => void) {
+  const node = button(label, 'secondary', action);
+  node.setAttribute('aria-label', label + ': ' + name);
+  return node;
+}
+
+function confidenceBadge(value: Confidence | 'unassigned') {
+  const badge = text('span', confidenceLabel(value));
+  badge.className = 'badge badge-' + value;
+  return badge;
 }
 
 function options(select: HTMLSelectElement, values: ReadonlyArray<readonly [string, string]>, value = select.value) {
@@ -304,7 +326,7 @@ function renderDetails() {
   const floor = directory.floors.find(f => f.id === point.floorId)?.name ?? '';
   const room = directory.rooms.find(r => r.id === point.roomId)?.name ?? 'No room';
   content.append(text('p', [point.kind, floor, room].join(' · ')));
-  content.append(text('p', confidenceLabel(confidenceOf(point))));
+  content.append(confidenceBadge(confidenceOf(point)));
   if (related) content.append(link(related.id, 'View breaker: ' + breakerName(related), 'breaker'));
   if (point.assignment?.evidence) content.append(text('p', 'Assignment evidence: ' + point.assignment.evidence));
   appendControlDetails(content, point);
@@ -357,14 +379,18 @@ function renderLocations() {
     else {
       const ul = document.createElement('ul');
       for (const r of rooms) {
-        const li = text('li', r.name);
+        const li = document.createElement('li');
+        li.append(text('span', r.name));
         li.id = 'record-' + r.id;
         li.tabIndex = -1;
-        const change = button('Edit room', 'secondary', () => edit('room', r.id));
+        const change = button('Edit', 'secondary', () => edit('room', r.id));
         change.setAttribute('aria-label', 'Edit room: ' + r.name + ' on ' + item.name);
-        const remove = button('Delete room', 'secondary', () => reviewRoomDelete(r.id));
+        const remove = button('Delete', 'secondary', () => reviewRoomDelete(r.id));
         remove.setAttribute('aria-label', 'Delete room: ' + r.name + ' on ' + item.name);
-        li.append(change, remove);
+        const actions = document.createElement('div');
+        actions.className = 'breaker-actions';
+        actions.append(change, remove);
+        li.append(actions);
         ul.append(li);
       }
       group.append(ul);
@@ -390,25 +416,37 @@ function renderBreakers() {
       label: 'Delete breaker: ' + breakerName(b),
       run: () => reviewDelete(b.id),
     });
-    const select = button('Select circuit: ' + breakerName(b), 'secondary', () => selectCircuit(b.id));
+    const select = namedButton('Select circuit', breakerName(b), () => selectCircuit(b.id));
     select.setAttribute('aria-pressed', String(active?.id === b.id));
     if (active?.id === b.id) {
       card.classList.add('selected-record');
       card.append(text('p', 'Selected circuit'));
     }
-    card.append(select);
     card.append(text('p', (b.amps === null ? 'Rating unknown' : b.amps + ' A') +
       ' · ' + (b.poles === null ? 'Pole count unknown' : b.poles + (b.poles === 1 ? ' pole' : ' poles'))));
     if (b.panelLabel) card.append(text('p', 'Panel label: ' + b.panelLabel));
     const linked = directory.points.filter(point => point.assignment?.breakerId === b.id).sort(byName);
-    card.append(text('p', linked.length ? 'Linked devices: ' + linked.length : 'No linked devices'));
+    const count = linked.length ? 'Linked devices: ' + linked.length : 'No linked devices';
+    let links: HTMLElement = card;
+    if (linked.length > maxOpenLinks) {
+      const group = document.createElement('details');
+      group.open = expandedBreakers.has(b.id);
+      group.ontoggle = () => {
+        if (group.open) expandedBreakers.add(b.id);
+        else expandedBreakers.delete(b.id);
+      };
+      group.append(text('summary', count));
+      card.append(group);
+      links = group;
+    } else card.append(text('p', count));
     for (const point of linked) {
       const floorName = directory.floors.find(f => f.id === point.floorId)?.name ?? '';
-      card.append(link(point.id, point.name + ' · ' + floorName + ' · ' + confidenceLabel(confidenceOf(point)), 'device'));
+      links.append(link(point.id, point.name + ' · ' + floorName + ' · ' + confidenceLabel(confidenceOf(point)), 'device'));
     }
+    card.append(select);
     breakers.append(card);
   }
-  if (!breakers.childElementCount) breakers.append(text('p', 'Add a breaker to start the panel directory.'));
+  if (!breakers.childElementCount) breakers.append(emptyNote('Add a breaker to start the panel directory.'));
   if (!layoutView.hidden) renderPanelLayout(layoutView, directory, active?.id, selectCircuit);
 }
 
@@ -419,7 +457,7 @@ layoutToggle.onclick = () => {
   if (!layoutView.hidden) renderPanelLayout(layoutView, directory, resolveSelection(directory, activeRecord).breaker?.id, selectCircuit);
 };
 
-function confidenceLabel(value: string) {
+function confidenceLabel(value: Confidence | 'unassigned') {
   return value !== 'unassigned' ? value === 'verified' ? 'Verified' : 'Inferred' : 'Unassigned';
 }
 
@@ -430,7 +468,7 @@ function renderPoints() {
   const { point: active } = resolveSelection(directory, activeRecord);
   element('#device-count').textContent = rows.length + ' of ' + directory.points.length + ' devices';
   syncSelection(rows.map(item => item.id));
-  if (!rows.length) points.append(text('p', directory.points.length ? 'No devices match these filters.' : 'No devices recorded.'));
+  if (!rows.length) points.append(emptyNote(directory.points.length ? 'No devices match these filters.' : 'No devices recorded.'));
   for (const item of rows) {
     const card = row('point', item.id, item.name, item.kind === 'Switch'
       ? { label: 'Delete switch: ' + item.name, run: () => reviewSwitchDelete(item.id) }
@@ -439,19 +477,24 @@ function renderPoints() {
       card.classList.add('selected-record');
       card.append(text('p', 'Selected device'));
     }
-    const use = button('View details: ' + item.name, 'secondary', () => {
+    const use = namedButton('View details', item.name, () => {
       selectRecord({ kind: 'device', id: item.id });
       element('#device-detail').focus();
     });
     use.setAttribute('aria-pressed', String(active?.id === item.id));
-    card.append(use);
-    if (item.placement) card.append(button('Show on map: ' + item.name, 'secondary', () => showOnMap(item.id)));
+    const actions = document.createElement('div');
+    actions.className = 'inline card-actions';
+    actions.append(use);
+    if (item.placement) actions.append(namedButton('Show on map', item.name, () => showOnMap(item.id)));
     const floorName = directory.floors.find(f => f.id === item.floorId)?.name ?? '';
     const roomName = directory.rooms.find(r => r.id === item.roomId)?.name ?? 'No room';
     const b = directory.breakers.find(b => b.id === item.assignment?.breakerId);
     card.append(text('p', [item.kind, floorName, roomName].join(' · ')));
-    card.append(text('p', confidenceLabel(confidenceOf(item))));
-    if (b) card.append(link(b.id, breakerName(b), 'breaker'));
+    const circuit = document.createElement('div');
+    circuit.className = 'card-circuit';
+    circuit.append(confidenceBadge(confidenceOf(item)));
+    if (b) circuit.append(link(b.id, breakerName(b), 'breaker'));
+    card.append(circuit);
     if (item.assignment?.evidence) card.append(text('p', 'Evidence: ' + item.assignment.evidence));
     if (confidenceOf(item) === 'inferred') {
       const verify = button('Mark verified…', 'secondary', () => {
@@ -459,7 +502,7 @@ function renderPoints() {
         openVerify(item.id);
       });
       verify.setAttribute('aria-label', 'Mark verified: ' + item.name);
-      card.append(verify);
+      actions.append(verify);
     }
     const label = document.createElement('label');
     label.className = 'pick';
@@ -471,8 +514,10 @@ function renderPoints() {
       else selected.delete(item.id);
       syncSelection(rows.map(row => row.id));
     };
-    label.append(checkbox, 'Select ' + item.name + ' on ' + floorName + ' for bulk assignment');
-    card.append(label);
+    checkbox.setAttribute('aria-label', 'Select ' + item.name + ' on ' + floorName + ' for bulk assignment');
+    label.append(checkbox, 'Select');
+    actions.append(label);
+    card.append(actions);
     points.append(card);
   }
 }
