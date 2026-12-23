@@ -621,9 +621,25 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         const yField = page.getByRole('spinbutton', { name: 'From top (%)' });
         await xField.fill('30');
         await yField.fill('24');
+        // The editor and the map are on screen together, so a tap can be previewed and saved in place.
+        assert.ok(await page.evaluate(() => {
+          const top = document.querySelector('.sticky-top').getBoundingClientRect().bottom;
+          const editor = document.querySelector('#placement-editor').getBoundingClientRect();
+          const map = document.querySelector('#map-viewport').getBoundingClientRect();
+          return editor.top >= top && map.top >= editor.bottom && map.top < innerHeight;
+        }), 'The pin editor opens directly above the visible map.');
         await button('Save pin location', page).click();
         const westPin = button('West wall pin · Outlet · Inferred', page);
         await westPin.waitFor();
+        // Saving returns to the new pin, which is selected and so shows its name.
+        await page.waitForFunction(() => document.activeElement.classList.contains('map-pin'));
+        const pinName = westPin.locator('.pin-name');
+        assert.equal(await pinName.isVisible(), true);
+        await button('Clear map selection', page).click();
+        await page.mouse.move(1, 1);
+        assert.equal(await pinName.isVisible(), false);
+        await page.getByRole('checkbox', { name: 'Show device names on the map' }).check();
+        assert.equal(await pinName.isVisible(), true);
 
         const replacePlan = viewPlan.getByRole('button', { name: 'Replace floor plan' });
         const assertOriginalPlan = async () => {
@@ -710,6 +726,33 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await page.setViewportSize({ width: 520, height: 740 });
         assert.deepEqual(await actualPlacement(), [30, 24]);
         await page.setViewportSize({ width: 360, height: 740 });
+
+        // Ctrl+wheel zooms one step per notch, a mouse drag pans, and neither moves the pin.
+        await map.scrollIntoViewIfNeeded();
+        const mapBox = await map.boundingBox();
+        const middle = { x: mapBox.x + mapBox.width / 2, y: mapBox.y + mapBox.height / 2 };
+        await map.evaluate(el => el.scrollTo(0, 0));
+        const onStage = () => page.locator('#map-stage').evaluate((stage, { x, y }) => {
+          const box = stage.getBoundingClientRect();
+          return [(x - box.left) / box.width, (y - box.top) / box.height];
+        }, middle);
+        const pointedAt = await onStage();
+        await page.mouse.move(middle.x, middle.y);
+        await page.keyboard.down('Control');
+        await page.mouse.wheel(0, -100);
+        await page.locator('#zoom-level').getByText('200%').waitFor();
+        await page.keyboard.up('Control');
+        const pannedFrom = await map.evaluate(el => el.scrollLeft);
+        const zoomedAt = await onStage();
+        // Only the horizontal axis overflows with this small fixture, so only it can follow.
+        assert.ok(Math.abs(zoomedAt[0] - pointedAt[0]) < 0.01, 'Zooming keeps the point under the cursor.');
+        await page.mouse.down();
+        await page.mouse.move(middle.x - 40, middle.y - 30, { steps: 4 });
+        await page.mouse.up();
+        const pannedTo = await map.evaluate(el => el.scrollLeft);
+        assert.ok(Math.abs(pannedTo - pannedFrom - 40) <= 1,
+          'The image follows the drag.');
+        assert.deepEqual(await actualPlacement(), [30, 24]);
 
         // Explicitly clear placements via replacement, not via image removal.
         await chooseImage(png, 'replacement.png');
