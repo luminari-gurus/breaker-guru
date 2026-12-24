@@ -541,6 +541,19 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 .panel-sheet thead th:nth-child(3) { width: 37%; }
 .panel-sheet thead th:last-child { width: 20%; }
 .panel-sheet tbody + tbody tr:first-child > * { border-top: 2px solid #64818e; }
+#panel-print-format { margin-top: .75rem; }
+#panel-print-format .pick { margin-top: .25rem; }
+#panel-print-format legend { font-weight: 650; }
+/* Capped at a physical width so the printed table can be trimmed to a card. */
+.panel-sheet .panel-card { max-width: 7in; border: 2px solid #64818e; font-size: .85em; line-height: 1.3; }
+.panel-sheet .panel-card :is(th, td) { padding: .2rem .35rem; border: 1px solid #a9b5bb; }
+.panel-sheet .panel-card thead th:nth-child(odd) { width: 3.8em; }
+.panel-sheet .panel-card thead th:nth-child(even) { width: auto; }
+/* A row shared by two staggered linked pairs has no cell of its own to give it height. */
+.panel-sheet .panel-card tbody tr { height: 2.2em; }
+.panel-sheet h3 { margin-block: .75rem .3rem; font-size: 1em; }
+.panel-sheet ul { margin: 0; padding-inline-start: 1.25rem; }
+.panel-sheet li { overflow-wrap: anywhere; }
 
 @page { margin: 12mm; }
 @media print {
@@ -548,10 +561,10 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   body > :not(#panel-print-output) { display: none !important; }
   #panel-print-output { display: block !important; margin: 0; }
   #panel-print-output :is(p, a, small) { color: #000; }
-  .panel-sheet :is(h2, caption) { break-after: avoid; }
+  .panel-sheet :is(h2, h3, caption) { break-after: avoid; }
   .panel-sheet thead { display: table-header-group; }
-  .panel-sheet tr { break-inside: avoid; }
-  .panel-sheet th, .panel-sheet td { border-color: #666; }
+  .panel-sheet :is(tr, li) { break-inside: avoid; }
+  .panel-sheet :is(th, td), .panel-sheet .panel-card, .panel-sheet .panel-card :is(th, td) { border-color: #666; }
 }
 
 

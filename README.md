@@ -188,7 +188,14 @@ without listing their names. Photos, floor plans, placement data, switch
 links, evidence notes, and unrelated workspace details are not included.
 Avoid putting private details in the labels you intend to print. Printing
 the ordinary app without an open preview does not print any workspace
-records. The sheet is not an indication of live power or electrical safety.
+records. Choose **Panel-door card** in the preview for a compact sheet to trim
+and tape inside the panel door. It shows odd and even slots side by side,
+including linked slots and recorded empty slots, up to the configured slot
+count, with the panel's assigned room. Each circuit lists up to six devices by
+area and counts the rest. An asterisk marks an inferred link and a dagger marks
+a slot suggested by its label. Entries that do not fit a slot are listed below.
+A panel with many slots or long names can take more than one page.
+Neither sheet is an indication of live power or electrical safety.
 
 ## Workspace backups and local deletion
 

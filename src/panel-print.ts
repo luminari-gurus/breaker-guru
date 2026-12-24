@@ -25,9 +25,8 @@ export type PrintedDirectory = {
   inferred: number;
 };
 
-// This is the entire print allowlist. Do not pass a workspace, a device
-// record, or markup to the renderer; those include non-printable fields.
-export function panelPrintProjection(directory: Directory): PrintedDirectory {
+// The only device fields any printout may use, in print order by breaker.
+export function printedDevices(directory: Directory) {
   const floors = new Map(directory.floors.map(floor => [floor.id, floor.name]));
   const rooms = new Map(directory.rooms.map(room => [room.id, room.name]));
   const byBreaker = new Map<string, PrintedDevice[]>();
@@ -48,16 +47,26 @@ export function panelPrintProjection(directory: Directory): PrintedDirectory {
     });
     byBreaker.set(point.assignment.breakerId, entries);
   }
+  for (const entries of byBreaker.values()) {
+    entries.sort((a, b) =>
+      textOrder.compare(a.floor, b.floor) || textOrder.compare(a.room ?? '', b.room ?? '') ||
+      textOrder.compare(a.name, b.name) || textOrder.compare(a.kind, b.kind) ||
+      textOrder.compare(a.confidence, b.confidence));
+  }
+  return { panel: mainPanel.name, byBreaker, unassigned, inferred };
+}
+
+// This is the entire print allowlist. Do not pass a workspace, a device
+// record, or markup to the renderer; those include non-printable fields.
+export function panelPrintProjection(directory: Directory): PrintedDirectory {
+  const { panel, byBreaker, unassigned, inferred } = printedDevices(directory);
   const breakers = directory.breakers.filter(breaker => breaker.panelId === mainPanel.id)
     .map(breaker => ({ ...breaker, printPositions: orderedPositions(breaker) }))
     .sort((a, b) => textOrder.compare(a.printPositions[0]!, b.printPositions[0]!) || byName(a, b))
     .map(breaker => ({
       positions: breaker.printPositions, label: breaker.name, panelLabel: breaker.panelLabel,
       amps: breaker.amps, poles: breaker.poles,
-      devices: (byBreaker.get(breaker.id) ?? []).sort((a, b) =>
-        textOrder.compare(a.floor, b.floor) || textOrder.compare(a.room ?? '', b.room ?? '') ||
-        textOrder.compare(a.name, b.name) || textOrder.compare(a.kind, b.kind) ||
-        textOrder.compare(a.confidence, b.confidence)),
+      devices: byBreaker.get(breaker.id) ?? [],
     }));
-  return { panel: mainPanel.name, breakers, unassigned, inferred };
+  return { panel, breakers, unassigned, inferred };
 }

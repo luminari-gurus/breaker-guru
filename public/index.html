@@ -430,6 +430,11 @@
     <dialog id="panel-print-preview" aria-labelledby="panel-print-title" aria-describedby="panel-print-note">
       <h2 id="panel-print-title" tabindex="-1" autofocus>Panel print preview</h2>
       <p id="panel-print-note">The printout includes the recorded labels and device areas below. Review them before sharing. Floor plans, photos, evidence notes and other workspace details are omitted.</p>
+      <fieldset id="panel-print-format">
+        <legend>Print format</legend>
+        <label class="pick"><input name="print-format" type="radio" value="directory" autocomplete="off" checked> Full directory, one row per device</label>
+        <label class="pick"><input name="print-format" type="radio" value="card" id="panel-print-card" autocomplete="off"> Panel-door card, odd and even slots side by side</label>
+      </fieldset>
       <div id="panel-preview-content" class="panel-sheet"></div>
       <div class="actions">
         <button type="button" class="secondary" id="panel-print-cancel">Close preview</button>
