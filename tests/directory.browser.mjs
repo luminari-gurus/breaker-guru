@@ -1369,6 +1369,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
               panelLabel: null, amps: null, poles: null },
             { id: 'b-alias', panelId: 'main', positions: ['02'], name: 'Alias', panelLabel: null, amps: 20, poles: null },
             { id: 'b-custom', panelId: 'main', positions: ['A-3'], name: 'Custom', panelLabel: null, amps: null, poles: null },
+            { id: 'b-left', panelId: 'main', positions: ['13', '15'], physicalSlots: [13, 15], name: 'Left pair', panelLabel: null, amps: null, poles: null },
+            { id: 'b-right', panelId: 'main', positions: ['16', '18'], physicalSlots: [16, 18], name: 'Right pair', panelLabel: null, amps: null, poles: null },
           ],
           points: [...printRows, { id: 'unassigned', floorId: 'ground', roomId: null, kind: 'Outlet',
             name: 'PRIVATE-UNASSIGNED', assignment: null }],
@@ -1483,6 +1485,21 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.doesNotMatch(await paper.innerText(), /PRIVATE-[A-Z-]+|Panel print preview/);
         const pdf = await page.pdf({ format: 'Letter', preferCSSPageSize: true });
         assert.ok((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length >= 2);
+        await page.emulateMedia({ media: 'screen' });
+
+        // The panel-door card prints from the same preview, with the same allowlist, on one page here.
+        await preview.getByRole('radio', { name: /^Panel-door card/ }).check();
+        await preview.getByText('Conflicting entries, listed below').waitFor();
+        await preview.getByText('+ 45 more in the full directory').waitFor();
+        assert.ok(await preview.evaluate(el => el.scrollWidth <= el.clientWidth), 'The card fits a phone-width preview.');
+        const cardTop = async name => (await preview.getByRole('rowheader', { name, exact: true }).boundingBox()).y;
+        assert.ok(await cardTop('17') - await cardTop('16 & 18') > 10, 'Staggered linked pairs keep their row offset.');
+        await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+        await page.emulateMedia({ media: 'print' });
+        await paper.getByText('Main panel · Panel-door card').waitFor();
+        assert.doesNotMatch(await paper.innerText(), /PRIVATE-[A-Z-]+|Panel print preview/);
+        const cardPdf = await page.pdf({ format: 'Letter', preferCSSPageSize: true });
+        assert.equal((cardPdf.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length, 1);
         await page.emulateMedia({ media: 'screen' });
         await page.keyboard.press('Escape');
         await preview.waitFor({ state: 'hidden' });

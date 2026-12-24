@@ -1,4 +1,5 @@
 import type { Directory } from './model.js';
+import { panelCardProjection, type CardCircuit, type CardSlot, type PanelCard } from './panel-card.js';
 import { panelPrintProjection, type PrintedDirectory } from './panel-print.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -49,12 +50,93 @@ function renderDirectory(sheet: PrintedDirectory, container: HTMLElement) {
   container.append(table);
 }
 
+function circuitLines(circuit: CardCircuit) {
+  const heading = line('div', '');
+  heading.append(line('strong', circuit.label), ' · ' + (circuit.amps === null ? 'Rating not recorded' : circuit.amps + ' A'));
+  if (circuit.listedAt !== null) return [heading, line('div', 'Devices listed at slot ' + circuit.listedAt)];
+  if (!circuit.areas.length) return [heading, line('div', 'No devices recorded')];
+  const lines = [heading, ...circuit.areas.map(({ area, devices }) =>
+    line('div', area + ': ' + devices.map(device => device.name + (device.inferred ? '*' : '')).join(', ')))];
+  if (circuit.moreDevices) lines.push(line('div', '+ ' + circuit.moreDevices + ' more in the full directory'));
+  return lines;
+}
+
+function renderCard(card: PanelCard, container: HTMLElement) {
+  const slotCells = (slot: CardSlot | null) => {
+    if (!slot) return [];
+    const number = document.createElement('th');
+    const cell = document.createElement('td');
+    if (slot.kind === 'none') {
+      cell.textContent = 'No slot';
+      return [number, cell];
+    }
+    number.scope = 'row';
+    number.textContent = slot.slots.join(' & ');
+    number.rowSpan = cell.rowSpan = slot.slots.length;
+    if (slot.kind === 'circuit') {
+      if (slot.suggested) number.append('†');
+      cell.append(...circuitLines(slot.circuit));
+      if (slot.enteredLabels) cell.append(line('div', 'Entered labels differ: ' + slot.enteredLabels.join(', ')));
+    } else {
+      cell.textContent = { empty: 'Recorded empty', conflict: 'Conflicting entries, listed below', blank: 'No record' }[slot.kind];
+    }
+    return [number, cell];
+  };
+  const count = card.slotCount === null ? 'Slot count not recorded' : card.slotCount + (card.slotCount === 1 ? ' slot' : ' slots');
+  const content = [
+    line('h2', card.panel + ' · Panel-door card'),
+    line('p', (card.location ? 'Location: ' + card.location : 'Location not recorded') + ' · ' + count),
+  ];
+  if (card.rows.length) {
+    const table = document.createElement('table');
+    table.className = 'panel-card';
+    table.append(line('caption', 'Circuits by slot'));
+    const header = table.createTHead().insertRow();
+    for (const title of ['Slot', 'Odd (left)', 'Slot', 'Even (right)']) {
+      const th = line('th', title);
+      th.setAttribute('scope', 'col');
+      header.append(th);
+    }
+    const body = table.createTBody();
+    for (const row of card.rows) {
+      const tr = body.insertRow();
+      if (row.kind === 'pair') tr.append(...slotCells(row.odd), ...slotCells(row.even));
+      else {
+        const gap = tr.insertCell();
+        gap.colSpan = 4;
+        gap.textContent = 'Slots ' + row.from + '–' + row.through + ' · No records';
+      }
+    }
+    content.push(table);
+  } else content.push(line('p', 'No recorded positions fit the card.'));
+  if (card.others.length) {
+    const list = document.createElement('ul');
+    for (const { enteredLabels, circuit } of card.others) {
+      const item = document.createElement('li');
+      item.append(line('div', 'Entered position: ' + enteredLabels.join(', ')), ...circuitLines(circuit));
+      list.append(item);
+    }
+    content.push(line('h3', 'Entries without a slot on this card'), list);
+  }
+  if (card.inferred) content.push(line('p', '* Inferred link, not verified.'));
+  if (card.rows.some(row => row.kind === 'pair' && [row.odd, row.even].some(slot => slot?.kind === 'circuit' && slot.suggested))) {
+    content.push(line('p', '† Slot suggested by the entered label, not confirmed.'));
+  }
+  content.push(line('p', 'Unassigned devices: ' + card.unassigned +
+    '. Recorded observations only. This card is not a complete survey and does not show live electrical status or establish safety.'));
+  container.replaceChildren(...content);
+}
+
 export function setupPanelPrint(current: () => Directory) {
   const launch = get<HTMLButtonElement>('open-print-preview');
   const dialog = get<HTMLDialogElement>('panel-print-preview');
   const preview = get('panel-preview-content');
   const output = get('panel-print-output');
-  let snapshot: PrintedDirectory | null = null;
+  const cardFormat = get<HTMLInputElement>('panel-print-card');
+  // Both formats come from the moment the preview opened.
+  let snapshot: { directory: PrintedDirectory; card: PanelCard } | null = null;
+  const render = (sheets: NonNullable<typeof snapshot>, container: HTMLElement) =>
+    cardFormat.checked ? renderCard(sheets.card, container) : renderDirectory(sheets.directory, container);
   const printInstructions = () => output.replaceChildren(
     line('h2', 'Breaker Guru'),
     line('p', 'Open the panel print preview in Breaker Guru to print a directory. No workspace data was printed.'),
@@ -62,12 +144,14 @@ export function setupPanelPrint(current: () => Directory) {
   printInstructions();
 
   launch.onclick = () => {
-    snapshot = panelPrintProjection(current());
-    renderDirectory(snapshot, preview);
+    const directory = current();
+    snapshot = { directory: panelPrintProjection(directory), card: panelCardProjection(directory) };
+    render(snapshot, preview);
     dialog.showModal();
     get('panel-print-title').focus({ preventScroll: true });
     dialog.scrollTop = 0;
   };
+  get('panel-print-format').onchange = () => { if (snapshot) render(snapshot, preview); };
   get('panel-print-cancel').onclick = () => dialog.close();
   get('panel-print-action').onclick = () => window.print();
   dialog.onclose = () => {
@@ -76,7 +160,7 @@ export function setupPanelPrint(current: () => Directory) {
     launch.focus();
   };
   window.addEventListener('beforeprint', () => {
-    if (snapshot && dialog.open) renderDirectory(snapshot, output);
+    if (snapshot && dialog.open) render(snapshot, output);
     else printInstructions();
   });
   return () => { launch.disabled = false; };
