@@ -6,9 +6,11 @@ import { validateRoomSketch } from './room-sketch.js';
 import { checkPlanDimensions, inspectPlanHeader, maxPlanStoredBytes, validateFloorPlan, type FloorPlan, type PlanMime } from './plan-format.js';
 
 const workspaceFormat = 'breaker-guru-workspace';
-const workspaceVersion = 4;
+const workspaceVersion = 5;
 const sketchBackupVersion = 3;
-type WorkspaceVersion = 1 | 2 | typeof sketchBackupVersion | typeof workspaceVersion;
+const panelBackupVersion = 4;
+const workspaceVersions = [1, 2, sketchBackupVersion, panelBackupVersion, workspaceVersion] as const;
+type WorkspaceVersion = typeof workspaceVersions[number];
 const workspaceRecordKeys = ['floors', 'rooms', 'breakers', 'points'];
 const mib = 1024 * 1024;
 export const maxWorkspaceBackupBytes = 32 * mib;
@@ -26,7 +28,7 @@ export class UnsupportedWorkspaceData extends Error {
 }
 
 export class OlderWorkspaceBackupError extends Error {
-  constructor(data: 'recorded panel positions' | 'room sketches' | 'main panel settings') {
+  constructor(data: 'recorded panel positions' | 'room sketches' | 'main panel settings' | 'room sketch scales') {
     super('Restore is blocked because this older workspace backup cannot replace ' + data + '. Use a current full backup.');
   }
 }
@@ -146,13 +148,13 @@ export async function decodePortableBackup(
     return { kind: 'directory', backup: decodeBackup(text) };
   }
   if (!exactKeys(data, ['format', 'version', 'records']) || !('version' in data) ||
-      (data.version !== 1 && data.version !== 2 && data.version !== sketchBackupVersion && data.version !== workspaceVersion)) {
+      !workspaceVersions.some(version => version === data.version)) {
     throw new Error('This workspace backup version or format is unsupported.');
   }
   const { version, records } = data as FileBackup;
   const recordKeys = [...workspaceRecordKeys];
   if (records && version >= 2 && Object.hasOwn(records, 'recordedEmptySlots')) recordKeys.push('recordedEmptySlots');
-  if (records && version === workspaceVersion && Object.hasOwn(records, 'panelSettings')) recordKeys.push('panelSettings');
+  if (records && version >= panelBackupVersion && Object.hasOwn(records, 'panelSettings')) recordKeys.push('panelSettings');
   if (!exactKeys(records, recordKeys) || !Array.isArray(records.floors) || !Array.isArray(records.breakers) ||
       (version === 1 && records.breakers.some(breaker => breaker && Object.hasOwn(breaker, 'physicalSlots')))) {
     throw new Error('Invalid workspace backup records.');
@@ -165,6 +167,8 @@ export async function decodePortableBackup(
     if (Object.hasOwn(floor, 'sketch')) {
       if (version < sketchBackupVersion || Object.hasOwn(floor, 'plan')) throw new Error('Invalid room sketch in this backup.');
       validateRoomSketch(floor.sketch);
+      // Room dimensions are only valid beside a scale, so this covers both.
+      if (version < workspaceVersion && floor.sketch.scale) throw new Error('Invalid room sketch in this backup.');
     }
     if (Object.hasOwn(floor, 'plan')) {
       imageToken(floor.plan);
@@ -201,7 +205,10 @@ export async function decodePortableBackup(
 
 export function workspaceRestoreBlocker(current: Directory, backup: WorkspaceBackup): Error | null {
   if (hasUnsupportedWorkspaceData(current)) return new UnsupportedWorkspaceData();
-  if (backup.version < workspaceVersion && Object.hasOwn(current, 'panelSettings')) {
+  if (backup.version < workspaceVersion && current.floors.some(floor => floor.sketch?.scale)) {
+    return new OlderWorkspaceBackupError('room sketch scales');
+  }
+  if (backup.version < panelBackupVersion && Object.hasOwn(current, 'panelSettings')) {
     return new OlderWorkspaceBackupError('main panel settings');
   }
   if (backup.version < sketchBackupVersion && current.floors.some(floor => floor.sketch)) {

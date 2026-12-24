@@ -163,10 +163,12 @@
             <button id="remove-plan" type="button" class="secondary" aria-haspopup="dialog" hidden>Remove floor-plan image</button>
             <button id="blank-sketch-action" type="button" class="secondary" disabled>Start blank room sketch</button>
             <button id="edit-room-sketch" type="button" class="secondary" aria-haspopup="dialog" hidden>Edit room sketch</button>
+            <button id="set-sketch-scale" type="button" class="secondary" aria-haspopup="dialog" hidden>Set floor scale</button>
             <input id="plan-file" type="file" accept="image/png,image/jpeg" hidden>
           </div>
           <p id="image-plan-help">Use a fictional PNG or JPEG, up to 8 MiB and 8 megapixels. Images stay in this browser.</p>
-          <p id="sketch-plan-help" hidden>This sketch uses a fixed artboard, not real-world measurements. Room rectangles do not move or assign device pins. Image files cannot replace a sketch.</p>
+          <p id="sketch-scale-summary" hidden></p>
+          <p id="sketch-plan-help" hidden>Room rectangles do not move or assign device pins. Image files cannot replace a sketch.</p>
           <div id="sketch-room-list" hidden>
             <h3>Rooms drawn on this sketch</h3>
             <ul></ul>
@@ -290,19 +292,25 @@
     <dialog id="room-sketch-editor" aria-labelledby="room-sketch-editor-title" aria-describedby="room-sketch-editor-note">
       <form novalidate>
         <h2 id="room-sketch-editor-title" tabindex="-1" autofocus>Edit room sketch</h2>
-        <p id="room-sketch-editor-note">Add a named room or choose an existing room. The artboard is 1000 × 750 drawing units, not real measurements. Naming an existing room updates its directory label; pins and links stay in place.</p>
+        <p id="room-sketch-editor-note">Add a named room or choose an existing room. <span id="room-sketch-scale-note"></span> Naming an existing room updates its directory label; pins and links stay in place.</p>
         <fieldset id="sketch-room-fields">
           <label>Room to draw <select id="sketch-room-choice"></select></label>
           <fieldset id="sketch-room-geometry">
             <label>Room name <input id="sketch-room-name" maxlength="80"></label>
-            <div class="room-sketch-dimensions">
+            <div class="room-sketch-dimensions" id="sketch-unit-fields">
               <label>Left <input id="sketch-room-x" type="number" min="0" step="1" inputmode="numeric"></label>
               <label>Top <input id="sketch-room-y" type="number" min="0" step="1" inputmode="numeric"></label>
               <label>Width <input id="sketch-room-width" type="number" min="40" step="1" inputmode="numeric"></label>
               <label>Height <input id="sketch-room-height" type="number" min="40" step="1" inputmode="numeric"></label>
             </div>
+            <div class="room-sketch-dimensions" id="sketch-real-fields" hidden>
+              <label>Width <input id="sketch-real-width" autocomplete="off" maxlength="30"></label>
+              <label>Length <input id="sketch-real-height" autocomplete="off" maxlength="30"></label>
+              <label>From left <input id="sketch-real-x" autocomplete="off" maxlength="30"></label>
+              <label>From top <input id="sketch-real-y" autocomplete="off" maxlength="30"></label>
+            </div>
             <p>Drag the room to move it, or a corner to resize it. On a touchscreen, drag the round grip in the middle. You can also tap elsewhere on the grid or enter exact values. Dots mark device pins, which stay in place. Save to apply any changes.</p>
-            <label class="pick"><input id="sketch-room-snap" type="checkbox" checked> Snap to the grid while dragging</label>
+            <label class="pick"><input id="sketch-room-snap" type="checkbox" checked> <span id="sketch-room-snap-label">Snap to the grid while dragging</span></label>
             <div id="room-sketch-preview" aria-hidden="true">
               <div id="room-sketch-draft" class="sketch-room" hidden></div>
               <div id="room-sketch-handles" hidden>
@@ -314,6 +322,7 @@
               </div>
             </div>
           </fieldset>
+          <button id="sketch-room-zoom" type="button" class="secondary" hidden></button>
           <button id="sketch-room-remove" type="button" class="secondary" hidden>Remove rectangle…</button>
         </fieldset>
         <p id="sketch-room-preview-note" role="status"></p>
@@ -321,6 +330,27 @@
         <div class="actions">
           <button id="sketch-room-cancel" type="button" class="secondary">Cancel</button>
           <button id="sketch-room-save" type="submit" disabled>Save rectangle</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="sketch-scale-editor" aria-labelledby="sketch-scale-title" aria-describedby="sketch-scale-note">
+      <form novalidate>
+        <h2 id="sketch-scale-title" tabindex="-1" autofocus>Floor scale</h2>
+        <p id="sketch-scale-note">A scale lets you enter real room dimensions and draws every room on this floor in proportion.</p>
+        <fieldset>
+          <label>Units <select id="sketch-scale-unit">
+            <option value="ft">Feet and inches</option>
+            <option value="m">Meters</option>
+          </select></label>
+          <label><span id="sketch-scale-width-label">Real width of the drawing area</span> <input id="sketch-scale-width" autocomplete="off" maxlength="30" aria-describedby="sketch-scale-help"></label>
+          <p id="sketch-scale-help"></p>
+        </fieldset>
+        <button id="sketch-scale-remove" type="button" class="secondary" hidden>Remove scale…</button>
+        <p id="sketch-scale-preview" role="status"></p>
+        <p id="sketch-scale-error" role="alert"></p>
+        <div class="actions">
+          <button id="sketch-scale-cancel" type="button" class="secondary">Cancel</button>
+          <button id="sketch-scale-save" type="submit" disabled>Save floor scale</button>
         </div>
       </form>
     </dialog>

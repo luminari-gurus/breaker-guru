@@ -1,10 +1,15 @@
 import type { Directory } from './model.js';
 import { pointOnImage } from './placement.js';
 import {
-  artboardHeight, artboardWidth, minRoomSize, moveRoom, newSketchRoomLabel, rectangleStyle, resizeRoomCorner, roomCorners,
+  formatLength, fromUnits, parseLength, roundLength, scaleDepth, scaleSnapLabel, toUnits, widthToFit, type RoomSize,
+} from './room-scale.js';
+import {
+  artboardHeight, artboardWidth, describeRoomSize, minRoomSize, minScaledRoomSize, moveRoom, moveScaledRoom,
+  newSketchRoomLabel, rectangleStyle, resizeRoomCorner, resizeScaledRoom, roomCorners,
   sketchRoomChoices, validRoomRect, type RoomBounds, type RoomCorner,
 } from './room-sketch.js';
 import { type SketchRoomEdit } from './sketch-edit.js';
+import { zoomSketch } from './sketch-scale.js';
 import { saveSketchRoom, StaleEdit } from './storage.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -23,6 +28,13 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
   const y = get<HTMLInputElement>('sketch-room-y');
   const width = get<HTMLInputElement>('sketch-room-width');
   const height = get<HTMLInputElement>('sketch-room-height');
+  // On a floor drawn to scale these replace the drawing-unit fields, which
+  // then only hold the rectangle that the entered lengths work out to.
+  const real = {
+    x: get<HTMLInputElement>('sketch-real-x'), y: get<HTMLInputElement>('sketch-real-y'),
+    width: get<HTMLInputElement>('sketch-real-width'), height: get<HTMLInputElement>('sketch-real-height'),
+  };
+  const zoom = get<HTMLButtonElement>('sketch-room-zoom');
   const canvas = get('room-sketch-preview');
   const draftShape = get('room-sketch-draft');
   const handles = get('room-sketch-handles');
@@ -37,6 +49,11 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
   const confirm = get<HTMLButtonElement>('sketch-room-save');
   const remove = get<HTMLButtonElement>('sketch-room-remove');
   let before: Directory | null = null;
+  // The saved workspace, or the same one redrawn smaller while this draft makes space.
+  let base: Directory | null = null;
+  let size: RoomSize | null = null;
+  let zoomTo: number | undefined;
+  let zoomOffer: number | null = null;
   let floorId = '';
   let removing = false;
   let saving = false;
@@ -44,7 +61,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
   let openedFromRoom: string | undefined;
   let drag: {
     // Moving the room involves no corner.
-    pointer: number; handle: HTMLElement; corner: RoomCorner | null; bounds: RoomBounds; moved: boolean;
+    pointer: number; handle: HTMLElement; corner: RoomCorner | null; bounds: RoomBounds; size: RoomSize | null; moved: boolean;
     clientX: number; clientY: number; scaleX: number; scaleY: number;
   } | null = null;
   let suppressDragClick = false;
@@ -57,16 +74,63 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     y.value = String(bounds.y);
     width.value = String(bounds.width);
     height.value = String(bounds.height);
+    const scale = drawnScale();
+    if (!scale) return;
+    const estimate = (units: number) => formatLength(roundLength(fromUnits(units, scale), scale.unit), scale.unit);
+    real.x.value = estimate(bounds.x);
+    real.y.value = estimate(bounds.y);
+    real.width.value = size?.width != null ? formatLength(size.width, scale.unit) : estimate(bounds.width);
+    real.height.value = size?.length != null ? formatLength(size.length, scale.unit) : estimate(bounds.height);
+  }
+
+  function readReal(side: keyof typeof real) {
+    const scale = drawnScale();
+    if (!scale) return;
+    const length = parseLength(real[side].value, scale.unit);
+    ({ x, y, width, height })[side].value = length === null ? '' : String(toUnits(length, scale));
+    // Rounding both a position and a size up can push a room that fits one unit past the border.
+    if (x.valueAsNumber + width.valueAsNumber === artboardWidth + 1) x.value = String(x.valueAsNumber - 1);
+    if (y.valueAsNumber + height.valueAsNumber === artboardHeight + 1) y.value = String(y.valueAsNumber - 1);
+    if (side === 'x' || side === 'y') return;
+    size = { width: size?.width ?? null, length: size?.length ?? null, [side === 'width' ? 'width' : 'length']: length };
+    if (size.width === null && size.length === null) size = null;
   }
 
   const roomId = () => selector.value === 'new' ? undefined : selector.value.slice('room:'.length);
-  const rectangle = () => before?.floors.find(floor => floor.id === floorId)?.sketch?.rooms
+  const drawing = () => base?.floors.find(floor => floor.id === floorId)?.sketch;
+  const drawnScale = () => drawing()?.scale;
+  const rectangle = () => drawing()?.rooms
     .find(shape => shape.roomId === roomId());
+
+  /** Explains why entered lengths cannot be drawn, and offers to make space if that would help. */
+  function scaledProblem(bounds: RoomBounds): string {
+    const scale = drawnScale()!;
+    if (Object.values(bounds).some(Number.isNaN)) return 'Enter lengths such as 12 ft 6 in, 12.5 or 3.8 m.';
+    if (bounds.width < minScaledRoomSize || bounds.height < minScaledRoomSize) {
+      return 'Rooms on this floor must be at least ' + formatLength(fromUnits(minScaledRoomSize, scale), scale.unit) + ' on each side.';
+    }
+    zoomOffer = widthToFit(fromUnits(bounds.x, scale) + (size?.width ?? fromUnits(bounds.width, scale)),
+      fromUnits(bounds.y, scale) + (size?.length ?? fromUnits(bounds.height, scale)), scale.unit);
+    if (zoomOffer !== null) {
+      try { zoomSketch(base!, floorId, zoomOffer); }
+      catch (reason) {
+        zoomOffer = null;
+        return 'This room does not fit here. ' + (reason instanceof Error ? reason.message : '');
+      }
+    }
+    return 'This room does not fit here. Move it' +
+      (zoomOffer === null ? ' or enter smaller dimensions.' : ', or zoom the whole floor out to make space.');
+  }
 
   function update() {
     const exists = rectangle();
     const bounds = readBounds();
-    const validBounds = validRoomRect({ roomId: 'draft', ...bounds });
+    const scale = drawnScale();
+    // A small room from a floor that was once to scale can keep its size.
+    const minimum = scale ? minScaledRoomSize : Math.min(minRoomSize, exists?.width ?? minRoomSize, exists?.height ?? minRoomSize);
+    const validBounds = validRoomRect({ roomId: 'draft', ...bounds }) && bounds.width >= minimum && bounds.height >= minimum;
+    zoomOffer = null;
+    zoom.hidden = true;
     const cleanName = name.value.trim();
     remove.hidden = !exists;
     remove.textContent = removing ? 'Keep editing' : 'Remove rectangle…';
@@ -103,27 +167,44 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
       confirm.disabled = saving || Boolean(drag);
       return { kind: 'remove', roomId: id } as const;
     }
+    if (!validBounds && scale) {
+      note.textContent = scaledProblem(bounds);
+      zoom.hidden = zoomOffer === null;
+      if (zoomOffer !== null) zoom.textContent = 'Zoom out to ' + formatLength(zoomOffer, scale.unit) + ' wide';
+      return null;
+    }
     if (!validBounds) {
       note.textContent = 'Keep the rectangle inside the 1000 × 750 drawing area. Width and height must each be at least ' + minRoomSize + ' units.';
       return null;
     }
     note.textContent = cleanName
-      ? 'Preview: left ' + bounds.x + ', top ' + bounds.y + ', width ' + bounds.width + ', height ' + bounds.height + '.'
+      ? scale ? 'Preview: ' + describeRoomSize({ ...bounds, size }, scale) + '.' + (zoomTo === undefined ? ''
+        : ' Saving also redraws this floor\u2019s rooms and pins smaller, with the same real sizes and layout.')
+      : 'Preview: left ' + bounds.x + ', top ' + bounds.y + ', width ' + bounds.width + ', height ' + bounds.height + '.'
       : 'Enter a name to save this room.';
     if (!cleanName || cleanName.length > 80) return null;
     confirm.disabled = saving || Boolean(drag);
-    return { kind: 'draw', bounds, name: cleanName } as const;
+    return { kind: 'draw', bounds, name: cleanName, size, zoomTo } as const;
   }
 
   function loadChoice() {
     finishDrag(false, false);
     removing = false;
     const selected = roomId();
-    const bounds = rectangle() ?? startingBounds;
+    base = before;
+    zoomTo = undefined;
+    const saved = rectangle();
+    size = saved?.size ?? null;
     name.value = before?.rooms.find(room => room.id === selected)?.name ?? '';
-    writeBounds(bounds);
+    writeBounds(saved ?? startingBounds);
+    paintSurroundings();
+    update();
+  }
+
+  function paintSurroundings() {
+    const selected = roomId();
     canvas.querySelectorAll('.sketch-preview-existing, .sketch-preview-pin').forEach(shape => shape.remove());
-    const shapes = before?.floors.find(floor => floor.id === floorId)?.sketch?.rooms ?? [];
+    const shapes = drawing()?.rooms ?? [];
     const named = new Map(before?.rooms.filter(room => room.floorId === floorId).map(room => [room.id, room.name]));
     for (const rect of shapes) {
       if (rect.roomId === selected) continue;
@@ -134,7 +215,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
       canvas.insertBefore(shape, draftShape);
     }
     // Device pins are for reference only; they stay put while rooms change.
-    for (const point of before?.points ?? []) {
+    for (const point of base?.points ?? []) {
       if (point.floorId !== floorId || !point.placement) continue;
       const pin = document.createElement('span');
       pin.className = 'sketch-preview-pin';
@@ -142,8 +223,35 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
       pin.style.top = point.placement.y * 100 + '%';
       canvas.insertBefore(pin, handles);
     }
-    update();
+    const scale = drawnScale();
+    get('room-sketch-scale-note').textContent = scale
+      ? 'This floor is drawn to scale: the drawing area covers ' + formatLength(scale.width, scale.unit) + ' × ' +
+        formatLength(scaleDepth(scale), scale.unit) + '.'
+      : 'The artboard is 1000 × 750 drawing units. Set a floor scale to use real measurements.';
+    get('sketch-unit-fields').hidden = Boolean(scale);
+    get('sketch-real-fields').hidden = !scale;
+    get('sketch-room-snap-label').textContent = scale
+      ? 'Snap to ' + scaleSnapLabel(scale.unit) + ' steps while dragging' : 'Snap to the grid while dragging';
   }
+
+  zoom.onclick = () => {
+    const scale = drawnScale();
+    if (!base || !scale || zoomOffer === null || saving) return;
+    const drawn = readBounds();
+    const [next, factor] = [{ ...scale, width: zoomOffer }, scale.width / zoomOffer];
+    base = zoomSketch(base, floorId, zoomOffer);
+    zoomTo = zoomOffer;
+    const across = size?.width != null ? toUnits(size.width, next) : Math.round(drawn.width * factor);
+    const down = size?.length != null ? toUnits(size.length, next) : Math.round(drawn.height * factor);
+    writeBounds({
+      x: Math.min(Math.round(drawn.x * factor), artboardWidth - across),
+      y: Math.min(Math.round(drawn.y * factor), artboardHeight - down), width: across, height: down,
+    });
+    paintSurroundings();
+    update();
+    // The button hides itself, so keep keyboard users beside the result.
+    (confirm.disabled ? name : confirm).focus();
+  };
 
   function open(id?: string) {
     if (dialog.open || saving) return;
@@ -151,7 +259,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
       get('plan-status').textContent = 'Finish or cancel the pin edit before editing the room sketch.';
       return;
     }
-    before = current();
+    base = before = current();
     const floor = before.floors.find(item => item.id === get<HTMLSelectElement>('plan-floor').value);
     if (!floor?.sketch) return;
     floorId = floor.id;
@@ -172,7 +280,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     const active = drag;
     drag = null;
     if (active.handle.hasPointerCapture(active.pointer)) active.handle.releasePointerCapture(active.pointer);
-    if (restore) writeBounds(active.bounds);
+    if (restore) { size = active.size; writeBounds(active.bounds); }
     if (repaint) update();
   }
 
@@ -183,7 +291,14 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     // An unsteady tap is not a drag, and must not snap the room somewhere else.
     if (!drag.moved && Math.hypot(x, y) <= 3) return;
     drag.moved = true;
-    writeBounds(drag.corner
+    const scale = drawnScale();
+    if (scale) {
+      const next = drag.corner
+        ? resizeScaledRoom(drag.bounds, drag.size, drag.corner, x * drag.scaleX, y * drag.scaleY, snap.checked, scale)
+        : { bounds: moveScaledRoom(drag.bounds, x * drag.scaleX, y * drag.scaleY, snap.checked, scale), size: drag.size };
+      size = next.size;
+      writeBounds(next.bounds);
+    } else writeBounds(drag.corner
       ? resizeRoomCorner(drag.bounds, drag.corner, x * drag.scaleX, y * drag.scaleY, snap.checked)
       : moveRoom(drag.bounds, x * drag.scaleX, y * drag.scaleY, snap.checked));
     update();
@@ -226,7 +341,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     // its enlarged touch target never jumps the rectangle to the pointer.
     target.handle.setPointerCapture(event.pointerId);
     drag = {
-      ...target, pointer: event.pointerId, bounds, moved: false, clientX: event.clientX, clientY: event.clientY,
+      ...target, pointer: event.pointerId, bounds, size, moved: false, clientX: event.clientX, clientY: event.clientY,
       scaleX: artboardWidth / view.width, scaleY: artboardHeight / view.height,
     };
     suppressDragClick = true;
@@ -246,6 +361,9 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
   trigger.onclick = () => open();
   selector.onchange = loadChoice;
   for (const field of [name, x, y, width, height]) field.oninput = () => { finishDrag(false, false); update(); };
+  for (const side of ['x', 'y', 'width', 'height'] as const) {
+    real[side].oninput = () => { finishDrag(false, false); readReal(side); update(); };
+  }
   remove.onclick = () => { finishDrag(true, false); removing = !removing; update(); };
   canvas.onclick = event => {
     if (event.target !== canvas || drag || removing || stale || saving) return;
@@ -254,7 +372,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     const w = width.valueAsNumber;
     const h = height.valueAsNumber;
     if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) ||
-        w < minRoomSize || h < minRoomSize || w > artboardWidth || h > artboardHeight) return;
+        w < minScaledRoomSize || h < minScaledRoomSize || w > artboardWidth || h > artboardHeight) return;
     writeBounds(moveRoom({ x: 0, y: 0, width: w, height: h },
       point.x * artboardWidth, point.y * artboardHeight));
     update();
@@ -273,7 +391,7 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
   dialog.onclose = () => {
     if (dialog.open) return;
     finishDrag(false, false);
-    before = null;
+    base = before = null;
     const source = openedFromRoom
       ? Array.from(document.querySelectorAll<HTMLButtonElement>('[data-sketch-room]'))
         .find(button => button.dataset.sketchRoom === openedFromRoom)

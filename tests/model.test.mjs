@@ -8,7 +8,9 @@ import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls, tar
 import { panelCardProjection } from '../dist/panel-card.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
 import { editSketchRoom } from '../dist/sketch-edit.js';
-import { artboardHeight, artboardWidth, blankSketch, moveRoom, newSketchRoomLabel, resizeRoomCorner, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
+import { formatLength, parseLength, toUnits, widthToFit } from '../dist/room-scale.js';
+import { scaleWidthFor, setSketchScale, zoomSketch } from '../dist/sketch-scale.js';
+import { artboardHeight, artboardWidth, blankSketch, describeRoomSize, moveRoom, newSketchRoomLabel, resizeRoomCorner, resizeScaledRoom, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
 import { panelLayout } from '../dist/panel-layout.js';
 import { labelsMatchSlots, previewPanelEdit, proposedSlots, vacatedSlots } from '../dist/panel-edit.js';
 import { applyPanelSettings, panelRoomChoices } from '../dist/panel-config.js';
@@ -650,7 +652,7 @@ test('full workspace restore rejects invalid formats, image bytes, dims and link
     ...wire.records, floors: [{ ...floors[0], plan: { ...floors[0].plan, ...plan } }, floors[1]],
   } });
   for (const invalid of [
-    { ...wire, version: 5 },
+    { ...wire, version: 6 },
     { ...wire, records: { ...wire.records, workspaceSecret: 'unknown' } },
     corruptImage({ width: 0 }),
     corruptImage({ width: 90 }),
@@ -815,7 +817,7 @@ test('ordinary label/rating edits preserve layout, and deletion frees only that 
 test('full panel annotations round-trip; legacy full/directory restore cannot erase those records', async () => {
   const { directory } = panelRecordsFixture();
   const wire = JSON.parse(await exportWorkspace(directory));
-  assert.equal(wire.version, 4);
+  assert.equal(wire.version, 5);
   const decoded = await decodePortableBackup(JSON.stringify(wire), fixtureImageDecoder);
   assert.deepEqual(decoded.directory.breakers, directory.breakers);
   assert.deepEqual(decoded.directory.recordedEmptySlots, [2]);
@@ -935,7 +937,7 @@ test('sketch geometry validates the fixed artboard, bounded rectangles and same-
   for (const shape of [
     { ...blankSketch(), width: 999 },
     { ...blankSketch(), rooms: [rect, rect] },
-    { ...blankSketch(), rooms: [sketchRect('r', { width: 39 })] },
+    { ...blankSketch(), rooms: [sketchRect('r', { width: 9 })] },
     { ...blankSketch(), rooms: [sketchRect('r', { x: 750, width: 251 })] },
     { ...blankSketch(), rooms: [sketchRect('r', { y: 740, height: 40 })] },
     { ...blankSketch(), rooms: [sketchRect('r', { x: -1 })] },
@@ -995,7 +997,7 @@ test('current and v3 full backups transfer sketches and still refuse lossy legac
   const text = await exportWorkspace(resized);
   const parsed = await decodePortableBackup(text, fixtureImageDecoder);
   const restored = replacementFromWorkspace(emptyDirectory(), parsed);
-  assert.equal(parsed.version, 4);
+  assert.equal(parsed.version, 5);
   const v3 = await decodePortableBackup(JSON.stringify({ ...JSON.parse(text), version: 3 }), fixtureImageDecoder);
   assert.deepEqual(v3.directory.floors.at(-1).sketch, resized.floors.at(-1).sketch);
   assert.deepEqual(restored.floors.at(-1).sketch, resized.floors.at(-1).sketch);
@@ -1257,16 +1259,18 @@ test('main panel location uses a room ID, retains it on rename, and refuses orph
   validate({ ...unassigned, rooms: [first, third] });
 });
 
-test('full v4 round-trips main panel settings and prevents loss on older or directory-only restore', async () => {
+test('full backups round-trip main panel settings and prevents loss on older or directory-only restore', async () => {
   const base = applyEdit(emptyDirectory(), { type: 'room', floorId: 'ground', name: 'Fixture closet' });
   const sized = applyPanelSettings(base, { roomId: base.rooms[0].id, slotCount: 68 });
   const reserved = previewPanelEdit(sized, { kind: 'empty', slot: 65, marked: true }).next;
   const current = JSON.parse(await exportWorkspace(reserved));
-  assert.equal(current.version, 4);
+  assert.equal(current.version, 5);
   const restored = replacementFromWorkspace(emptyDirectory(), await decodePortableBackup(JSON.stringify(current), fixtureImageDecoder));
   assert.deepEqual(restored.panelSettings, reserved.panelSettings);
   assert.deepEqual(restored.recordedEmptySlots, [65]);
   assert.equal(restored.rooms[0].id, base.rooms[0].id);
+  const v4 = await decodePortableBackup(JSON.stringify({ ...current, version: 4 }), fixtureImageDecoder);
+  assert.deepEqual(replacementFromWorkspace(restored, v4).panelSettings, reserved.panelSettings);
   const previous = JSON.parse(await exportWorkspace(base));
   for (const version of [1, 2, 3]) {
     const backup = await decodePortableBackup(JSON.stringify({ ...previous, version }), fixtureImageDecoder);
@@ -1500,4 +1504,143 @@ test('dragging a room snaps moved edges only and stays on the artboard', () => {
   assert.deepEqual(resizeRoomCorner(room, 'bottom-right', 20, -4, true), { ...room, width: 315 });
   assert.deepEqual(resizeRoomCorner(room, 'top-left', 0, 0, true), room);
   assert.deepEqual(resizeRoomCorner(room, 'bottom-right', 5000, -5000, true), { ...room, width: 890, height: 40 });
+});
+
+const feet = (count, inches = 0) => (count * 12 + inches) * 25_400;
+
+test('room lengths read common feet, inch and metric entries exactly', () => {
+  for (const [text, unit, expected] of [
+    ['12 ft 6 in', 'ft', feet(12, 6)], ['12\' 6"', 'ft', feet(12, 6)], ['12\u2032 6 1/2\u2033', 'ft', feet(12, 6.5)],
+    ["12'6", 'ft', feet(12, 6)], ['12.5', 'ft', feet(12, 6)], ['30 in', 'ft', feet(2, 6)], ['3.8 m', 'ft', 3_800_000],
+    ['3,8', 'm', 3_800_000], ['380 cm', 'm', 3_800_000], ['12 ft', 'm', feet(12)], ['0', 'ft', 0],
+  ]) assert.equal(parseLength(text, unit), expected, text);
+  for (const text of ['', 'wide', '-4', '12 6', '12 ft 13 in', '1/0 in', '201 m', '12 ft 6 m', '1e3']) {
+    assert.equal(parseLength(text, 'ft'), null, text);
+  }
+  assert.equal(formatLength(feet(12, 6.5), 'ft'), '12 ft 6.5 in');
+  assert.equal(formatLength(feet(12), 'ft'), '12 ft');
+  assert.equal(formatLength(feet(12) - 1, 'ft'), '12 ft', 'Rounding never shows 12 inches.');
+  assert.equal(formatLength(feet(0, 9), 'ft'), '9 in');
+  assert.equal(formatLength(3_810_000, 'm'), '3.81 m');
+  for (let eighths = 1; eighths < 2000; eighths++) {
+    const length = eighths * 3175;
+    assert.equal(parseLength(formatLength(length, 'ft'), 'ft'), length);
+  }
+});
+
+async function scaledFixture() {
+  const { directory, floorId, roomId, pointId } = await mixedSketchFixture();
+  let drawn = setPlacement(setBlankSketch(directory, floorId, true), pointId, { x: 0.4, y: 0.6 });
+  drawn = editSketchRoom(drawn, floorId, { kind: 'draw', roomId, create: false, name: 'Den',
+    bounds: { x: 100, y: 100, width: 300, height: 200 } });
+  drawn = editSketchRoom(drawn, floorId, { kind: 'draw', roomId: 'next-door', create: true, name: 'Next door',
+    bounds: { x: 400, y: 100, width: 201, height: 200 } });
+  const sketchOf = data => data.floors.find(floor => floor.id === floorId).sketch;
+  return { drawn, floorId, roomId, pointId, sketchOf };
+}
+
+test('a floor scale estimates drawn rooms without moving anything, and entered dimensions stay exact', async () => {
+  const { drawn, floorId, roomId, sketchOf } = await scaledFixture();
+  const width = scaleWidthFor(sketchOf(drawn), feet(25, 0.6));
+  assert.equal(width, feet(50), 'The drawn rooms span 501 of 1000 units.');
+  const scale = { unit: 'ft', width };
+  const scaled = setSketchScale(drawn, floorId, scale);
+  assert.notEqual(scaled.revision, drawn.revision);
+  assert.equal(scaled.points, drawn.points);
+  assert.deepEqual(sketchOf(scaled), { ...sketchOf(drawn), scale });
+  assert.equal(describeRoomSize(sketchOf(scaled).rooms[0], scale), 'about 15 ft × about 10 ft');
+
+  const size = { width: feet(12, 6.5), length: null };
+  const bounds = { x: 100, y: 100, width: toUnits(size.width, scale), height: 200 };
+  const sized = editSketchRoom(scaled, floorId, { kind: 'draw', roomId, create: false, name: 'Den', bounds, size });
+  assert.deepEqual(sketchOf(sized).rooms[0], { roomId, ...bounds, size });
+  assert.equal(describeRoomSize(sketchOf(sized).rooms[0], scale), '12 ft 6.5 in × about 10 ft');
+  assert.throws(() => editSketchRoom(scaled, floorId, { kind: 'draw', roomId, create: false, name: 'Den',
+    bounds: { ...bounds, width: 300 }, size }), /must match the sketch scale/);
+  assert.throws(() => editSketchRoom(drawn, floorId, { kind: 'draw', roomId, create: false, name: 'Den', bounds, size }),
+    /must match the sketch scale/);
+  assert.deepEqual(sketchOf(setSketchScale(sized, floorId, { ...scale, unit: 'm' })).rooms, sketchOf(sized).rooms);
+
+  const removed = sketchOf(setSketchScale(sized, floorId, null));
+  assert.deepEqual(removed, { width: 1000, height: 750, rooms: [{ roomId, ...bounds }, sketchOf(drawn).rooms[1]] });
+  assert.throws(() => setSketchScale(drawn, floorId, { unit: 'ft', width: feet(2) }), /from 1 m to 200 m/);
+  assert.throws(() => setSketchScale(drawn, 'ground', scale), /floor with a room sketch/);
+});
+
+test('zooming a floor keeps real sizes, touching rooms and pin locations together', async () => {
+  const { drawn, floorId, roomId, pointId, sketchOf } = await scaledFixture();
+  const scale = { unit: 'ft', width: feet(50) };
+  const size = { width: feet(15), length: feet(10) };
+  const sized = editSketchRoom(setSketchScale(drawn, floorId, scale), floorId, {
+    kind: 'draw', roomId, create: false, name: 'Den', bounds: { x: 100, y: 100, width: 300, height: 200 }, size,
+  });
+  const before = structuredClone(sized);
+  const zoomed = setSketchScale(sized, floorId, { unit: 'ft', width: feet(75) });
+  assert.deepEqual(sized, before);
+  const [den, next] = sketchOf(zoomed).rooms;
+  assert.deepEqual(den, { roomId, x: 67, y: 67, width: 200, height: 133, size });
+  assert.equal(next.x, den.x + den.width, 'Rooms that touched still touch.');
+  const placement = zoomed.points.find(point => point.id === pointId).placement;
+  assert.ok(Math.abs(placement.x - 0.4 / 1.5) < 1e-12 && Math.abs(placement.y - 0.4) < 1e-12);
+  assert.equal(zoomed.floors[0], sized.floors[0]);
+  assert.deepEqual(zoomed.points.filter(point => point.id !== pointId), sized.points.filter(point => point.id !== pointId));
+
+  assert.throws(() => setSketchScale(sized, floorId, { unit: 'ft', width: feet(28) }), /would not fit|would fall outside/);
+  const small = editSketchRoom(sized, floorId, { kind: 'draw', roomId, create: false, name: 'Den',
+    bounds: { x: 0, y: 0, width: 40, height: 40 }, size: { width: feet(2), length: feet(2) } });
+  assert.throws(() => setSketchScale(small, floorId, { unit: 'ft', width: feet(300) }), /Den would be too small/);
+  const foreign = structuredClone(sized);
+  foreign.points.find(point => point.id === pointId).placement.future = true;
+  assert.throws(() => zoomSketch(foreign, floorId, feet(75)), /pin data this version cannot safely edit/);
+
+  // A room too large for the drawing zooms the floor out in the same save.
+  assert.equal(widthToFit(feet(65), feet(20), 'ft'), feet(65));
+  assert.equal(widthToFit(feet(10), feet(40), 'ft'), feet(55));
+  assert.equal(widthToFit(feet(700), 1, 'ft'), null);
+  const wide = { width: feet(60), length: feet(10) };
+  const zoomTo = feet(65);
+  const drawnWide = { ...scale, width: zoomTo };
+  const added = editSketchRoom(sized, floorId, { kind: 'draw', roomId: 'hall', create: true, name: 'Hall', size: wide, zoomTo,
+    bounds: { x: 77, y: 400, width: toUnits(wide.width, drawnWide), height: toUnits(wide.length, drawnWide) } });
+  assert.equal(sketchOf(added).scale.width, zoomTo);
+  assert.deepEqual(sketchOf(added).rooms.map(room => room.size), [size, undefined, wide]);
+});
+
+test('dragging a corner of a scaled room records tidy dimensions and keeps the opposite corner', () => {
+  const scale = { unit: 'ft', width: feet(50) };
+  const start = { x: 200, y: 150, width: 300, height: 250 };
+  const size = { width: feet(15), length: null };
+  for (const corner of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) {
+    for (const [dx, dy] of [[37, -21], [-64, 80], [3000, 3000], [-3000, -3000]]) {
+      for (const snap of [false, true]) {
+        const next = resizeScaledRoom(start, size, corner, dx, dy, snap, scale);
+        const right = value => value.x + value.width;
+        const bottom = value => value.y + value.height;
+        assert.equal(corner.endsWith('left') ? right(next.bounds) : next.bounds.x, corner.endsWith('left') ? right(start) : start.x);
+        assert.equal(corner.startsWith('top') ? bottom(next.bounds) : next.bounds.y, corner.startsWith('top') ? bottom(start) : start.y);
+        validateRoomSketch({ ...blankSketch(), scale, rooms: [{ roomId: 'r', ...next.bounds, size: next.size }] });
+      }
+    }
+  }
+  const across = resizeScaledRoom(start, size, 'bottom-right', 37, 0, false, scale);
+  assert.deepEqual(across.size, { width: feet(16, 10), length: null }, 'Only the dragged side is recorded.');
+  assert.deepEqual(resizeScaledRoom(start, null, 'bottom-right', 0, 0, false, scale), { bounds: start, size: null });
+});
+
+test('full backups transfer scaled sketches, and older ones cannot carry or erase a scale', async () => {
+  const { drawn, floorId, roomId, sketchOf } = await scaledFixture();
+  const scale = { unit: 'm', width: 20_000_000 };
+  const scaled = editSketchRoom(setSketchScale(drawn, floorId, scale), floorId, { kind: 'draw', roomId, create: false, name: 'Den',
+    bounds: { x: 100, y: 100, width: 190, height: 200 }, size: { width: 3_800_000, length: null } });
+  const wire = JSON.parse(await exportWorkspace(scaled));
+  const decoded = await decodePortableBackup(JSON.stringify(wire), fixtureImageDecoder);
+  assert.deepEqual(sketchOf(replacementFromWorkspace(emptyDirectory(), decoded)), sketchOf(scaled));
+  await assert.rejects(() => decodePortableBackup(JSON.stringify({ ...wire, version: 4 }), fixtureImageDecoder), /Invalid room sketch/);
+  const unscaled = JSON.parse(await exportWorkspace(drawn));
+  const old = await decodePortableBackup(JSON.stringify({ ...unscaled, version: 4 }), fixtureImageDecoder);
+  assert.deepEqual(sketchOf(replacementFromWorkspace(drawn, old)), sketchOf(drawn));
+  assert.throws(() => replacementFromWorkspace(scaled, old), /older workspace backup cannot replace room sketch scales/);
+  for (const change of [{ scale: { ...scale, future: 1 } }, { scale: { ...scale, unit: 'yd' } }, { scale: { ...scale, width: 1.5 } }]) {
+    assert.throws(() => validateRoomSketch({ ...sketchOf(scaled), ...change }), /Invalid room sketch scale/);
+  }
 });

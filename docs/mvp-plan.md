@@ -142,7 +142,8 @@ a clear need.
 - **Plan input:** Recommend PNG/JPEG and table-only entry first. A short local
   PDF spike can test rendering only the selected page with acceptable size
   and performance. If it needs a large dependency, keep PDF conversion
-  outside the first pilot. Drawing walls to scale and automatic plan
+  outside the first pilot. Room rectangles can be
+  drawn to scale from entered dimensions (issue #64). Wall drawing and automatic plan
   extraction are out of scope.
 - **Distribution:** Recommend a browser app first; installability/offline
   startup and native wrappers are follow-ups, distinct from local records.
