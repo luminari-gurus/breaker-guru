@@ -1,19 +1,20 @@
 import { validate, type Directory } from './model.js';
 import { indexedArrayOnly } from './record-shape.js';
-import { validRoomRect, validateRoomSketch, type RoomBounds, type RoomRect } from './room-sketch.js';
+import { type RoomSize } from './room-scale.js';
+import { validRoomRect, type RoomBounds, type RoomRect } from './room-sketch.js';
+import { sketchFloor, zoomSketch } from './sketch-scale.js';
 
 export type SketchRoomEdit =
-  | { kind: 'draw'; roomId: string; create: boolean; name: string; bounds: RoomBounds }
+  | { kind: 'draw'; roomId: string; create: boolean; name: string; bounds: RoomBounds;
+      size?: RoomSize | null;
+      /** Redraw the whole floor at this real width first. The bounds are positions on the redrawn floor. */
+      zoomTo?: number }
   | { kind: 'remove'; roomId: string };
 
 export function editSketchRoom(directory: Directory, floorId: string, edit: SketchRoomEdit): Directory {
-  const floor = directory.floors.find(item => item.id === floorId);
-  const sketch = floor?.sketch;
-  if (!floor || !sketch || floor.plan) throw new Error('Choose a floor with a room sketch.');
-  // A successful rewrite may not discard non-index or unknown sketch fields
-  // that can survive structured cloning into IndexedDB.
-  validateRoomSketch(sketch);
-  if (!indexedArrayOnly(directory.floors)) throw new Error('This workspace contains floor data this version cannot safely edit.');
+  sketchFloor(directory, floorId);
+  if (edit.kind === 'draw' && edit.zoomTo !== undefined) directory = zoomSketch(directory, floorId, edit.zoomTo);
+  const { sketch } = sketchFloor(directory, floorId);
 
   const directoryRoom = directory.rooms.find(room => room.id === edit.roomId);
   const existingRoom = directoryRoom?.floorId === floorId ? directoryRoom : undefined;
@@ -25,7 +26,7 @@ export function editSketchRoom(directory: Directory, floorId: string, edit: Sket
     rectangles = sketch.rooms.filter(rectangle => rectangle.roomId !== edit.roomId);
   } else {
     const { x, y, width, height } = edit.bounds;
-    const rectangle = { roomId: edit.roomId, x, y, width, height };
+    const rectangle = { roomId: edit.roomId, x, y, width, height, ...(edit.size ? { size: edit.size } : {}) };
     const name = edit.name.trim();
     if (!name || name.length > 80) throw new Error('Enter a room name, up to 80 characters.');
     if (!validRoomRect(rectangle)) throw new Error('Enter whole-number dimensions inside the artboard.');

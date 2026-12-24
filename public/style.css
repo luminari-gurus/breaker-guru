@@ -315,7 +315,9 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   outline-offset: -1px;
 }
 #room-sketch-editor { width: min(54rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); overflow: auto; overflow-wrap: anywhere; }
-#sketch-room-error { color: #a12c16; font-weight: 600; }
+#sketch-room-error, #sketch-scale-error { color: #a12c16; font-weight: 600; }
+#sketch-scale-editor { max-height: calc(100% - 2rem); overflow: auto; overflow-wrap: anywhere; }
+#sketch-scale-remove, #sketch-scale-error:not(:empty), #sketch-scale-preview:not(:empty) { margin-top: .65rem; }
 .room-sketch-dimensions { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: .3rem .75rem; }
 #room-sketch-preview {
   position: relative;

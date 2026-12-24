@@ -137,7 +137,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         const devices = page.getByRole('region', { name: 'Devices', exact: true });
         await page.getByText('Rating unknown · Pole count unknown').waitFor();
 
-        // Confirm v1 -> v6 migration preserved IDs and revision.
+        // Confirm v1 -> v7 migration preserved IDs and revision.
         const upgraded = await page.evaluate(() => new Promise((resolve, reject) => {
           const open = indexedDB.open('breaker-guru');
           open.onsuccess = () => {
@@ -149,7 +149,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           };
           open.onerror = () => reject(open.error);
         }));
-        assert.deepEqual(upgraded, [6, 2, 'legacy']);
+        assert.deepEqual(upgraded, [7, 2, 'legacy']);
 
         // Add floor, room, breakers (out of numeric order), and devices.
         await button('Add floor', page).click();
@@ -995,6 +995,73 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await roomEditor.getByRole('button', { name: 'Save rectangle' }).click();
         await roomEditor.waitFor({ state: 'hidden' });
 
+        // Give the floor a real scale. Existing rooms keep their place and get estimates.
+        const scaleDialog = page.getByRole('dialog', { name: 'Floor scale: Sketch floor' });
+        const rooms = page.locator('#sketch-room-list li');
+        const shape = () => page.locator('#saved-sketch .sketch-room').first().evaluate(el => el.getAttribute('style'));
+        const unscaledShape = await shape();
+        await button('Set floor scale', page).click();
+        const across = scaleDialog.getByRole('textbox', { name: 'Real width across all drawn rooms' });
+        await across.fill('wide');
+        await scaleDialog.getByText('Enter a length such as 40 ft, 40 ft 6 in or 12.5 m.').waitFor();
+        assert.equal(await button('Save floor scale', scaleDialog).isDisabled(), true);
+        await across.fill('15 ft');
+        await scaleDialog.getByText(/Nothing moves\./).waitFor();
+        await button('Save floor scale', scaleDialog).click();
+        await rooms.getByText('about 15 ft × about').waitFor();
+        assert.equal(await shape(), unscaledShape);
+
+        // Typed dimensions are kept exactly, and dragging a corner updates them.
+        await button('Edit rectangle: Workshop', page).click();
+        const realField = name => roomEditor.getByRole('textbox', { name, exact: true });
+        assert.equal(await roomEditor.getByRole('spinbutton').count(), 0);
+        await realField('Width').fill('12 ft 6.5 in');
+        await realField('Length').fill('3 m');
+        await roomEditor.getByText('Preview: 12 ft 6.5 in × 9 ft 10.11 in.').waitFor();
+        await sketchPreview.evaluate(el => el.scrollIntoView({ block: 'center' }));
+        const corner = await cornerPoint();
+        await page.mouse.move(corner.x, corner.y);
+        await page.mouse.down();
+        await page.mouse.move(corner.x - 40, corner.y, { steps: 3 });
+        const dragged = await realField('Width').inputValue();
+        assert.match(dragged, /^\d+ ft( \d+ in)?$/);
+        assert.notEqual(dragged, '12 ft 6.5 in');
+        assert.equal(await realField('Length').inputValue(), '9 ft 10.11 in');
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        assert.equal(await realField('Width').inputValue(), '12 ft 6.5 in', 'Escape restores the exact dimension.');
+
+        // A room that does not fit offers to zoom the whole floor out, pins included.
+        const pinLeft = () => page.locator('.map-pin').first().evaluate(el => parseFloat(el.style.left));
+        const pinBefore = await pinLeft();
+        await realField('Width').fill('60 ft');
+        assert.equal(await button('Save rectangle', roomEditor).isDisabled(), true);
+        await roomEditor.getByRole('button', { name: /^Zoom out to \d+ ft wide$/ }).click();
+        await roomEditor.getByText(/Preview: 60 ft × 9 ft 10\.11 in\. Saving also redraws/).waitFor();
+        assert.equal(await pinLeft(), pinBefore, 'Nothing is redrawn before saving.');
+        await button('Save rectangle', roomEditor).click();
+        await roomEditor.waitFor({ state: 'hidden' });
+        assert.ok(await pinLeft() < pinBefore);
+        await page.reload();
+        await combobox('View floor plan', page).selectOption({ label: 'Sketch floor' });
+        await rooms.getByText('60 ft × 9 ft 10.11 in').waitFor();
+        // A room that exactly reaches the border fits, even when its edges round up.
+        await button('Change floor scale', page).click();
+        await scaleDialog.getByRole('textbox', { name: 'Real width of the drawing area' }).fill('100 m');
+        await button('Save floor scale', scaleDialog).click();
+        await scaleDialog.waitFor({ state: 'hidden' });
+        await button('Edit rectangle: Workshop', page).click();
+        await realField('From left').fill('50.05 m');
+        await realField('Width').fill('49.95 m');
+        await roomEditor.getByText('Preview: 163 ft', { exact: false }).waitFor();
+        assert.equal(await button('Save rectangle', roomEditor).isEnabled(), true);
+        await button('Cancel', roomEditor).click();
+        await button('Change floor scale', page).click();
+        await button('Remove scale…', scaleDialog).click();
+        await scaleDialog.getByText(/deletes the recorded dimensions of 1 room\./).waitFor();
+        await button('Remove scale', scaleDialog).click();
+        await button('Set floor scale', page).waitFor();
+
         // Clear individual pin, remove rectangle, and verify empty sketch can now be removed.
         await button('Move pin: Sketch outlet', page).click();
         await button('Clear pin…', page).click();
@@ -1347,7 +1414,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
     }),
 
     // 4. Print allowlist & multi-page PDF pagination, panel layout fallback,
-    // overflowing preview focus, v5 VersionError fence, and invalid snapshot guard.
+    // overflowing preview focus, older-app VersionError fence, and invalid snapshot guard.
     runPhase('print PDF, layout fallback, and snapshot guards', async () => {
       const context = await observedContext({ viewport: { width: 360, height: 640 } });
       try {
@@ -1377,9 +1444,9 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         }, 6, { ground: { bytes: [...png], type: 'image/png', width: 96, height: 60 } });
         await page.getByText('53 of 53 devices').waitFor();
 
-        // Older app DB version (5) cannot reopen upgraded v6 workspace.
+        // An older app DB version cannot reopen the upgraded workspace.
         assert.equal(await page.evaluate(() => new Promise(resolve => {
-          const older = indexedDB.open('breaker-guru', 5);
+          const older = indexedDB.open('breaker-guru', 6);
           older.onerror = () => resolve(older.error.name);
           older.onsuccess = () => { older.result.close(); resolve('unexpected'); };
         })), 'VersionError');

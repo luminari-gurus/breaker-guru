@@ -12,12 +12,12 @@ and [MVP roadmap](docs/mvp-plan.md).
 
 ## Try it locally
 
-**Before upgrading a workspace from a build that uses IndexedDB version 5
+**Before upgrading a workspace from a build that uses IndexedDB version 6
 or earlier:** In the older build, select **Download full workspace backup**
 before opening the new build on the same origin (the same scheme, host,
 and port). Keep the backup private and close the old app tabs. The new
-build automatically upgrades that workspace to IndexedDB version 6.
-Builds that only support version 5 or earlier cannot reopen it afterward.
+build automatically upgrades that workspace to IndexedDB version 7.
+Builds that only support version 6 or earlier cannot reopen it afterward.
 If the older build cannot export a full backup, leave that workspace
 untouched and try the new build in a separate origin or browser profile.
 
@@ -156,10 +156,26 @@ Dragging snaps to the grid unless you turn off **Snap to the grid while
 dragging**; the numbered fields always take exact values. Dots show where
 device pins are. Changes remain a
 draft until you save. Escape during a drag restores the pre-drag draft.
+
+To use real measurements, choose **Set floor scale** and enter one known
+width: the overall width of the rooms already drawn, or of the drawing area if
+there are none. Setting a scale moves nothing. Rooms already drawn get
+estimated dimensions, shown as “about”, until you enter or resize them.
+**Edit room sketch** then takes lengths such as `12 ft 6 in`, `12' 6 1/2"`,
+`12.5` or `3.8 m`, in place of drawing units, and draws every room on the floor
+in proportion. Typed dimensions are kept exactly. Dragging a corner updates
+them to the nearest inch or centimeter, or in steps of 1 ft or 0.25 m
+while snapping is on. Moving a room does not change its dimensions. If a room does not
+fit, **Zoom out** redraws the whole floor smaller: rooms and pins keep their
+layout and real sizes. **Change floor scale** does the same directly. If the
+scale itself is wrong, use **Remove scale** and set it again; this deletes
+recorded dimensions but leaves the drawing alone.
+
 Choose a room’s **Edit rectangle** button to select it directly. Cancel
 leaves the saved geometry alone. **Remove rectangle…** removes only the
 shape after confirmation. Device pins, circuit links, and the room record
-remain; the drawing is not a measurement or a source of device assignments.
+remain. Dimensions are your own records, not a survey, and the drawing is
+not a source of device assignments.
 
 ## Switch controls
 
@@ -200,7 +216,7 @@ Neither sheet is an indication of live power or electrical safety.
 ## Workspace backups and local deletion
 
 **Download full workspace backup** saves a local JSON file with directory
-records and IDs, floor-plan images, room sketches, placements, switch controls, panel settings, layout annotations, and evidence.
+records and IDs, floor-plan images, room sketches with their scales and dimensions, placements, switch controls, panel settings, layout annotations, and evidence.
 It is not a panel printout and can contain sensitive details. Keep it
 private; the app does not upload it. Move it to another browser by choosing
 **Choose backup file**, reviewing the counts, and confirming replacement.
@@ -214,8 +230,8 @@ whether the file was saved or still exists. The date and revision ID are kept
 in this browser's local storage, not in the backup, and are cleared when you
 delete the local workspace.
 The full format limits files to 32 MiB and images to 24 MiB total. New full
-backups use version 4. Full v1–v3 files remain readable, but cannot replace
-a workspace with main panel settings. Versions 1 and 2 also cannot replace
+backups use version 5. Full v1–v4 files remain readable, but cannot replace
+a workspace with a floor scale. Versions 1 to 3 also cannot replace main panel settings. Versions 1 and 2 also cannot replace
 room sketches, and version 1 cannot replace explicit panel positions. The
 restore preview includes panel settings, sketches and recorded slots.
 For smaller record-only exports, the independently versioned legacy format
