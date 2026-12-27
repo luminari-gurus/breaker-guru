@@ -12,7 +12,7 @@ type WorkspaceVersion = 1 | 2 | typeof sketchBackupVersion | typeof workspaceVer
 const workspaceRecordKeys = ['floors', 'rooms', 'breakers', 'points'];
 const mib = 1024 * 1024;
 export const maxWorkspaceBackupBytes = 32 * mib;
-const maxImageTotal = 24 * mib;
+export const maxWorkspaceImageBytes = 24 * mib;
 type SerializedPlan = { type: PlanMime; width: number; height: number; bytes: number; data: string };
 type SerializedFloor = Omit<Floor, 'plan'> & { plan?: SerializedPlan };
 type Records = Pick<Directory, 'rooms' | 'breakers' | 'points' | 'recordedEmptySlots' | 'panelSettings'> & { floors: SerializedFloor[] };
@@ -69,10 +69,18 @@ export function requireFullSupport(directory: Directory) {
   if (hasUnsupportedWorkspaceData(directory)) throw new UnsupportedWorkspaceData();
 }
 
+function backupTextBytes(text: string) {
+  return Math.max(text.length, new TextEncoder().encode(text).byteLength);
+}
+
 function checkFileBytes(text: string) {
-  if (text.length > maxWorkspaceBackupBytes || new TextEncoder().encode(text).byteLength > maxWorkspaceBackupBytes) {
+  if (backupTextBytes(text) > maxWorkspaceBackupBytes) {
     throw new Error('Workspace backups must be 32 MiB or smaller.');
   }
+}
+
+function workspaceImageBytes(directory: Directory) {
+  return directory.floors.reduce((sum, floor) => sum + (floor.plan?.blob.size ?? 0), 0);
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -89,9 +97,13 @@ function imageToken(plan: unknown): asserts plan is SerializedPlan {
   if (type !== 'image/png' && type !== 'image/jpeg') throw new Error('Backups support only PNG and JPEG floor plans.');
   checkPlanDimensions(width, height);
   if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > maxPlanStoredBytes ||
-      typeof data !== 'string' || data.length !== Math.ceil(bytes / 3) * 4) {
+      typeof data !== 'string' || data.length !== encodedPlanChars(bytes)) {
     throw new Error('A floor-plan image has an invalid encoded size.');
   }
+}
+
+function encodedPlanChars(bytes: number) {
+  return Math.ceil(bytes / 3) * 4;
 }
 
 function bytesFromImage(image: SerializedPlan): Uint8Array<ArrayBuffer> {
@@ -108,11 +120,7 @@ function bytesFromImage(image: SerializedPlan): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-export async function exportWorkspace(directory: Directory): Promise<string> {
-  validate(directory);
-  requireFullSupport(directory);
-  const imageBytes = directory.floors.reduce((sum, floor) => sum + (floor.plan?.blob.size ?? 0), 0);
-  if (imageBytes > maxImageTotal) throw new Error('Floor-plan images in one backup must total at most 24 MiB.');
+async function serializeWorkspace(directory: Directory): Promise<string> {
   const floors: SerializedFloor[] = [];
   for (const { plan, ...floor } of directory.floors) {
     if (!plan) { floors.push(floor); continue; }
@@ -130,9 +138,59 @@ export async function exportWorkspace(directory: Directory): Promise<string> {
       ...(directory.panelSettings ? { panelSettings: directory.panelSettings } : {}),
     },
   };
-  const text = JSON.stringify(wire);
+  return JSON.stringify(wire);
+}
+
+export async function exportWorkspace(directory: Directory): Promise<string> {
+  validate(directory);
+  requireFullSupport(directory);
+  const imageBytes = workspaceImageBytes(directory);
+  if (imageBytes > maxWorkspaceImageBytes) throw new Error('Floor-plan images in one backup must total at most 24 MiB.');
+  const text = await serializeWorkspace(directory);
   checkFileBytes(text);
   return text;
+}
+
+export type WorkspaceBackupProjection = {
+  imageBytes: number;
+  encodedBytes: number | null;
+  exceedsImageLimit: boolean;
+  exceedsFileLimit: boolean;
+  canExport: boolean;
+};
+
+// Project the same aggregate and encoded-file checks used by exportWorkspace.
+// Image totals over the aggregate limit skip encoding; otherwise the serialized
+// backup, including base64 image data, is measured against the file limit.
+export async function projectWorkspaceBackup(directory: Directory): Promise<WorkspaceBackupProjection> {
+  validate(directory);
+  requireFullSupport(directory);
+  const imageBytes = workspaceImageBytes(directory);
+  const exceedsImageLimit = imageBytes > maxWorkspaceImageBytes;
+  if (exceedsImageLimit) {
+    return { imageBytes, encodedBytes: null, exceedsImageLimit, exceedsFileLimit: false, canExport: false };
+  }
+  const text = await serializeWorkspace(directory);
+  const encodedBytes = backupTextBytes(text);
+  const exceedsFileLimit = encodedBytes > maxWorkspaceBackupBytes;
+  return { imageBytes, encodedBytes, exceedsImageLimit, exceedsFileLimit, canExport: !exceedsFileLimit };
+}
+
+export function workspaceBackupCapacityWarning(projection: WorkspaceBackupProjection): string | null {
+  if (projection.canExport) return null;
+  const reason = projection.exceedsImageLimit
+    ? 'Floor-plan images would total ' + formatBackupMiB(projection.imageBytes) +
+      ', over the 24 MiB full-backup image limit.'
+    : 'The encoded full backup would be ' + formatBackupMiB(projection.encodedBytes ?? 0) +
+      ', over the 32 MiB file limit, because image encoding adds overhead beyond the stored image size.';
+  return 'Saving this floor plan would leave this workspace unable to download a complete backup. ' +
+    reason + ' Cancel to leave this floor and the rest of the workspace unchanged. ' +
+    'A directory-only backup is not a complete workspace backup. ' +
+    'To stay eligible, choose a smaller image or remove another floor\'s plan, then try again.';
+}
+
+function formatBackupMiB(bytes: number) {
+  return (bytes / (1024 * 1024)).toFixed(2) + ' MiB (' + bytes + ' bytes)';
 }
 
 export async function decodePortableBackup(
@@ -169,7 +227,7 @@ export async function decodePortableBackup(
     if (Object.hasOwn(floor, 'plan')) {
       imageToken(floor.plan);
       declaredBytes += floor.plan.bytes;
-      if (declaredBytes > maxImageTotal) throw new Error('Floor-plan images in one backup must total at most 24 MiB.');
+      if (declaredBytes > maxWorkspaceImageBytes) throw new Error('Floor-plan images in one backup must total at most 24 MiB.');
     }
   }
   const floors: Floor[] = [];
@@ -189,7 +247,7 @@ export async function decodePortableBackup(
       throw new Error('A floor-plan image orientation or dimensions did not match after decoding.');
     }
     normalizedBytes += safe.blob.size;
-    if (normalizedBytes > maxImageTotal) throw new Error('Restored floor-plan images exceed the workspace backup size limit.');
+    if (normalizedBytes > maxWorkspaceImageBytes) throw new Error('Restored floor-plan images exceed the workspace backup size limit.');
     floors.push({ ...floor, plan: safe });
   }
 

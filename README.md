@@ -112,7 +112,12 @@ using the directory. For replacements, compare the current and new images
 before explicitly choosing how to handle placements. Keeping positions
 uses the same relative image coordinates; clearing removes only pin
 positions, not devices. Failed or canceled replacement leaves the previous
-image and pins in place. Choose **Remove floor-plan image** to review and
+image and pins in place. Before saving an added or replacement image, the
+preview checks whether the resulting workspace could still download a
+complete backup, using the same 24 MiB image total and 32 MiB encoded-file
+limits. If it could not, the preview warns and Cancel keeps the current
+image and records. A directory-only backup does not include floor plans.
+Choose **Remove floor-plan image** to review and
 clear a floor's image and pins while keeping all directory records.
 
 Use the map's **Placed on plan** and **Not on plan** lists to inspect, add or
@@ -213,7 +218,9 @@ changed since. Partial directory backups do not count. The app cannot tell
 whether the file was saved or still exists. The date and revision ID are kept
 in this browser's local storage, not in the backup, and are cleared when you
 delete the local workspace.
-The full format limits files to 32 MiB and images to 24 MiB total. New full
+The full format limits files to 32 MiB and images to 24 MiB total. Adding or
+replacing a floor-plan image warns first if the resulting workspace would
+exceed those limits after encoding. New full
 backups use version 4. Full v1–v3 files remain readable, but cannot replace
 a workspace with main panel settings. Versions 1 and 2 also cannot replace
 room sketches, and version 1 cannot replace explicit panel positions. The
