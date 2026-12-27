@@ -2538,32 +2538,35 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.ok(mInferred.markerBorderRadius < 10, 'Inferred marker uses a distinct rounded-square shape');
         assert.equal(new Set([mVerified.markerBg, mInferred.markerBg, mUnassigned.markerBg, mPanel.markerBg]).size, 4);
 
-        // Neighboring markers: transparent 44px hit overlays must never steal taps/clicks
-        // inside a neighbor's visibly distinct 28px device marker or panel marker.
-        await page.locator('#map-viewport').scrollIntoViewIfNeeded();
-        const neighborGeometry = await page.evaluate(() => {
-          const panel = document.querySelector('#map-pins .panel-pin');
-          const verified = document.querySelector('#map-pins .pin-verified');
-          const inferred = document.querySelector('#map-pins .pin-inferred');
-          const pr = panel.querySelector('.pin-marker').getBoundingClientRect();
-          const vr = verified.querySelector('.pin-marker').getBoundingClientRect();
-          const ir = inferred.querySelector('.pin-marker').getBoundingClientRect();
-          const vb = verified.getBoundingClientRect();
-          const ib = inferred.getBoundingClientRect();
-          const vcx = vr.left + vr.width / 2;
-          const vcy = vr.top + vr.height / 2;
-          const icx = ir.left + ir.width / 2;
-          const icy = ir.top + ir.height / 2;
-          return {
-            deviceCenterGap: icx - vcx,
-            // Verify later button's transparent 44px box actually overlaps earlier visible marker.
-            inferredOverlayCoversVerifiedRight: ib.left < vr.right && ir.left > vr.right,
-            verifiedOverlayCoversPanelRight: vb.left < pr.right && vr.left > pr.right,
-            verifiedRightTap: { x: vcx + 11, y: vcy },
-            inferredLeftTap: { x: icx - 11, y: icy },
-            panelRightTap: { x: pr.right - 2, y: pr.top + pr.height / 2 },
-          };
-        });
+        // Neighboring markers: transparent 44px hit overlays must never steal hover previews
+        // or taps/clicks inside a neighbor's visibly distinct 28px device marker or panel marker.
+        const readNeighborGeometry = async () => {
+          await page.locator('#map-viewport').scrollIntoViewIfNeeded();
+          return page.evaluate(() => {
+            const panel = document.querySelector('#map-pins .panel-pin');
+            const verified = document.querySelector('#map-pins .pin-verified');
+            const inferred = document.querySelector('#map-pins .pin-inferred');
+            const pr = panel.querySelector('.pin-marker').getBoundingClientRect();
+            const vr = verified.querySelector('.pin-marker').getBoundingClientRect();
+            const ir = inferred.querySelector('.pin-marker').getBoundingClientRect();
+            const vb = verified.getBoundingClientRect();
+            const ib = inferred.getBoundingClientRect();
+            const vcx = vr.left + vr.width / 2;
+            const vcy = vr.top + vr.height / 2;
+            const icx = ir.left + ir.width / 2;
+            const icy = ir.top + ir.height / 2;
+            return {
+              deviceCenterGap: icx - vcx,
+              // Verify later button's transparent 44px box actually overlaps earlier visible marker.
+              inferredOverlayCoversVerifiedRight: ib.left < vr.right && ir.left > vr.right,
+              verifiedOverlayCoversPanelRight: vb.left < pr.right && vr.left > pr.right,
+              verifiedRightTap: { x: vcx + 11, y: vcy },
+              inferredLeftTap: { x: icx - 11, y: icy },
+              panelRightTap: { x: pr.right - 2, y: pr.top + pr.height / 2 },
+            };
+          });
+        };
+        let neighborGeometry = await readNeighborGeometry();
         assert.ok(neighborGeometry.deviceCenterGap >= 28 && neighborGeometry.deviceCenterGap <= 36,
           'Neighboring devices placed ~32px apart, got ' + neighborGeometry.deviceCenterGap);
         assert.equal(neighborGeometry.inferredOverlayCoversVerifiedRight, true,
@@ -2571,10 +2574,35 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(neighborGeometry.verifiedOverlayCoversPanelRight, true,
           'Test fixture exercises device transparent overlay covering panel visible marker');
 
+        // Mouse hover 11px right of verified center (inside visible verified marker, under inferred's
+        // transparent 44px box) must preview verified's name/enlargement and match the pin clicked there.
+        await page.mouse.move(neighborGeometry.verifiedRightTap.x, neighborGeometry.verifiedRightTap.y);
+        assert.equal(await verifiedPin.evaluate(el => el.classList.contains('pin-hovered')), true);
+        assert.equal(await inferredPin.evaluate(el => el.classList.contains('pin-hovered')), false);
+        assert.equal(await verifiedPin.locator('.pin-name').isVisible(), true);
+        assert.equal(await inferredPin.locator('.pin-name').isVisible(), false);
+        const hoveredName = await verifiedPin.locator('.pin-name').textContent();
+        await page.mouse.click(neighborGeometry.verifiedRightTap.x, neighborGeometry.verifiedRightTap.y);
+        assert.equal(await verifiedPin.getAttribute('aria-pressed'), 'true');
+        assert.equal(await inferredPin.getAttribute('aria-pressed'), 'false');
+        assert.ok((await page.locator('#map-selection').textContent()).includes('Selected: ' + hoveredName));
+        // Rerender on click clears stale hover; hovering panel's right edge under verified's 44px box
+        // previews panel (not verified), and leaving the map viewport clears hover cleanly.
+        assert.equal(await page.locator('#map-pins .pin-hovered').count(), 0);
+        await button('Clear map selection', page).click();
+        neighborGeometry = await readNeighborGeometry();
+        await page.mouse.move(neighborGeometry.panelRightTap.x, neighborGeometry.panelRightTap.y);
+        assert.equal(await panelPin.evaluate(el => el.classList.contains('pin-hovered')), true);
+        assert.equal(await verifiedPin.evaluate(el => el.classList.contains('pin-hovered')), false);
+        assert.equal(await verifiedPin.locator('.pin-name').isVisible(), false);
+        await page.mouse.move(1, 1);
+        assert.equal(await page.locator('#map-pins .pin-hovered').count(), 0);
+
         // Tap 11px right of verified center (inside visible verified marker, under inferred's transparent 44px box).
         await page.touchscreen.tap(neighborGeometry.verifiedRightTap.x, neighborGeometry.verifiedRightTap.y);
         assert.equal(await verifiedPin.getAttribute('aria-pressed'), 'true');
         assert.equal(await inferredPin.getAttribute('aria-pressed'), 'false');
+        assert.equal(await page.locator('#map-pins .pin-hovered').count(), 0);
 
         // Click 11px left of inferred center (inside visible inferred marker).
         await page.mouse.click(neighborGeometry.inferredLeftTap.x, neighborGeometry.inferredLeftTap.y);
@@ -2584,6 +2612,20 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         // Tap inside the visible right edge of the panel marker (under verified's transparent 44px box).
         await page.touchscreen.tap(neighborGeometry.panelRightTap.x, neighborGeometry.panelRightTap.y);
         await page.locator('#map-status').getByText('Main panel · Utility.', { exact: true }).waitFor();
+
+        // Hovering verified then moving keyboard focus to inferred clears stale mouse hover while showing focused name.
+        await button('Clear map selection', page).click();
+        neighborGeometry = await readNeighborGeometry();
+        await page.mouse.move(neighborGeometry.verifiedRightTap.x, neighborGeometry.verifiedRightTap.y);
+        assert.equal(await verifiedPin.evaluate(el => el.classList.contains('pin-hovered')), true);
+        await page.locator('#map-viewport').focus();
+        for (let step = 0; step < 12; step++) {
+          await page.keyboard.press('Tab');
+          if (await inferredPin.evaluate(el => document.activeElement === el)) break;
+        }
+        assert.equal(await verifiedPin.evaluate(el => el.classList.contains('pin-hovered')), false);
+        assert.equal(await inferredPin.locator('.pin-name').isVisible(), true);
+        await page.mouse.move(1, 1);
 
         // Clicking the transparent outer edge of an isolated 44px hit box (outside the 28px marker) still activates it.
         await unassignedPin.click({ position: { x: 3, y: 22 } });

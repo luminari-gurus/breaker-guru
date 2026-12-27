@@ -550,9 +550,9 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   transform: none;
   box-shadow: 0 0 0 1.5px #ffffff, 0 0 0 3.5px #8c2d0c, 0 0 0 5px #ffffff, 0 0 0 7px #0b526b;
 }
-.map-pin:not(:disabled):hover .pin-marker { transform: scale(1.08); }
-.map-pin[aria-pressed="true"]:not(:disabled):hover .pin-marker { transform: scale(1.12); }
-.map-pin.circuit-pin[aria-pressed="true"]:not(:disabled):hover .pin-marker { transform: scale(1.04); }
+.map-pin.pin-hovered:not(:disabled) .pin-marker { transform: scale(1.08); }
+.map-pin[aria-pressed="true"].pin-hovered:not(:disabled) .pin-marker { transform: scale(1.12); }
+.map-pin.circuit-pin[aria-pressed="true"].pin-hovered:not(:disabled) .pin-marker { transform: scale(1.04); }
 #map-panel { align-items: center; }
 /* Wide rectangle, so the panel does not read as a device marker. */
 .map-pin.panel-pin {
@@ -572,7 +572,7 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   color: #102e47;
   font-size: .8rem;
 }
-.map-pin:hover { z-index: 2; }
+.map-pin.pin-hovered { z-index: 2; }
 /* Keyboard focus stays on the 44px button perimeter, independent of selection and circuit rings. */
 .map-pin:focus-visible {
   z-index: 3;
@@ -635,11 +635,11 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   font-weight: 700;
 }
 /* One name at a time has room to show in full. */
-.map-pin:is([aria-pressed="true"], :hover, :focus-visible) .pin-name { white-space: normal; overflow-wrap: anywhere; }
+.map-pin:is([aria-pressed="true"], .pin-hovered, :focus-visible) .pin-name { white-space: normal; overflow-wrap: anywhere; }
 .pin-name.from-left { left: 0; transform: none; }
 .pin-name.from-right { left: auto; right: 0; transform: none; }
 .pin-name.above { top: auto; bottom: calc(100% + 8px); }
-.show-names .pin-name, .map-pin:is([aria-pressed="true"], :hover, :focus-visible) .pin-name { display: block; }
+.show-names .pin-name, .map-pin:is([aria-pressed="true"], .pin-hovered, :focus-visible) .pin-name { display: block; }
 #map-viewport:not(.map-viewport-sketch) #map-stage { cursor: grab; }
 #map-viewport:not(.map-viewport-sketch) #map-stage:active { cursor: grabbing; }
 #map-viewport #map-stage.placing { cursor: crosshair; }

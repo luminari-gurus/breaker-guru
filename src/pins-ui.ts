@@ -2,7 +2,7 @@ import { deviceLabels, floorLabels, localRoomLabels, unassignedRoomLabel } from 
 import { clearPlacement, floorSurface, setPlacement, type DeviceKind, type Directory, type Point } from './model.js';
 import { setPanelPlacement } from './panel-config.js';
 import { panelRoom } from './panel-positions.js';
-import { percentPosition, pointOnImage, type Placement } from './placement.js';
+import { percentPosition, pointOnImage, resolvePointerPinTarget, type Placement } from './placement.js';
 import { type circuitView } from './circuits.js';
 import { breakerName, byName, confidenceOf, textOrder } from './query.js';
 import { artboardHeight, artboardWidth } from './room-sketch.js';
@@ -87,6 +87,7 @@ export function setupPins(
     get('zoom-level').textContent = Math.round(scale * 100) + '%';
     zoomIn.disabled = level === levels.length - 1;
     zoomOut.disabled = level === 0;
+    setHoveredPin(null);
   }
 
   const center = () => ({ x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 });
@@ -115,6 +116,7 @@ export function setupPins(
         !before.floors.some(record => record.id === target.floorId && floorSurface(record))) return;
     editing = { before, id: target.id, placed: Boolean(target.placement) };
     removing = false;
+    setHoveredPin(null);
     get('placement-title').textContent = 'Edit pin location: ' + (target.id === null
       ? target.name
       : deviceLabels(before).get(target.id)?.label ?? target.name);
@@ -151,54 +153,27 @@ export function setupPins(
 
   const panelPin = () => pins.querySelector<HTMLButtonElement>('.panel-pin');
   const pinActions = new WeakMap<HTMLButtonElement, () => void>();
+  let hoveredPin: HTMLButtonElement | null = null;
 
-  function markerMetrics(pin: HTMLButtonElement, clientX: number, clientY: number) {
-    const marker = pin.querySelector<HTMLElement>('.pin-marker');
-    const rect = (marker ?? pin).getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const centerDistance = Math.hypot(clientX - cx, clientY - cy);
-    const circular = pin.classList.contains('pin-verified') || pin.classList.contains('pin-unassigned');
-    if (circular) {
-      const radius = Math.min(rect.width, rect.height) / 2;
-      return {
-        inside: centerDistance <= radius,
-        edgeDistance: Math.max(0, centerDistance - radius),
-        centerDistance,
-      };
-    }
-    const dx = Math.max(rect.left - clientX, 0, clientX - rect.right);
-    const dy = Math.max(rect.top - clientY, 0, clientY - rect.bottom);
-    const edgeDistance = Math.hypot(dx, dy);
-    return { inside: edgeDistance === 0, edgeDistance, centerDistance };
+  function setHoveredPin(next: HTMLButtonElement | null) {
+    if (hoveredPin === next) return;
+    hoveredPin?.classList.remove('pin-hovered');
+    hoveredPin = next;
+    hoveredPin?.classList.add('pin-hovered');
   }
 
-  function resolvePointerPin(clientX: number, clientY: number, fallback: HTMLButtonElement): HTMLButtonElement {
-    const candidates = Array.from(pins.querySelectorAll<HTMLButtonElement>('button.map-pin:not(:disabled)'));
-    let bestVisible: { pin: HTMLButtonElement; centerDistance: number; pressed: boolean } | null = null;
-    let bestHit: { pin: HTMLButtonElement; edgeDistance: number; centerDistance: number } | null = null;
-    for (const candidate of candidates) {
-      const metrics = markerMetrics(candidate, clientX, clientY);
-      if (!metrics) continue;
-      if (metrics.inside) {
-        const pressed = candidate.getAttribute('aria-pressed') === 'true';
-        const nearer = bestVisible && metrics.centerDistance < bestVisible.centerDistance - 0.5;
-        const tied = bestVisible && Math.abs(metrics.centerDistance - bestVisible.centerDistance) <= 0.5;
-        if (!bestVisible || nearer || (tied && (pressed || !bestVisible.pressed))) {
-          bestVisible = { pin: candidate, centerDistance: metrics.centerDistance, pressed };
-        }
-        continue;
-      }
-      const hitRect = candidate.getBoundingClientRect();
-      if (clientX < hitRect.left || clientX > hitRect.right || clientY < hitRect.top || clientY > hitRect.bottom) continue;
-      const nearer = bestHit && metrics.edgeDistance < bestHit.edgeDistance - 0.5;
-      const tied = bestHit && Math.abs(metrics.edgeDistance - bestHit.edgeDistance) <= 0.5;
-      if (!bestHit || nearer || (tied && metrics.centerDistance <= bestHit.centerDistance)) {
-        bestHit = { pin: candidate, edgeDistance: metrics.edgeDistance, centerDistance: metrics.centerDistance };
-      }
-    }
-    return bestVisible?.pin ?? bestHit?.pin ?? fallback;
+  function resolvePointerPin(clientX: number, clientY: number): HTMLButtonElement | null {
+    const candidates = Array.from(pins.querySelectorAll<HTMLButtonElement>('button.map-pin:not(:disabled)')).map(pin => {
+      const markerEl = pin.querySelector<HTMLElement>('.pin-marker');
+      return {
+        target: pin,
+        marker: (markerEl ?? pin).getBoundingClientRect(),
+        hit: pin.getBoundingClientRect(),
+        circular: pin.classList.contains('pin-verified') || pin.classList.contains('pin-unassigned'),
+        pressed: pin.getAttribute('aria-pressed') === 'true',
+      };
+    });
+    return resolvePointerPinTarget(candidates, clientX, clientY);
   }
 
   function bindPinAction(pin: HTMLButtonElement, activate: () => void) {
@@ -209,7 +184,7 @@ export function setupPins(
       // targets never steal taps from an adjacent pin's visible marker.
       const pointerType = 'pointerType' in event ? (event as PointerEvent).pointerType : '';
       const target = event.detail > 0 || Boolean(pointerType)
-        ? resolvePointerPin(event.clientX, event.clientY, pin) : pin;
+        ? (resolvePointerPin(event.clientX, event.clientY) ?? pin) : pin;
       pinActions.get(target)?.();
     };
   }
@@ -253,6 +228,7 @@ export function setupPins(
     draftPin.hidden = true;
     down = null;
     dragged = false;
+    setHoveredPin(null);
   }
 
   function showSelection(point: Point, buttonKind: 'marker' | 'inspect') {
@@ -353,6 +329,7 @@ export function setupPins(
     if (extra) explanation += (explanation ? ' ' : '') +
       'The device requested with Show on map is visible for context even though it does not match the filters.';
     note.textContent = explanation;
+    setHoveredPin(null);
     pins.replaceChildren();
     list.replaceChildren();
     renderPanel(directory);
@@ -515,7 +492,24 @@ export function setupPins(
     dragged = true;
   };
   stage.onpointerup = () => { down = null; };
-  stage.onpointercancel = () => { dragged = true; down = null; };
+  stage.onpointercancel = () => { dragged = true; down = null; setHoveredPin(null); };
+  // Align mouse/pen hover preview with resolvePointerPin while leaving touch untouched.
+  viewport.addEventListener('pointermove', event => {
+    if (event.pointerType === 'touch' || editing || dragged || event.buttons !== 0) {
+      setHoveredPin(null);
+      return;
+    }
+    setHoveredPin(resolvePointerPin(event.clientX, event.clientY));
+  });
+  viewport.addEventListener('pointerleave', () => setHoveredPin(null));
+  viewport.addEventListener('pointercancel', () => setHoveredPin(null));
+  viewport.addEventListener('pointerdown', event => {
+    if (event.pointerType === 'touch') setHoveredPin(null);
+  });
+  viewport.addEventListener('scroll', () => setHoveredPin(null));
+  pins.addEventListener('focusin', event => {
+    if (event.target !== hoveredPin) setHoveredPin(null);
+  });
   // Trackpad pinches also arrive as wheel events with Ctrl held.
   viewport.addEventListener('wheel', event => {
     if (hadSketch || !event.ctrlKey) return;
