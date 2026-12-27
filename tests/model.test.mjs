@@ -19,8 +19,9 @@ import { staleTracker } from '../dist/revision-notice.js';
 import { breakerName, byBreakerPosition, query } from '../dist/query.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
 import {
-  bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewDeleteBreaker,
-  previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan, verifyAssignment,
+  bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewClearedEvidence,
+  previewDeleteBreaker, previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan,
+  verifyAssignment,
 } from '../dist/operations.js';
 
 const breaker = { type: 'breaker', positions: [' 2 ', '4'], name: ' Reading nook ', panelLabel: ' OLD ',
@@ -145,6 +146,35 @@ test('shared circuits preserve evidence for the same breaker, but never transfer
   assert.equal(directory.points[0].assignment, null);
   assert.throws(() => applyEdit(directory, { ...edit, breakerId: 'deleted' }), /Unknown breaker/);
   assert.throws(() => applyEdit(directory, { ...edit, id: 'deleted', breakerId: null }), /Record not found/);
+});
+
+test('editor preview names the records a changed or unassigned breaker selection would clear', () => {
+  let directory = applyEdit(emptyDirectory(), breaker);
+  directory = applyEdit(directory, { ...breaker, positions: ['12'], name: 'Another' });
+  const [first, second] = directory.breakers;
+  directory = applyEdit(directory, { ...point, breakerId: first.id });
+  const id = directory.points[0].id;
+  directory = applyEdit(directory, { ...point, id, breakerId: first.id, confidence: 'verified', evidence: 'Observed' });
+
+  // Reassignment and unassignment both warn, and both name the previous breaker.
+  for (const next of [second.id, null]) {
+    const loss = previewClearedEvidence(directory, id, next);
+    assert.equal(loss?.breaker.id, first.id);
+    assert.deepEqual(loss?.cleared, ['verified status', 'evidence note']);
+  }
+  // Switching back before saving, or keeping the recorded breaker, loses nothing.
+  assert.equal(previewClearedEvidence(directory, id, first.id), null);
+  // A device without a recorded assignment has nothing to warn about.
+  assert.equal(previewClearedEvidence(directory, undefined, second.id), null);
+  assert.equal(previewClearedEvidence(directory, 'missing', second.id), null);
+
+  // Only the recorded parts are named: inferred links without evidence lose nothing.
+  directory = applyEdit(directory, { ...point, id, breakerId: first.id, confidence: 'inferred', evidence: '' });
+  assert.equal(previewClearedEvidence(directory, id, second.id), null);
+  directory = applyEdit(directory, { ...point, id, breakerId: first.id, confidence: 'verified', evidence: '' });
+  assert.deepEqual(previewClearedEvidence(directory, id, second.id)?.cleared, ['verified status']);
+  directory = applyEdit(directory, { ...point, id, breakerId: first.id, confidence: 'inferred', evidence: 'Note only' });
+  assert.deepEqual(previewClearedEvidence(directory, id, null)?.cleared, ['evidence note']);
 });
 
 test('search and filters combine and sort known values before unknown with deterministic secondary order', () => {

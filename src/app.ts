@@ -11,13 +11,13 @@ import { setupPins } from './pins-ui.js';
 import { setupSketchEditor } from './sketch-edit-ui.js';
 import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
-import { canBeControlled, deviceKinds, removeFloorPlan, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
+import { canBeControlled, deviceKinds, removeFloorPlan, type Breaker, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
 import { breakerName, byBreakerPosition, byName, confidenceOf, query, type Filters, type Sort } from './query.js';
 import { onRevision, staleTracker } from './revision-notice.js';
 import { InvalidEdit, load, save, saveEdit, StaleEdit } from './storage.js';
 import {
-  bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewDeleteBreaker,
-  previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan,
+  bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewClearedEvidence,
+  previewDeleteBreaker, previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan,
 } from './operations.js';
 
 const element = <T extends HTMLElement = HTMLElement>(selector: string) =>
@@ -158,6 +158,19 @@ function syncAssignment() {
   const unchanged = Boolean(previous && previous.breakerId === assignment.value);
   element('#evidence-fields').hidden = !unchanged;
   element('#assignment-hint').hidden = unchanged || !assignment.value;
+  const warning = element('#evidence-warning');
+  const loss = previewClearedEvidence(directory, editing.id, assignment.value || null);
+  warning.hidden = !loss;
+  warning.textContent = loss
+    ? (assignment.value
+      ? 'Saving will clear the ' + loss.cleared.join(' and ') + ' recorded on ' + evidenceLossName(loss) + '.'
+      : 'Saving as unassigned will clear the ' + loss.cleared.join(' and ') + ' recorded on ' + evidenceLossName(loss) + '.') +
+      ' Switch back before saving to keep ' + (loss.cleared.length > 1 ? 'them' : 'it') + '.'
+    : '';
+}
+
+function evidenceLossName(loss: { breaker: Breaker | null }) {
+  return loss.breaker ? breakerName(loss.breaker) : 'the previous breaker';
 }
 
 function edit(type: Edit['type'], id?: string, initialFloor?: string) {
@@ -165,6 +178,8 @@ function edit(type: Edit['type'], id?: string, initialFloor?: string) {
   addingAtSlot = null;
   form.reset();
   error.textContent = editorStatus.textContent = '';
+  element('#evidence-warning').hidden = true;
+  element('#evidence-warning').textContent = '';
   submitAnother.hidden = type !== 'point' || Boolean(id);
   element('#editor-title').textContent = (id ? 'Edit ' : 'Add ') + editNames[type];
   element('#breaker-fields').hidden = type !== 'breaker';

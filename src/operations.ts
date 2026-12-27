@@ -55,6 +55,24 @@ export function verifyAssignment(directory: Directory, id: string, evidence: str
   return next;
 }
 
+/**
+ * What saving a device's current breaker selection would erase from its recorded
+ * assignment, so the editor can warn before saving. Null when the selection keeps
+ * the recorded assignment, or when nothing is recorded that would be lost.
+ */
+export function previewClearedEvidence(
+  directory: Directory, pointId: string | undefined, nextBreakerId: string | null,
+) {
+  const previous = directory.points.find(point => point.id === pointId)?.assignment;
+  if (!previous || previous.breakerId === nextBreakerId) return null;
+  const cleared = [
+    ...(previous.confidence === 'verified' ? ['verified status'] : []),
+    ...(previous.evidence ? ['evidence note'] : []),
+  ];
+  if (!cleared.length) return null;
+  return { breaker: directory.breakers.find(b => b.id === previous.breakerId) ?? null, cleared };
+}
+
 export function previewDeleteBreaker(directory: Directory, breakerId: string) {
   const breaker = directory.breakers.find(record => record.id === breakerId);
   if (!breaker) throw new Error('Breaker not found.');

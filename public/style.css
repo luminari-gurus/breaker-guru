@@ -128,6 +128,7 @@ input, select {
 }
 .actions { justify-content: flex-end; flex-wrap: wrap; margin-top: 1.4rem; }
 #error, #verify-error, #status.failure { color: #a12c16; font-weight: 600; }
+#evidence-warning { color: #a12c16; font-weight: 600; }
 #verify-link, #verify-note { margin-top: .75rem; }
 #error:not(:empty), #editor-status:not(:empty) { margin-top: 1rem; }
 
