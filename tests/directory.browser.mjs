@@ -1011,6 +1011,66 @@ test('local directory browser flows pass in parallel with zero unexpected networ
       }
     }),
 
+    runPhase('floor-plan backup capacity warning and cancel', async () => {
+      const context = await observedContext({ viewport: { width: 1280, height: 800 } });
+      try {
+        const page = await context.newPage();
+        await page.goto(url + '/fixture');
+        await page.evaluate(() => new Promise((resolve, reject) => {
+          const paddedPlan = (size) => {
+            const bytes = new Uint8Array(size);
+            bytes.set([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]);
+            const view = new DataView(bytes.buffer);
+            view.setUint32(16, 96);
+            view.setUint32(20, 60);
+            return { blob: new Blob([bytes], { type: 'image/png' }), width: 96, height: 60 };
+          };
+          const data = {
+            schemaVersion: 2, revision: 'capacity-r',
+            floors: [
+              { id: 'ground', name: 'Ground floor', plan: paddedPlan(16 * 1024 * 1024) },
+              { id: 'upper', name: 'Upper floor', plan: paddedPlan(8 * 1024 * 1024) },
+              { id: 'attic', name: 'Attic' },
+            ],
+            rooms: [], breakers: [], points: [],
+          };
+          const request = indexedDB.open('breaker-guru', 6);
+          request.onupgradeneeded = () => request.result.createObjectStore('workspaces').put(data, 'sample');
+          request.onsuccess = () => { request.result.close(); resolve(); };
+          request.onerror = () => reject(request.error);
+        }));
+        await page.goto(url);
+        await combobox('View floor plan', page).selectOption({ label: 'Attic' });
+        await page.locator('#plan-file').setInputFiles({ name: 'fictional-attic.png', mimeType: 'image/png', buffer: png });
+        const preview = page.locator('#plan-preview');
+        await preview.getByRole('heading', { name: 'Add floor plan: Attic' }).waitFor();
+        const warning = preview.locator('#plan-capacity-warning');
+        await warning.waitFor();
+        assert.match(await warning.innerText(), /unable to download a complete backup/);
+        assert.match(await warning.innerText(), /Cancel to leave this floor/);
+        assert.match(await warning.innerText(), /directory-only backup is not a complete workspace backup/);
+        await preview.getByRole('button', { name: 'Cancel' }).click();
+        await preview.waitFor({ state: 'hidden' });
+        await page.getByText('No floor-plan image. You can still use the device directory above.').waitFor();
+        const stored = await page.evaluate(() => new Promise((resolve, reject) => {
+          const open = indexedDB.open('breaker-guru');
+          open.onsuccess = () => {
+            const db = open.result;
+            const read = db.transaction('workspaces').objectStore('workspaces').get('sample');
+            read.onsuccess = () => {
+              db.close();
+              resolve(read.result.floors.map(floor => [floor.id, floor.plan?.blob.size ?? 0]));
+            };
+            read.onerror = () => reject(read.error);
+          };
+          open.onerror = () => reject(open.error);
+        }));
+        assert.deepEqual(stored, [['ground', 16 * 1024 * 1024], ['upper', 8 * 1024 * 1024], ['attic', 0]]);
+      } finally {
+        await context.close();
+      }
+    }),
+
     // 3. Full workspace backup handoff between isolated browsers, unknown-field guard,
     // and DELETE-confirmed local erase with anti-ABA stale-tab fencing.
     runPhase('workspace backup handoff, unknown-field guard, and local erase', async () => {

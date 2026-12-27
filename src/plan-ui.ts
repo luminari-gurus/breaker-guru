@@ -4,6 +4,9 @@ import { normalizePlan } from './plan-image.js';
 import { rectangleStyle, sketchRoomChoices } from './room-sketch.js';
 import { byName } from './query.js';
 import { save, StaleEdit } from './storage.js';
+import {
+  projectWorkspaceBackup, UnsupportedWorkspaceData, workspaceBackupCapacityWarning,
+} from './workspace-backup.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const dimensions = (plan: FloorPlan) => plan.width + ' × ' + plan.height + ' px';
@@ -44,6 +47,7 @@ export function setupFloorPlans(
   const policy = get<HTMLFieldSetElement>('plan-policy');
   const status = get('plan-status');
   const error = get('plan-error');
+  const capacityWarning = get('plan-capacity-warning');
   const savedImage = get<HTMLImageElement>('saved-plan');
   const setSavedImage = imageSlot('saved-plan');
   const setOldImage = imageSlot('old-plan-image');
@@ -52,6 +56,8 @@ export function setupFloorPlans(
   let sketchSaving = false;
   let saving = false;
   let stale = false;
+  let checkingCapacity = false;
+  let previewGeneration = 0;
   let pending: { before: Directory; floorId: string; plan: FloorPlan } | null = null;
 
   function displaySketch(floor: Floor | undefined) {
@@ -126,7 +132,42 @@ export function setupFloorPlans(
   }
 
   function refreshConfirm() {
-    confirm.disabled = stale || saving || (!policy.hidden && choice() === null);
+    confirm.disabled = stale || saving || checkingCapacity || (!policy.hidden && choice() === null);
+  }
+
+  function proposedPlanDirectory(
+    before: Directory, floorId: string, plan: FloorPlan, selectedPolicy: ReplacementPolicy | null,
+  ) {
+    const floor = before.floors.find(record => record.id === floorId);
+    return setFloorPlan(before, floorId, plan, floor?.plan ? selectedPolicy ?? 'keep' : null);
+  }
+
+  async function refreshCapacityWarning() {
+    if (!pending) return;
+    const generation = ++previewGeneration;
+    const { before, floorId, plan } = pending;
+    checkingCapacity = true;
+    capacityWarning.hidden = true;
+    capacityWarning.textContent = '';
+    refreshConfirm();
+    try {
+      const projection = await projectWorkspaceBackup(proposedPlanDirectory(before, floorId, plan, choice()));
+      if (generation !== previewGeneration || !pending) return;
+      const warning = workspaceBackupCapacityWarning(projection);
+      capacityWarning.hidden = !warning;
+      capacityWarning.textContent = warning ?? '';
+    } catch (reason) {
+      if (generation !== previewGeneration || !pending) return;
+      if (!(reason instanceof UnsupportedWorkspaceData)) {
+        error.textContent = 'Could not check full-backup capacity. Cancel and choose the image again.';
+        stale = true;
+      }
+    } finally {
+      if (generation === previewGeneration) {
+        checkingCapacity = false;
+        refreshConfirm();
+      }
+    }
   }
 
   floors.onchange = () => { status.textContent = ''; refreshFloor(); syncPins(); };
@@ -201,10 +242,12 @@ export function setupFloorPlans(
       policy.disabled = false;
       policy.querySelectorAll<HTMLInputElement>('input').forEach(input => { input.checked = false; });
       confirm.textContent = floor.plan ? 'Replace floor plan' : 'Save floor plan';
+      checkingCapacity = true;
       refreshConfirm();
       preview.showModal();
       get('plan-preview-title').focus({ preventScroll: true });
       preview.scrollTop = 0;
+      await refreshCapacityWarning();
     } catch (reason) {
       status.textContent = 'Not saved. ' + (reason instanceof Error ? reason.message : 'Could not read this image.');
       if (!preview.open) { setOldImage(null); setNewImage(null); pending = null; }
@@ -214,11 +257,15 @@ export function setupFloorPlans(
     }
   };
 
-  policy.onchange = refreshConfirm;
+  policy.onchange = () => { refreshConfirm(); void refreshCapacityWarning(); };
   cancel.onclick = () => preview.close();
   preview.oncancel = event => { if (saving) event.preventDefault(); };
   preview.onclose = () => {
+    previewGeneration += 1;
     pending = null;
+    checkingCapacity = false;
+    capacityWarning.hidden = true;
+    capacityWarning.textContent = '';
     setOldImage(null);
     setNewImage(null);
     refreshFloor();

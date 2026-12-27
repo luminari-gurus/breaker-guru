@@ -13,7 +13,7 @@ import { panelLayout } from '../dist/panel-layout.js';
 import { labelsMatchSlots, previewPanelEdit, proposedSlots, vacatedSlots } from '../dist/panel-edit.js';
 import { applyPanelSettings, panelRoomChoices } from '../dist/panel-config.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
-import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, replacementFromWorkspace } from '../dist/workspace-backup.js';
+import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, maxWorkspaceImageBytes, projectWorkspaceBackup, replacementFromWorkspace, workspaceBackupCapacityWarning } from '../dist/workspace-backup.js';
 import { backupFilename, describeRecency, localDate, parseLastBackup } from '../dist/backup-recency.js';
 import { staleTracker } from '../dist/revision-notice.js';
 import { breakerName, byBreakerPosition, query } from '../dist/query.js';
@@ -640,6 +640,88 @@ test('full workspace format transfers two image dimensions, pins, switches and l
   const legacy = await decodePortableBackup(exportBackup(data).text, fixtureImageDecoder);
   assert.equal(legacy.kind, 'directory');
   assert.equal(legacy.backup.partial, true);
+});
+
+function sizedPlan(bytes, width = 96, height = 60) {
+  const data = Buffer.alloc(bytes);
+  pngHeader(width, height).copy(data);
+  return { blob: new Blob([data], { type: 'image/png' }), width, height };
+}
+
+test('projected full-backup capacity matches export limits, including replacement and encoding overhead', async () => {
+  const small = { blob: new Blob([pngHeader(96, 60)], { type: 'image/png' }), width: 96, height: 60 };
+  const twoFloors = applyEdit(emptyDirectory(), { type: 'floor', name: 'Upper floor' });
+  const upperId = twoFloors.floors[1].id;
+  let eligible = setFloorPlan(twoFloors, 'ground', small, null);
+  eligible = setFloorPlan(eligible, upperId, small, null);
+  const eligibleProjection = await projectWorkspaceBackup(eligible);
+  const eligibleWire = await exportWorkspace(eligible);
+  assert.equal(eligibleProjection.canExport, true);
+  assert.equal(eligibleProjection.exceedsImageLimit, false);
+  assert.equal(eligibleProjection.exceedsFileLimit, false);
+  assert.equal(eligibleProjection.imageBytes, small.blob.size * 2);
+  assert.equal(eligibleProjection.encodedBytes, new TextEncoder().encode(eligibleWire).byteLength);
+  assert.equal(workspaceBackupCapacityWarning(eligibleProjection), null);
+
+  const maxStored = 16 * 1024 * 1024;
+  const eightMiB = 8 * 1024 * 1024;
+  let encodedOver = setFloorPlan(twoFloors, 'ground', sizedPlan(maxStored), null);
+  encodedOver = setFloorPlan(encodedOver, upperId, sizedPlan(eightMiB), null);
+  const encodedProjection = await projectWorkspaceBackup(encodedOver);
+  assert.equal(encodedProjection.imageBytes, maxWorkspaceImageBytes);
+  assert.equal(encodedProjection.exceedsImageLimit, false);
+  assert.equal(encodedProjection.exceedsFileLimit, true);
+  assert.equal(encodedProjection.canExport, false);
+  assert.ok(encodedProjection.encodedBytes > maxWorkspaceBackupBytes);
+  await assert.rejects(() => exportWorkspace(encodedOver), /32 MiB/);
+  const encodedWarning = workspaceBackupCapacityWarning(encodedProjection);
+  assert.match(encodedWarning, /unable to download a complete backup/);
+  assert.match(encodedWarning, /encoded full backup/);
+  assert.match(encodedWarning, /32 MiB file limit/);
+  assert.match(encodedWarning, /Cancel to leave this floor/);
+  assert.match(encodedWarning, /directory-only backup is not a complete workspace backup/);
+
+  const threeFloors = applyEdit(twoFloors, { type: 'floor', name: 'Attic' });
+  const atticId = threeFloors.floors[2].id;
+  let aggregateOver = setFloorPlan(threeFloors, 'ground', sizedPlan(maxStored), null);
+  aggregateOver = setFloorPlan(aggregateOver, upperId, sizedPlan(eightMiB), null);
+  const beforeAdd = aggregateOver;
+  aggregateOver = setFloorPlan(aggregateOver, atticId, sizedPlan(1), null);
+  const aggregateProjection = await projectWorkspaceBackup(aggregateOver);
+  assert.equal(aggregateProjection.imageBytes, maxWorkspaceImageBytes + 1);
+  assert.equal(aggregateProjection.exceedsImageLimit, true);
+  assert.equal(aggregateProjection.canExport, false);
+  assert.equal(aggregateProjection.encodedBytes, null);
+  await assert.rejects(() => exportWorkspace(aggregateOver), /24 MiB/);
+  const aggregateWarning = workspaceBackupCapacityWarning(aggregateProjection);
+  assert.match(aggregateWarning, /24 MiB full-backup image limit/);
+  assert.match(aggregateWarning, /25165825 bytes/);
+  assert.match(aggregateWarning, /choose a smaller image or remove another floor's plan/);
+
+  let withLarge = setFloorPlan(twoFloors, 'ground', sizedPlan(maxStored), null);
+  withLarge = setFloorPlan(withLarge, upperId, small, null);
+  assert.equal((await projectWorkspaceBackup(withLarge)).canExport, true);
+  const withAttic = applyEdit(withLarge, { type: 'floor', name: 'Attic' });
+  const addedOver = setFloorPlan(withAttic, withAttic.floors[2].id, sizedPlan(eightMiB), null);
+  assert.equal((await projectWorkspaceBackup(addedOver)).canExport, false);
+  assert.equal(withAttic.floors[2].plan, undefined);
+  assert.equal((await projectWorkspaceBackup(withAttic)).canExport, true);
+  await exportWorkspace(withAttic);
+
+  const replacedSmaller = setFloorPlan(encodedOver, upperId, small, 'keep');
+  const restored = await projectWorkspaceBackup(replacedSmaller);
+  assert.equal(restored.canExport, true);
+  await exportWorkspace(replacedSmaller);
+
+  const replacedLarger = setFloorPlan(withLarge, upperId, sizedPlan(eightMiB), 'keep');
+  const lost = await projectWorkspaceBackup(replacedLarger);
+  assert.equal(lost.canExport, false);
+  await assert.rejects(() => exportWorkspace(replacedLarger), /32 MiB/);
+  assert.equal(withLarge.floors.find(floor => floor.id === upperId).plan.blob.size, small.blob.size);
+
+  assert.equal(beforeAdd.floors.find(floor => floor.id === atticId).plan, undefined);
+  assert.equal((await projectWorkspaceBackup(beforeAdd)).imageBytes, maxWorkspaceImageBytes);
+  assert.equal(beforeAdd.floors.find(floor => floor.id === 'ground').plan.blob.size, maxStored);
 });
 
 test('full workspace restore rejects invalid formats, image bytes, dims and links before replacement', async () => {

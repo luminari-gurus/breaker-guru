@@ -327,7 +327,7 @@
     <dialog id="plan-preview" aria-labelledby="plan-preview-title" aria-describedby="plan-preview-note">
       <form>
         <h2 id="plan-preview-title" tabindex="-1" autofocus></h2>
-        <p id="plan-preview-note">Review the image before saving. This does not change directory records.</p>
+        <p id="plan-preview-note">Review the image before saving. This does not change directory records. The app also checks whether the resulting workspace can still download a complete backup.</p>
         <div class="plan-comparison">
           <figure id="old-plan" hidden>
             <figcaption id="old-plan-caption"></figcaption>
@@ -344,6 +344,7 @@
           <label class="pick"><input name="placement-policy" type="radio" value="keep"> Keep placements at the same relative positions</label>
           <label class="pick"><input name="placement-policy" type="radio" value="clear"> Clear placements and keep all device rows</label>
         </fieldset>
+        <p id="plan-capacity-warning" role="status" hidden></p>
         <p id="plan-error" role="alert"></p>
         <div class="actions">
           <button type="button" class="secondary" id="plan-cancel">Cancel</button>

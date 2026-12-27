@@ -280,6 +280,7 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 }
 .plan-comparison img { width: 100%; height: 12rem; object-fit: contain; object-position: top left; }
 .plan-comparison figcaption { font-size: .9rem; font-weight: 650; }
+#plan-capacity-warning { color: #a12c16; font-weight: 600; }
 #plan-error { color: #a12c16; font-weight: 600; }
 #plan-policy legend { font-weight: 700; }
 
