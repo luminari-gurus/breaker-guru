@@ -150,6 +150,69 @@ export function setupPins(
   }
 
   const panelPin = () => pins.querySelector<HTMLButtonElement>('.panel-pin');
+  const pinActions = new WeakMap<HTMLButtonElement, () => void>();
+
+  function markerMetrics(pin: HTMLButtonElement, clientX: number, clientY: number) {
+    const marker = pin.querySelector<HTMLElement>('.pin-marker');
+    const rect = (marker ?? pin).getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const centerDistance = Math.hypot(clientX - cx, clientY - cy);
+    const circular = pin.classList.contains('pin-verified') || pin.classList.contains('pin-unassigned');
+    if (circular) {
+      const radius = Math.min(rect.width, rect.height) / 2;
+      return {
+        inside: centerDistance <= radius,
+        edgeDistance: Math.max(0, centerDistance - radius),
+        centerDistance,
+      };
+    }
+    const dx = Math.max(rect.left - clientX, 0, clientX - rect.right);
+    const dy = Math.max(rect.top - clientY, 0, clientY - rect.bottom);
+    const edgeDistance = Math.hypot(dx, dy);
+    return { inside: edgeDistance === 0, edgeDistance, centerDistance };
+  }
+
+  function resolvePointerPin(clientX: number, clientY: number, fallback: HTMLButtonElement): HTMLButtonElement {
+    const candidates = Array.from(pins.querySelectorAll<HTMLButtonElement>('button.map-pin:not(:disabled)'));
+    let bestVisible: { pin: HTMLButtonElement; centerDistance: number; pressed: boolean } | null = null;
+    let bestHit: { pin: HTMLButtonElement; edgeDistance: number; centerDistance: number } | null = null;
+    for (const candidate of candidates) {
+      const metrics = markerMetrics(candidate, clientX, clientY);
+      if (!metrics) continue;
+      if (metrics.inside) {
+        const pressed = candidate.getAttribute('aria-pressed') === 'true';
+        const nearer = bestVisible && metrics.centerDistance < bestVisible.centerDistance - 0.5;
+        const tied = bestVisible && Math.abs(metrics.centerDistance - bestVisible.centerDistance) <= 0.5;
+        if (!bestVisible || nearer || (tied && (pressed || !bestVisible.pressed))) {
+          bestVisible = { pin: candidate, centerDistance: metrics.centerDistance, pressed };
+        }
+        continue;
+      }
+      const hitRect = candidate.getBoundingClientRect();
+      if (clientX < hitRect.left || clientX > hitRect.right || clientY < hitRect.top || clientY > hitRect.bottom) continue;
+      const nearer = bestHit && metrics.edgeDistance < bestHit.edgeDistance - 0.5;
+      const tied = bestHit && Math.abs(metrics.edgeDistance - bestHit.edgeDistance) <= 0.5;
+      if (!bestHit || nearer || (tied && metrics.centerDistance <= bestHit.centerDistance)) {
+        bestHit = { pin: candidate, edgeDistance: metrics.edgeDistance, centerDistance: metrics.centerDistance };
+      }
+    }
+    return bestVisible?.pin ?? bestHit?.pin ?? fallback;
+  }
+
+  function bindPinAction(pin: HTMLButtonElement, activate: () => void) {
+    pinActions.set(pin, activate);
+    pin.onclick = event => {
+      // Keep keyboard and programmatic activations on the focused button; resolve
+      // pointer/touch taps to the visible or nearest pin so transparent 44px hit
+      // targets never steal taps from an adjacent pin's visible marker.
+      const pointerType = 'pointerType' in event ? (event as PointerEvent).pointerType : '';
+      const target = event.detail > 0 || Boolean(pointerType)
+        ? resolvePointerPin(event.clientX, event.clientY, pin) : pin;
+      pinActions.get(target)?.();
+    };
+  }
 
   /** Shows the panel pin, or starts placing it when there is none. */
   function openPanel() {
@@ -220,7 +283,11 @@ export function setupPins(
     panelAction.textContent = placement ? 'Move panel pin' : 'Place panel pin';
     panelAction.disabled = committing || Boolean(editing);
     if (!placement) return;
-    const pin = action('', () => { status.textContent = 'Main panel · ' + roomLabel + '.'; });
+    const pin = action('', () => {});
+    bindPinAction(pin, () => {
+      status.textContent = 'Main panel · ' + roomLabel + '.';
+      pin.focus();
+    });
     pin.className = 'map-pin panel-pin';
     pin.disabled = Boolean(editing);
     pin.setAttribute('aria-label', 'Main panel pin · ' + roomLabel);
@@ -336,7 +403,8 @@ export function setupPins(
         group.append(row);
         if (!point.placement) continue;
         const confidence = confidenceOf(point);
-        const pin = action('', () => showSelection(point, 'marker'));
+        const pin = action('', () => {});
+        bindPinAction(pin, () => showSelection(point, 'marker'));
         pin.className = 'map-pin pin-' + confidence;
         pin.dataset.confidence = confidence;
         if (onCircuit) {

@@ -443,9 +443,10 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  margin: 4px;
+  min-width: 1.65rem;
+  height: 1.65rem;
+  padding-inline: .15rem;
+  margin: .25rem;
   flex: none;
   font-size: .68rem;
   font-weight: 700;
@@ -463,8 +464,8 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   background: transparent;
   box-shadow: none;
   transform: translate(-50%, -50%);
-  width: 44px;
-  height: 44px;
+  width: max(44px, 2.75rem);
+  height: max(44px, 2.75rem);
   min-width: 44px;
   min-height: 44px;
   padding: 0;
@@ -476,9 +477,10 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
+  min-width: 1.75rem;
+  height: 1.75rem;
+  padding-inline: .18rem;
+  border-radius: 999px;
   border: 2px solid #082c4e;
   background: #0b5275;
   color: #ffffff;
@@ -492,19 +494,19 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 }
 /* Distinguish recorded verification, inferred, and unassigned beyond color. */
 .pin-verified .pin-marker, .pin-key-sample.pin-verified {
-  border-radius: 50%;
+  border-radius: 999px;
   border: 2px solid #0d3d20;
   background: #14572f;
   color: #ffffff;
 }
 .pin-inferred .pin-marker, .pin-key-sample.pin-inferred {
-  border-radius: 6px;
+  border-radius: .375rem;
   border: 2px dashed #6b3c00;
   background: #fff3d9;
   color: #5a3400;
 }
 .pin-unassigned .pin-marker, .pin-key-sample.pin-unassigned {
-  border-radius: 50%;
+  border-radius: 999px;
   border: 2px dotted #334e63;
   background: #ffffff;
   color: #1f3647;
@@ -518,10 +520,10 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 .map-pin.circuit-pin .pin-marker::after, .pin-key-sample.pin-key-circuit::after {
   content: "";
   position: absolute;
-  top: -4px;
-  right: -4px;
-  width: 9px;
-  height: 9px;
+  top: -.25rem;
+  right: -.25rem;
+  width: .56rem;
+  height: .56rem;
   border-radius: 50%;
   background: #0b526b;
   border: 1.5px solid #ffffff;
@@ -542,14 +544,14 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 /* Wide rectangle, so the panel does not read as a device marker. */
 .map-pin.panel-pin {
   width: auto;
-  min-width: 56px;
-  height: 44px;
+  min-width: max(56px, 3.5rem);
+  height: max(44px, 2.75rem);
   border-radius: .45rem;
 }
 .map-pin.panel-pin .pin-marker {
   width: auto;
-  min-width: 48px;
-  height: 26px;
+  min-width: 3rem;
+  height: 1.625rem;
   padding-inline: .35rem;
   border-radius: .3rem;
   border: 2px solid #082c4e;
@@ -564,6 +566,34 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   outline: 3px solid #0b3d91;
   outline-offset: 2px;
   box-shadow: 0 0 0 7px #ffffff;
+}
+@media (forced-colors: active) {
+  .map-pin[aria-pressed="true"] .pin-marker {
+    outline: 3px solid CanvasText;
+    outline-offset: 2px;
+    border-width: 3px;
+  }
+  .map-pin.circuit-pin .pin-marker {
+    outline: 2px dashed Highlight;
+    outline-offset: 4px;
+  }
+  .map-pin.circuit-pin[aria-pressed="true"] .pin-marker {
+    outline: 3px double CanvasText;
+    outline-offset: 2px;
+  }
+  .map-pin.circuit-pin .pin-marker::after, .pin-key-sample.pin-key-circuit::after {
+    background: CanvasText;
+    border-color: Canvas;
+  }
+  .map-pin:focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+  .map-pin[aria-pressed="true"] .pin-name {
+    border-width: 2px;
+    outline: 1px solid CanvasText;
+    outline-offset: 1px;
+  }
 }
 .pin-name {
   display: none;
