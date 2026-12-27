@@ -1,7 +1,10 @@
 import { clearPlacement, floorSurface, setPlacement, type DeviceKind, type Directory, type Point } from './model.js';
+import { setPanelPlacement } from './panel-config.js';
+import { panelRoom } from './panel-positions.js';
 import { percentPosition, pointOnImage, type Placement } from './placement.js';
 import { type circuitView } from './circuits.js';
 import { breakerName, byName, confidenceOf } from './query.js';
+import { artboardHeight, artboardWidth } from './room-sketch.js';
 import { save, StaleEdit } from './storage.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -35,6 +38,8 @@ export function setupPins(
   const activeSurface = () => !sketch.hidden ? sketch : !image.hidden ? image : null;
   const pins = get('map-pins');
   const draftPin = get('map-draft-pin');
+  const panelRow = get('map-panel');
+  const panelAction = get<HTMLButtonElement>('place-panel');
   const list = get('map-device-lists');
   const selection = get('map-selection');
   const zoomIn = get<HTMLButtonElement>('zoom-in');
@@ -56,7 +61,8 @@ export function setupPins(
   let lastImage: Blob | null = null;
   let hadSketch = false;
   let level = 0;
-  let editing: { before: Directory; id: string; placed: boolean } | null = null;
+  // A null ID is the main panel, which is not a device.
+  let editing: { before: Directory; id: string | null; placed: boolean } | null = null;
   let removing = false;
   let committing = false;
   let down: { id: number; x: number; y: number } | null = null;
@@ -102,26 +108,67 @@ export function setupPins(
     updateDraft();
   }
 
-  function begin(point: Point) {
+  function begin(target: { id: string | null; name: string; floorId: string; placement?: Placement }, suggested?: Placement) {
     const before = current();
-    if (committing || point.floorId !== floor.value ||
-        !before.floors.some(record => record.id === point.floorId && floorSurface(record))) return;
-    editing = { before, id: point.id, placed: Boolean(point.placement) };
+    if (committing || target.floorId !== floor.value ||
+        !before.floors.some(record => record.id === target.floorId && floorSurface(record))) return;
+    editing = { before, id: target.id, placed: Boolean(target.placement) };
     removing = false;
-    get('placement-title').textContent = 'Edit pin location: ' + point.name;
+    get('placement-title').textContent = 'Edit pin location: ' + target.name;
+    removeNote.textContent = target.id === null
+      ? 'Clearing this pin removes only the panel’s location on the map. Its assigned room, slots, and breakers stay in place.'
+      : 'Clearing this pin removes only its location on the map. The device record, breaker assignment, and switch links stay in place.';
     // Drops floating-point noise only, so saving an untouched field keeps its stored location.
-    x.value = point.placement ? percentText(point.placement.x, 10) : '';
-    y.value = point.placement ? percentText(point.placement.y, 10) : '';
+    const start = target.placement ?? suggested;
+    x.value = start ? percentText(start.x, 10) : '';
+    y.value = start ? percentText(start.y, 10) : '';
     error.textContent = '';
     status.textContent = '';
     form.hidden = false;
     submit.disabled = false;
     clearButton.disabled = false;
-    selectPoint(point.id, false);
+    if (target.id === null) renderLocations();
+    else selectPoint(target.id, false);
     syncPlacementMode();
     // The editor sits directly above the map, so aligning its top shows both.
     x.focus({ preventScroll: true });
     form.scrollIntoView({ block: 'start' });
+  }
+
+  function beginPanel() {
+    const directory = current();
+    const room = panelRoom(directory);
+    if (!room || editing) return;
+    // A drawn room gives a useful first guess. Nothing is stored until it is saved.
+    const drawn = directory.floors.find(item => item.id === room.floorId)?.sketch?.rooms.find(rect => rect.roomId === room.id);
+    begin({ id: null, name: 'Main panel', floorId: room.floorId, placement: directory.panelSettings?.placement }, drawn && {
+      x: (drawn.x + drawn.width / 2) / artboardWidth, y: (drawn.y + drawn.height / 2) / artboardHeight,
+    });
+  }
+
+  const panelPin = () => pins.querySelector<HTMLButtonElement>('.panel-pin');
+
+  /** Shows the panel pin, or starts placing it when there is none. */
+  function openPanel() {
+    const directory = current();
+    const room = panelRoom(directory);
+    if (!room || committing) return;
+    if (editing) {
+      status.textContent = 'Finish or cancel the pin edit before opening the panel on the map.';
+      form.scrollIntoView({ block: 'start' });
+      cancel.focus({ preventScroll: true });
+      return;
+    }
+    showFloor(room.floorId);
+    status.textContent = '';
+    const target = directory.floors.find(item => item.id === room.floorId);
+    if (!floorSurface(target)) {
+      status.textContent = 'Choose a floor-plan image or start a blank room sketch for ' + target?.name + ' before placing the panel.';
+      get('choose-plan').focus();
+    } else if (directory.panelSettings?.placement) {
+      viewport.focus();
+      panelPin()?.focus();
+    } else beginPanel();
   }
 
   function stopEditing() {
@@ -159,6 +206,23 @@ export function setupPins(
     return button;
   }
 
+  function renderPanel(directory: Directory) {
+    const room = panelRoom(directory);
+    panelRow.hidden = room?.floorId !== floor.value;
+    if (!room || panelRow.hidden) return;
+    const placement = directory.panelSettings?.placement;
+    get('map-panel-summary').textContent = 'Main panel · ' + room.name + (placement ? ' · Placed' : ' · Not on plan');
+    panelAction.textContent = placement ? 'Move panel pin' : 'Place panel pin';
+    panelAction.disabled = committing || Boolean(editing);
+    if (!placement) return;
+    const pin = action('Panel', () => { status.textContent = 'Main panel · ' + room.name + '.'; });
+    pin.className = 'map-pin panel-pin';
+    pin.disabled = Boolean(editing);
+    pin.setAttribute('aria-label', 'Main panel pin · ' + room.name);
+    position(pin, placement);
+    pins.append(pin);
+  }
+
   function renderLocations() {
     const directory = current();
     const coverage = view(floor.value);
@@ -190,7 +254,7 @@ export function setupPins(
       const name = onFloor ? entry.name + ' (current floor)' : entry.name;
       row.textContent = name + ' · ' + entry.placed + ' placed · ' + entry.unplaced + ' unplaced';
       if (entry.shown !== entry.placed) row.append(' · ' + entry.shown + ' placed match current filters');
-      if (!onFloor) row.append(action('View floor: ' + entry.name, () => showFloor(entry.id)));
+      if (!onFloor) row.append(action('View floor: ' + entry.name, () => { showFloor(entry.id); floor.focus(); }));
       floors.append(row);
     }
     const note = get('map-filter-note');
@@ -209,6 +273,7 @@ export function setupPins(
     note.textContent = explanation;
     pins.replaceChildren();
     list.replaceChildren();
+    renderPanel(directory);
     const floorHasPlan = directory.floors.some(record => record.id === floor.value && floorSurface(record));
     for (const type of ['placed', 'unplaced'] as const) {
       const heading = document.createElement('h4');
@@ -279,7 +344,8 @@ export function setupPins(
     }
   }
 
-  function focusPlacement(id: string) {
+  function focusPlacement(id: string | null) {
+    if (id === null) { panelAction.focus(); return; }
     // Filters changed during the edit can hide the device from the list.
     (Array.from(list.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.dataset.editPin === id) ?? viewport).focus();
@@ -388,6 +454,7 @@ export function setupPins(
     status.textContent = 'Location previewed. Use Save pin location to apply it.';
   };
   x.oninput = y.oninput = updateDraft;
+  panelAction.onclick = beginPanel;
   add.onclick = () => openRecord(undefined, floor.value);
   get('clear-active-record').onclick = () => { clearActive(); floor.focus(); };
   zoomIn.onclick = () => { if (!hadSketch) updateZoom(level + 1, center()); };
@@ -423,14 +490,14 @@ export function setupPins(
     let proposed: Directory;
     try {
       if (clearing) {
-        proposed = clearPlacement(before, id);
+        proposed = id === null ? setPanelPlacement(before, null) : clearPlacement(before, id);
       } else {
         const placement = pointField();
         if (!placement) {
           error.textContent = 'Enter two percentages between 0 and 100.';
           return;
         }
-        proposed = setPlacement(before, id, placement);
+        proposed = id === null ? setPanelPlacement(before, placement) : setPlacement(before, id, placement);
       }
     } catch (reason) {
       error.textContent = reason instanceof Error ? reason.message : 'The previous pin location is unchanged.';
@@ -459,15 +526,18 @@ export function setupPins(
     committed(next);
     submit.disabled = false;
     // Stay at the map to show the result; filters can hide the pin, and clearing removes it.
-    const pin = Array.from(pins.querySelectorAll<HTMLButtonElement>('button')).find(button => button.dataset.point === id);
+    const pin = id === null ? panelPin()
+      : Array.from(pins.querySelectorAll<HTMLButtonElement>('button')).find(button => button.dataset.point === id);
     if (pin) pin.focus();
     else focusPlacement(id);
     status.textContent = clearing
-      ? 'Pin location cleared. The device record stays in the directory.'
+      ? id === null ? 'Panel pin cleared. Its assigned room stays recorded.'
+        : 'Pin location cleared. The device record stays in the directory.'
       : 'Pin location saved in this browser.';
   };
   return {
     sync,
+    openPanel,
     resetWorkspace() {
       stopEditing();
       x.value = '';
