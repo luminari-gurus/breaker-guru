@@ -71,7 +71,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
     await button('Save', tab).click();
     await tab.getByRole('dialog').waitFor({ state: 'hidden' });
   };
-  const seedSnapshot = async (tab, snapshot, version = 6, images = {}) => {
+  const seedSnapshot = async (tab, snapshot, version = 7, images = {}) => {
     await tab.goto(url + '/fixture');
     await tab.evaluate(({ data, version, images }) => new Promise((resolve, reject) => {
       for (const floor of data.floors ?? []) {
@@ -137,7 +137,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         const devices = page.getByRole('region', { name: 'Devices', exact: true });
         await page.getByText('Rating unknown · Pole count unknown').waitFor();
 
-        // Confirm v1 -> v6 migration preserved IDs and revision.
+        // Confirm v1 -> v7 migration preserved IDs and revision.
         const upgraded = await page.evaluate(() => new Promise((resolve, reject) => {
           const open = indexedDB.open('breaker-guru');
           open.onsuccess = () => {
@@ -149,7 +149,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           };
           open.onerror = () => reject(open.error);
         }));
-        assert.deepEqual(upgraded, [6, 2, 'legacy']);
+        assert.deepEqual(upgraded, [7, 2, 'legacy']);
 
         // Add floor, room, breakers (out of numeric order), and devices.
         await button('Add floor', page).click();
@@ -1213,6 +1213,90 @@ test('local directory browser flows pass in parallel with zero unexpected networ
       }
     }),
 
+    // Main panel pin: placed from its assigned room on a sketch and an image, moved, and cleared.
+    runPhase('main panel map placement', async () => {
+      const context = await observedContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+      try {
+        const page = await context.newPage();
+        await seedSnapshot(page, {
+          schemaVersion: 2, revision: 'panel-pin',
+          floors: [
+            { id: 'attic', name: 'Attic' },
+            { id: 'basement', name: 'Basement', sketch: { width: 1000, height: 750,
+              rooms: [{ roomId: 'utility', x: 100, y: 150, width: 400, height: 300 }] } },
+            { id: 'ground', name: 'Ground floor' },
+          ],
+          rooms: [{ id: 'utility', floorId: 'basement', name: 'Utility' }, { id: 'hall', floorId: 'ground', name: 'Hall' },
+            { id: 'loft', floorId: 'attic', name: 'Loft' }],
+          breakers: [], points: [],
+        }, 6, { ground: { bytes: [...png], type: 'image/png', width: 96, height: 60 } });
+        const configure = async room => {
+          await button('Configure main panel', page).click();
+          const dialog = page.getByRole('dialog', { name: 'Configure main panel', exact: true });
+          await dialog.getByRole('combobox', { name: 'Panel room' }).selectOption({ label: room });
+          const note = await dialog.locator('#panel-settings-preview').textContent();
+          await button('Save panel settings', dialog).click();
+          await dialog.waitFor({ state: 'hidden' });
+          return note;
+        };
+        const pin = page.locator('.panel-pin');
+        const mapStatus = page.locator('#map-status');
+        await button('Configure main panel', page).waitFor();
+        assert.equal(await button('Place panel on map', page).count(), 0);
+
+        // A drawn room suggests its center, which stays a draft until saved.
+        await configure('Utility · Basement');
+        await button('Place panel on map', page).click();
+        assert.equal(await combobox('View floor plan', page).inputValue(), 'basement');
+        await page.getByRole('group', { name: 'Edit pin location: Main panel' }).waitFor();
+        assert.deepEqual([await page.locator('#pin-x').inputValue(), await page.locator('#pin-y').inputValue()], ['30', '40']);
+        assert.equal(await pin.count(), 0);
+        await button('Cancel pin edit', page).click();
+        assert.equal(await button('Place panel pin', page).evaluate(el => document.activeElement === el), true);
+        await button('Place panel pin', page).click();
+        const box = await page.locator('#saved-sketch').boundingBox();
+        await page.touchscreen.tap(box.x + box.width * .25, box.y + box.height * .5);
+        await mapStatus.getByText(/Location previewed/).waitFor();
+        await button('Save pin location', page).click();
+        await mapStatus.getByText('Pin location saved in this browser.').waitFor();
+        assert.equal(await pin.evaluate(el => document.activeElement === el), true);
+        const left = await pin.evaluate(el => parseFloat(el.style.left));
+        assert.ok(Math.abs(left - 25) < 1, 'Pin saved at ' + left);
+
+        // It survives a reload, and showing it does not start an edit.
+        await page.reload();
+        await button('Show panel on map', page).click();
+        assert.equal(await pin.evaluate(el => document.activeElement === el), true);
+        assert.equal(await page.locator('#placement-editor').isHidden(), true);
+
+        // Changing rooms warns, clears the pin, and offers the new room's floor.
+        assert.match(await configure('Hall · Ground floor'), /clears the panel pin/);
+        assert.equal(await pin.count(), 0);
+        await button('Place panel on map', page).click();
+        assert.equal(await combobox('View floor plan', page).inputValue(), 'ground');
+        assert.equal(await page.locator('#pin-x').inputValue(), '');
+        await page.locator('#pin-x').fill('60');
+        await page.locator('#pin-y').fill('35');
+        await button('Save pin location', page).click();
+        await button('Main panel pin · Hall', page).waitFor();
+        await button('Move panel pin', page).click();
+        await button('Clear pin…', page).click();
+        await page.getByText(/removes only the panel’s location/).waitFor();
+        await button('Clear pin', page).click();
+        await mapStatus.getByText('Panel pin cleared. Its assigned room stays recorded.').waitFor();
+        assert.equal(await pin.count(), 0);
+
+        // A floor with nothing to place on explains what is needed.
+        await configure('Loft · Attic');
+        await button('Place panel on map', page).click();
+        await mapStatus.getByText(/start a blank room sketch for Attic/).waitFor();
+        assert.equal(await page.locator('#choose-plan').evaluate(el => document.activeElement === el), true);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      } finally {
+        await context.close();
+      }
+    }),
+
     // 3. Full workspace backup handoff between isolated browsers, unknown-field guard,
     // and DELETE-confirmed local erase with anti-ABA stale-tab fencing.
     runPhase('workspace backup handoff, unknown-field guard, and local erase', async () => {
@@ -1246,7 +1330,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
             { id: 'p4', floorId: 'ground', roomId: null, name: 'Lower outlet', kind: 'Outlet',
               assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
           ],
-        }, 6, {
+        }, 7, {
           ground: { bytes: [...png], type: 'image/png', width: 96, height: 60 },
           upper: { bytes: [...jpeg], type: 'image/jpeg', width: 80, height: 48 },
         });
@@ -1606,12 +1690,12 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           ],
           points: [...printRows, { id: 'unassigned', floorId: 'ground', roomId: null, kind: 'Outlet',
             name: 'PRIVATE-UNASSIGNED', assignment: null }],
-        }, 6, { ground: { bytes: [...png], type: 'image/png', width: 96, height: 60 } });
+        }, 7, { ground: { bytes: [...png], type: 'image/png', width: 96, height: 60 } });
         await page.getByText('53 of 53 devices').waitFor();
 
-        // Older app DB version (5) cannot reopen upgraded v6 workspace.
+        // Older app DB version (6) cannot reopen upgraded v7 workspace.
         assert.equal(await page.evaluate(() => new Promise(resolve => {
-          const older = indexedDB.open('breaker-guru', 5);
+          const older = indexedDB.open('breaker-guru', 6);
           older.onerror = () => resolve(older.error.name);
           older.onsuccess = () => { older.result.close(); resolve('unexpected'); };
         })), 'VersionError');

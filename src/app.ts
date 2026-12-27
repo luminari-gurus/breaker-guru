@@ -68,6 +68,7 @@ const verifyDialog = element<HTMLDialogElement>('#verify-editor');
 const printDialog = element<HTMLDialogElement>('#panel-print-preview');
 const panelEditor = element<HTMLDialogElement>('#panel-position-editor');
 const panelSettings = element<HTMLDialogElement>('#panel-settings');
+const panelOnMap = element<HTMLButtonElement>('#panel-on-map');
 const viewPanelRoom = element<HTMLButtonElement>('#view-panel-room');
 const sketchEditor = element<HTMLDialogElement>('#room-sketch-editor');
 const eraseDialog = element<HTMLDialogElement>('#erase-preview');
@@ -449,6 +450,8 @@ function renderBreakers() {
   if (count != null) element('#panel-settings-summary').append(' · ' + count + (count === 1 ? ' configured slot' : ' configured slots'));
   viewPanelRoom.hidden = !label;
   viewPanelRoom.onclick = roomId ? () => { focusRecord(roomId); } : null;
+  panelOnMap.hidden = !label;
+  panelOnMap.textContent = directory.panelSettings?.placement ? 'Show panel on map' : 'Place panel on map';
   const breakers = element('#breakers');
   breakers.replaceChildren();
   const { breaker: active } = resolveSelection(directory, activeRecord);
@@ -711,13 +714,15 @@ function reviewOperation() {
       confirm.disabled = false;
     }
   } else if (pending.type === 'remove-plan') {
-    const { floor: targetFloor, placedPoints } = previewRemoveFloorPlan(directory, pending.floorId);
+    const { floor: targetFloor, placedPoints, panelPlaced } = previewRemoveFloorPlan(directory, pending.floorId);
     element('#operation-title').textContent = 'Remove floor-plan image?';
     explanation.textContent = 'Remove the floor-plan image from ' + targetFloor.name + '? ' + (placedPoints.length
       ? placedPoints.length + (placedPoints.length === 1
         ? ' device pin on this floor will be cleared. All devices, rooms, breaker links, and switch controls stay in the directory.'
         : ' device pins on this floor will be cleared. All devices, rooms, breaker links, and switch controls stay in the directory.')
-      : 'No device pins are placed on this floor. All directory records stay intact.');
+      : 'No device pins are placed on this floor. All directory records stay intact.') +
+      (panelPlaced ? ' The panel pin will also be cleared; its assigned room stays recorded.' : '');
+    if (panelPlaced) list.append(text('li', 'Pin cleared: Main panel'));
     for (const point of placedPoints) list.append(text('li', 'Pin cleared: ' + locationFor(point)));
     confirm.textContent = 'Remove floor-plan image';
     confirm.disabled = false;
@@ -1074,11 +1079,12 @@ const pinControls = setupPins(() => directory, next => {
     if (focusDetail) element('#device-detail').focus();
   },
   () => spotlightPin,
-  id => { planControls.showFloor(id); element('#plan-floor').focus(); },
+  id => planControls.showFloor(id),
   () => selectRecord(null),
 );
 
 const syncPins = pinControls.sync;
+panelOnMap.onclick = () => pinControls.openPanel();
 
 const openSketchEditor = setupSketchEditor(() => directory, next => {
   directory = next;

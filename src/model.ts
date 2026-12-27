@@ -1,4 +1,4 @@
-import { validatePanelPositions, validPanelSettings, type PanelSettings, type PhysicalSlots } from './panel-positions.js';
+import { clearPanelPinOn, panelRoom, validatePanelPositions, validPanelSettings, type PanelSettings, type PhysicalSlots } from './panel-positions.js';
 import { validPlacement, type Placement } from './placement.js';
 import { validateFloorPlan, type FloorPlan } from './plan-format.js';
 import { exactKeys, indexedArrayOnly } from './record-shape.js';
@@ -118,6 +118,9 @@ export function validate(value: unknown): asserts value is Directory {
     const roomId = data.panelSettings.roomId;
     if (roomId !== null && !roomById.has(roomId)) {
       throw new Error('The main panel must refer to an existing room. Unassign the panel before removing its room.');
+    }
+    if (data.panelSettings.placement && !plans.has(roomById.get(roomId!)!.floorId)) {
+      throw new Error('The panel pin must be within the floor plan or sketch of its assigned room.');
     }
   }
   validatePanelPositions(data);
@@ -274,7 +277,7 @@ export function setFloorPlan(
     throw new Error('This version cannot safely clear these pins. Open a version that supports them.');
   }
   const next: Directory = {
-    ...directory, revision: crypto.randomUUID(),
+    ...(policy === 'clear' ? clearPanelPinOn(directory, floorId) : directory), revision: crypto.randomUUID(),
     floors: replace(directory.floors, floorId, { ...floor, plan }),
     points: policy === 'clear' ? directory.points.map(point => {
       if (point.floorId !== floorId || !point.placement) return point;
@@ -300,7 +303,7 @@ export function removeFloorPlan(directory: Directory, floorId: string): Director
   }
   const { plan: _removed, ...withoutPlan } = floor;
   const next: Directory = {
-    ...directory,
+    ...clearPanelPinOn(directory, floorId),
     revision: crypto.randomUUID(),
     floors: replace(directory.floors, floorId, withoutPlan),
     points: placed.length ? directory.points.map(point => {
@@ -313,6 +316,11 @@ export function removeFloorPlan(directory: Directory, floorId: string): Director
   return next;
 }
 
+/** Whether a floor has a device pin or the panel pin. */
+export const hasPins = (directory: Directory, floorId: string) =>
+  directory.points.some(point => point.floorId === floorId && point.placement) ||
+  Boolean(directory.panelSettings?.placement && panelRoom(directory)?.floorId === floorId);
+
 export function setBlankSketch(directory: Directory, floorId: string, create: boolean): Directory {
   const floor = directory.floors.find(record => record.id === floorId);
   if (!floor) throw new Error('Choose an existing floor.');
@@ -321,8 +329,7 @@ export function setBlankSketch(directory: Directory, floorId: string, create: bo
   }
   const { sketch, ...withoutSketch } = floor;
   if (create && (floor.plan || sketch)) throw new Error('Choose a blank floor for a new room sketch.');
-  if (!create && (!sketch || sketch.rooms.length ||
-      directory.points.some(point => point.floorId === floorId && point.placement))) {
+  if (!create && (!sketch || sketch.rooms.length || hasPins(directory, floorId))) {
     throw new Error('Only an empty sketch without rooms or pins can be removed.');
   }
   const next = {

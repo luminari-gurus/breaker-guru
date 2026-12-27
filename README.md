@@ -74,6 +74,13 @@ Choose **Configure main panel** to record the room where the panel is
 located and, optionally, its numbered slot count (1–84). Leave the room
 unassigned or the count blank if you do not know. **View assigned room**
 opens the room record. The count is not a measurement of the panel.
+Once a room is assigned, **Place panel on map** opens that room's floor so
+you can tap the panel's location on its floor-plan image or room sketch. On a
+sketch where the room is drawn, the preview starts in the middle of the room.
+Nothing is stored until you save. **Show panel on map** then returns to the
+pin, and **Move panel pin** above the map moves or clears it. Assigning the
+panel to a different room clears the pin; the location is a record, not a
+check that the pin is inside the room.
 A configured view shows every numbered slot. Reducing the count cannot
 remove recorded breaker positions or empty-slot marks; move or clear them
 first. Labels outside the configured layout remain selectable below it.
@@ -150,7 +157,7 @@ relative positions as the window changes. Markers use the same **Place
 pin** controls as an image-based plan. Images on other floors keep their
 zoom and pan controls; an image and a sketch cannot
 replace each other on the same floor. **Remove empty room sketch** is
-available only while that sketch has no rectangles or device pins; clear
+available only while that sketch has no rectangles, device pins, or panel pin; clear
 pins and remove rectangles first if you want to remove the sketch.
 
 Choose **Edit room sketch** to draw and name a new room or select an
@@ -159,7 +166,7 @@ the opposite corner stays put. Drag the room itself (on a
 touchscreen, the round grip in its middle) or tap elsewhere on the grid to move it, or use the numbered fields to position and resize it.
 Dragging snaps to the grid unless you turn off **Snap to the grid while
 dragging**; the numbered fields always take exact values. Dots show where
-device pins are. Changes remain a
+device pins and the panel pin are. Changes remain a
 draft until you save. Escape during a drag restores the pre-drag draft.
 Choose a room’s **Edit rectangle** button to select it directly. Cancel
 leaves the saved geometry alone. **Remove rectangle…** removes only the
@@ -224,8 +231,8 @@ delete the local workspace.
 The full format limits files to 32 MiB and images to 24 MiB total. Adding or
 replacing a floor-plan image warns first if the resulting workspace would
 exceed those limits after encoding. New full
-backups use version 4. Full v1–v3 files remain readable, but cannot replace
-a workspace with main panel settings. Versions 1 and 2 also cannot replace
+backups use version 5. Full v1–v4 files remain readable, but cannot replace
+a workspace with a panel pin, and v1–v3 cannot replace main panel settings. Versions 1 and 2 also cannot replace
 room sketches, and version 1 cannot replace explicit panel positions. The
 restore preview includes panel settings, sketches and recorded slots.
 For smaller record-only exports, the independently versioned legacy format
