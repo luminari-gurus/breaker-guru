@@ -38,6 +38,9 @@ export function setupPanelSettings(current: () => Directory, committed: (next: D
     preview.textContent = settings.slotCount === null
       ? 'Use the usual adaptive view up to ' + maxLayoutPosition + ' slots.'
       : 'Show ' + settings.slotCount + (settings.slotCount === 1 ? ' numbered slot.' : ' numbered slots.');
+    if (before.panelSettings?.placement && settings.roomId !== before.panelSettings.roomId) {
+      preview.textContent += ' Changing the room clears the panel pin from the map.';
+    }
     confirm.disabled = saving || (settings.roomId === (before.panelSettings?.roomId ?? null) &&
       settings.slotCount === (before.panelSettings?.slotCount ?? null));
     return settings;

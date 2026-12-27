@@ -434,6 +434,9 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 }
 .map-pin[aria-pressed="true"] { background: #743916; outline: 3px solid #f9b84a; }
 .map-pin[aria-pressed="true"] { z-index: 1; }
+#map-panel { align-items: center; }
+/* Square, so the panel does not read as a device. */
+.map-pin.panel-pin { width: 56px; border-radius: .35rem; background: #f9b84a; color: #102e47; font-size: .85rem; }
 .map-pin:is(:hover, :focus-visible) { z-index: 2; }
 .pin-name {
   display: none;

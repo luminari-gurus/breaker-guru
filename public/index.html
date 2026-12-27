@@ -51,6 +51,7 @@
           <div class="panel-settings-summary">
             <p id="panel-settings-summary"></p>
             <button type="button" class="link" id="view-panel-room" hidden>View assigned room</button>
+            <button type="button" class="link" id="panel-on-map" hidden>Place panel on map</button>
           </div>
           <div class="layout-controls inline">
             <button type="button" id="panel-layout-toggle" class="secondary" aria-expanded="false" aria-controls="panel-layout" disabled>Show panel layout</button>
@@ -129,6 +130,10 @@
             <p id="sketch-map-help" hidden>Scroll the page to see the full sketch. Inspecting a pin does not move it.</p>
             <p>Each pin shows a device type, then its confidence. Type: O = outlet, L = light, S = switch, H = hardwired equipment, ? = other. Confidence: I = inferred, V = verified, U = unassigned.</p>
             <label class="pick"><input id="show-pin-names" type="checkbox"> Show device names on the map</label>
+            <div id="map-panel" class="inline" hidden>
+              <p id="map-panel-summary"></p>
+              <button type="button" id="place-panel" class="secondary">Place panel pin</button>
+            </div>
             <form id="placement-editor" aria-labelledby="placement-title" hidden>
               <fieldset id="placement-editor-fields">
                 <legend id="placement-title">Edit pin location</legend>
@@ -343,7 +348,7 @@
           <legend>Placement handling</legend>
           <p>Compare the images first. Keeping placements preserves the same relative positions, which may no longer line up if the image was cropped or rotated.</p>
           <label class="pick"><input name="placement-policy" type="radio" value="keep"> Keep placements at the same relative positions</label>
-          <label class="pick"><input name="placement-policy" type="radio" value="clear"> Clear placements and keep all device rows</label>
+          <label class="pick"><input name="placement-policy" type="radio" value="clear"> Clear placements and keep all device rows and the panel’s room</label>
         </fieldset>
         <p id="plan-capacity-warning" role="status"></p>
         <p id="plan-error" role="alert"></p>

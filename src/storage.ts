@@ -26,14 +26,14 @@ function editInventory(current: Directory, edit: InventoryEdit): Directory {
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('breaker-guru', 6);
+    const request = indexedDB.open('breaker-guru', 7);
     request.onupgradeneeded = event => {
       if (event.oldVersion === 0) {
         request.result.createObjectStore(storeName);
         return;
       }
-      // Versions 2–5 keep their snapshots without a rewrite. Opening v6
-      // fences out older apps that do not understand panel settings.
+      // Versions 2–6 keep their snapshots without a rewrite. Opening v7
+      // fences out older apps that do not understand the panel pin.
       if (event.oldVersion !== 1) return;
       const tx = request.transaction!;
       const store = tx.objectStore(storeName);
@@ -66,7 +66,7 @@ type Write = { expected: string | null } &
   ({ kind: 'save'; next: Directory } | { kind: 'restore'; backup: PortableBackup } | { kind: 'delete' } |
     { kind: 'edit'; edit: InventoryEdit } |
     { kind: 'edit-sketch-room'; floorId: string; edit: SketchRoomEdit } |
-    { kind: 'configure-panel'; settings: PanelSettings });
+    { kind: 'configure-panel'; settings: Omit<PanelSettings, 'placement'> });
 
 async function transact(write?: Write): Promise<Directory> {
   const db = await open();
@@ -146,5 +146,5 @@ export const saveEdit = (previous: Directory, edit: InventoryEdit) =>
 export const saveSketchRoom = (previous: Directory, floorId: string, edit: SketchRoomEdit) =>
   transact({ expected: previous.revision, kind: 'edit-sketch-room', floorId, edit });
 
-export const savePanelSettings = (previous: Directory, settings: PanelSettings) =>
+export const savePanelSettings = (previous: Directory, settings: Omit<PanelSettings, 'placement'>) =>
   transact({ expected: previous.revision, kind: 'configure-panel', settings });

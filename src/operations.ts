@@ -1,4 +1,5 @@
 import { requireDeviceList, validate, type Directory, type Point } from './model.js';
+import { panelRoom } from './panel-positions.js';
 import { byName } from './query.js';
 import { exactKeys, indexedArrayOnly } from './record-shape.js';
 import { validateRoomSketch } from './room-sketch.js';
@@ -244,5 +245,6 @@ export function previewRemoveFloorPlan(directory: Directory, floorId: string) {
   const placedPoints = directory.points
     .filter(point => point.floorId === floorId && point.placement)
     .sort(byName);
-  return { floor, placedPoints };
+  const panelPlaced = Boolean(directory.panelSettings?.placement && panelRoom(directory)?.floorId === floorId);
+  return { floor, placedPoints, panelPlaced };
 }
