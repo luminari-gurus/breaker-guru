@@ -11,10 +11,10 @@ import { setupPins } from './pins-ui.js';
 import { setupSketchEditor } from './sketch-edit-ui.js';
 import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
-import { canBeControlled, deviceKinds, removeFloorPlan, type Breaker, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
+import { applyEdit, canBeControlled, deviceKinds, removeFloorPlan, type Breaker, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
 import { breakerName, byBreakerPosition, byName, confidenceOf, query, type Filters, type Sort } from './query.js';
 import { onRevision, staleTracker } from './revision-notice.js';
-import { InvalidEdit, load, save, saveEdit, StaleEdit } from './storage.js';
+import { InvalidEdit, load, saveEdit, StaleEdit } from './storage.js';
 import {
   bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewClearedEvidence,
   previewDeleteBreaker, previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan,
@@ -823,33 +823,29 @@ operationForm.onsubmit = async event => {
   const removedPlanPoints = command.type === 'remove-plan'
     ? new Set(directory.points.filter(point => point.floorId === command.floorId && point.placement).map(point => point.id))
     : null;
-  let proposed: Directory;
-  try {
-    proposed = command.type === 'bulk'
-      ? bulkAssign(directory, command.ids, destination.value)
+  const breakerId = destination.value;
+  const applyOperation = (current: Directory) => command.type === 'bulk'
+      ? bulkAssign(current, command.ids, breakerId)
       : command.type === 'delete-switch'
-        ? deleteSwitch(directory, command.id)
+        ? deleteSwitch(current, command.id)
         : command.type === 'delete-device'
-          ? deleteDevice(directory, command.id)
+          ? deleteDevice(current, command.id)
           : command.type === 'delete-room'
-            ? deleteRoom(directory, command.roomId)
+            ? deleteRoom(current, command.roomId)
             : command.type === 'delete-floor'
-              ? deleteFloor(directory, command.floorId)
+              ? deleteFloor(current, command.floorId)
               : command.type === 'remove-plan'
-                ? removeFloorPlan(directory, command.floorId)
-                : deleteBreaker(directory, command.breakerId);
-  } catch (reason) {
-    operationError.textContent = 'Not saved. ' + (reason instanceof Error ? reason.message : 'No changes were applied.');
-    return;
-  }
+                ? removeFloorPlan(current, command.floorId)
+                : deleteBreaker(current, command.breakerId);
   try {
     operating = stop.disabled = confirm.disabled = destination.disabled = true;
     operationError.textContent = '';
     status.textContent = '';
-    directory = await save(directory, proposed);
+    directory = await saveEdit(directory, applyOperation);
   } catch (reason) {
     operationError.textContent = reason instanceof StaleEdit
       ? 'Not saved. The directory changed in another tab. Cancel and reload before trying again.'
+      : reason instanceof InvalidEdit ? 'Not saved. ' + reason.message
       : 'Not saved. No changes were applied. Check browser storage and try again.';
     operationStale = reason instanceof StaleEdit;
     confirm.disabled = operationStale;
@@ -988,7 +984,7 @@ form.onsubmit = async event => {
   error.textContent = editorStatus.textContent = '';
   status.textContent = '';
   try {
-    directory = await saveEdit(directory, command);
+    directory = await saveEdit(directory, current => applyEdit(current, command));
   } catch (reason) {
     error.textContent = reason instanceof StaleEdit
       ? 'Not saved. The directory changed in another tab. Reload before editing again.'

@@ -1,4 +1,4 @@
-import { applyEdit, type Edit, emptyDirectory, migrateLegacy, validate, type Directory } from './model.js';
+import { emptyDirectory, migrateLegacy, validate, type Directory } from './model.js';
 import { applyPanelSettings } from './panel-config.js';
 import { type PanelSettings } from './panel-positions.js';
 import { announceRevision } from './revision-notice.js';
@@ -14,8 +14,11 @@ const resetKey = 'workspace-reset-revision';
 export class StaleEdit extends Error {}
 export class InvalidEdit extends Error {}
 
-function editInventory(current: Directory, edit: Edit): Directory {
-  try { return applyEdit(current, edit); }
+// Apply synchronous edits to the snapshot read inside the write transaction.
+type InventoryEdit = (current: Directory) => Directory;
+
+function editInventory(current: Directory, edit: InventoryEdit): Directory {
+  try { return edit(current); }
   catch (error) {
     throw new InvalidEdit(error instanceof Error ? error.message : 'Check your entries.');
   }
@@ -61,7 +64,7 @@ function open(): Promise<IDBDatabase> {
 // revisions inside the write transaction so stale tabs cannot erase newer edits.
 type Write = { expected: string | null } &
   ({ kind: 'save'; next: Directory } | { kind: 'restore'; backup: PortableBackup } | { kind: 'delete' } |
-    { kind: 'edit'; edit: Edit } |
+    { kind: 'edit'; edit: InventoryEdit } |
     { kind: 'edit-sketch-room'; floorId: string; edit: SketchRoomEdit } |
     { kind: 'configure-panel'; settings: PanelSettings });
 
@@ -137,7 +140,7 @@ export const restore = (previous: Directory, backup: PortableBackup) =>
 export const clearWorkspace = (previous: Directory) =>
   transact({ expected: previous.revision, kind: 'delete' });
 
-export const saveEdit = (previous: Directory, edit: Edit) =>
+export const saveEdit = (previous: Directory, edit: InventoryEdit) =>
   transact({ expected: previous.revision, kind: 'edit', edit });
 
 export const saveSketchRoom = (previous: Directory, floorId: string, edit: SketchRoomEdit) =>

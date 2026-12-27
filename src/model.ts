@@ -191,6 +191,12 @@ export type Edit = EditBase & (
       confidence: Confidence; evidence: string }
 );
 
+export function requireDeviceList(directory: Directory) {
+  if (!indexedArrayOnly(directory.points)) {
+    throw new Error('This workspace contains device data this version cannot safely edit. Open a version that supports it.');
+  }
+}
+
 export function applyEdit(directory: Directory, edit: Edit): Directory {
   const id = edit.id ?? crypto.randomUUID();
   const name = edit.name.trim();
@@ -260,6 +266,13 @@ export function setFloorPlan(
   if (floor.plan && policy !== 'keep' && policy !== 'clear') {
     throw new Error('Choose how to handle placements for a replacement.');
   }
+  if (floor.plan && !exactKeys(floor.plan, ['width', 'height', 'blob'])) {
+    throw new Error('This version cannot safely replace this floor plan. Open a version that supports it.');
+  }
+  if (policy === 'clear' && (!indexedArrayOnly(directory.points) || directory.points.some(point =>
+    point.floorId === floorId && point.placement && !exactKeys(point.placement, ['x', 'y'])))) {
+    throw new Error('This version cannot safely clear these pins. Open a version that supports them.');
+  }
   const next: Directory = {
     ...directory, revision: crypto.randomUUID(),
     floors: replace(directory.floors, floorId, { ...floor, plan }),
@@ -304,7 +317,7 @@ export function setBlankSketch(directory: Directory, floorId: string, create: bo
   const floor = directory.floors.find(record => record.id === floorId);
   if (!floor) throw new Error('Choose an existing floor.');
   if (!indexedArrayOnly(directory.floors)) {
-    throw new Error('This workspace contains floor data this version cannot safely edit.');
+    throw new Error('This workspace contains floor data this version cannot safely edit. Open a version that supports it.');
   }
   const { sketch, ...withoutSketch } = floor;
   if (create && (floor.plan || sketch)) throw new Error('Choose a blank floor for a new room sketch.');

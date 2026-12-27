@@ -1337,6 +1337,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
               read.result.breakers[0].positions.futureLayout = { keep: true };
               read.result.rooms[0].futureRoom = 'blue';
               read.result.points[0].futureDevice = 'green';
+              read.result.points[2].switchDetails.futureMode = 'blue';
               store.put(read.result, 'sample');
             };
             tx.oncomplete = () => { db.close(); resolve(read.result.revision); };
@@ -1351,6 +1352,14 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal((await stored()).revision, revision);
         await guardPage.reload();
         await button('Edit breaker: 2, 4 · Study', guardPage).waitFor();
+        await button('View details: Entry switch', guardPage).click();
+        await button('Manage switch controls', guardPage).click();
+        await button('Save switch controls', guardPage).click();
+        await guardPage.locator('#switch-error').getByText(/Not saved.*cannot safely edit.*Open a version/).waitFor();
+        const refused = await stored();
+        assert.equal(refused.revision, revision);
+        assert.equal(refused.points[2].switchDetails.futureMode, 'blue');
+        await button('Cancel', guardPage).click();
         for (const [label, name] of [['room: Workshop on Sketch floor', 'Studio'], ['device: West wall', 'West lamp']]) {
           await button('Edit ' + label, guardPage).click();
           await guardPage.locator('#name').fill(name);
