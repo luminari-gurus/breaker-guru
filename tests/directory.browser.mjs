@@ -1156,6 +1156,58 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           open.onerror = () => reject(open.error);
         }));
         assert.deepEqual(afterEscape, [['ground', 12 * 1024 * 1024], ['upper', 0]]);
+
+        await page.goto(url + '/fixture');
+        await page.evaluate(planBytes => new Promise((resolve, reject) => {
+          const data = {
+            schemaVersion: 2, revision: 'policy-r',
+            floors: [{
+              id: 'ground', name: 'Ground floor',
+              plan: { blob: new Blob([Uint8Array.from(planBytes)], { type: 'image/png' }), width: 96, height: 60 },
+            }],
+            rooms: [],
+            breakers: [],
+            points: [{
+              id: 'p1', floorId: 'ground', roomId: null, name: 'West wall', kind: 'Outlet',
+              placement: { x: 0.3, y: 0.24, futureCalibration: true }, assignment: null,
+            }],
+          };
+          const wipe = indexedDB.deleteDatabase('breaker-guru');
+          wipe.onerror = () => reject(wipe.error);
+          wipe.onsuccess = () => {
+            const request = indexedDB.open('breaker-guru', 6);
+            request.onupgradeneeded = () => request.result.createObjectStore('workspaces').put(data, 'sample');
+            request.onsuccess = () => { request.result.close(); resolve(); };
+            request.onerror = () => reject(request.error);
+          };
+        }), [...png]);
+        await page.goto(url);
+        await page.locator('#plan-file').setInputFiles({ name: 'fictional-replacement.png', mimeType: 'image/png', buffer: png });
+        await preview.getByRole('heading', { name: 'Replace floor plan: Ground floor' }).waitFor();
+        const replace = preview.getByRole('button', { name: 'Replace floor plan' });
+        await preview.getByRole('radio', { name: /Clear placements/ }).check();
+        await preview.getByText(/cannot safely clear these pins/).waitFor();
+        assert.equal(await replace.isDisabled(), true);
+        await preview.getByRole('radio', { name: /Keep placements/ }).check();
+        await page.waitForFunction(() => document.getElementById('plan-error').textContent === '');
+        await page.waitForFunction(() => !document.getElementById('plan-confirm').disabled);
+        assert.equal(await replace.isDisabled(), false);
+        await replace.click();
+        await preview.waitFor({ state: 'hidden' });
+        const kept = await page.evaluate(() => new Promise((resolve, reject) => {
+          const open = indexedDB.open('breaker-guru');
+          open.onsuccess = () => {
+            const db = open.result;
+            const read = db.transaction('workspaces').objectStore('workspaces').get('sample');
+            read.onsuccess = () => {
+              db.close();
+              resolve(read.result.points[0].placement);
+            };
+            read.onerror = () => reject(read.error);
+          };
+          open.onerror = () => reject(open.error);
+        }));
+        assert.deepEqual(kept, { x: 0.3, y: 0.24, futureCalibration: true });
       } finally {
         await context.close();
       }

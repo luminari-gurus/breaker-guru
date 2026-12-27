@@ -56,6 +56,7 @@ export function setupFloorPlans(
   let sketchSaving = false;
   let saving = false;
   let stale = false;
+  let policyBlocked = false;
   let checkingCapacity = false;
   let previewGeneration = 0;
   let readGeneration = 0;
@@ -133,7 +134,7 @@ export function setupFloorPlans(
   }
 
   function refreshConfirm() {
-    confirm.disabled = stale || saving || checkingCapacity || (!policy.hidden && choice() === null);
+    confirm.disabled = stale || policyBlocked || saving || checkingCapacity || (!policy.hidden && choice() === null);
   }
 
   function proposedPlanDirectory(
@@ -149,18 +150,23 @@ export function setupFloorPlans(
     const { before, floorId, plan } = pending;
     checkingCapacity = true;
     capacityWarning.textContent = '';
+    if (!stale) {
+      policyBlocked = false;
+      error.textContent = '';
+    }
     refreshConfirm();
     try {
       const projection = await projectWorkspaceBackup(proposedPlanDirectory(before, floorId, plan, choice()));
       if (generation !== previewGeneration || !pending || !preview.open) return;
       capacityWarning.textContent = workspaceBackupCapacityWarning(projection) ?? '';
       if (generation !== previewGeneration || !pending || !preview.open) capacityWarning.textContent = '';
+      policyBlocked = false;
     } catch (reason) {
       if (generation !== previewGeneration || !pending || !preview.open) return;
       if (reason instanceof UnsupportedWorkspaceData) return;
       if (reason instanceof Error && /cannot safely/.test(reason.message)) {
         error.textContent = reason.message;
-        stale = true;
+        policyBlocked = true;
         return;
       }
       error.textContent = 'Could not check full-backup capacity. Cancel and choose the image again.';
@@ -235,6 +241,7 @@ export function setupFloorPlans(
       }
       pending = { before, floorId: floor.id, plan };
       stale = false;
+      policyBlocked = false;
       error.textContent = '';
       status.textContent = '';
       get('plan-preview-title').textContent = (floor.plan ? 'Replace floor plan: ' : 'Add floor plan: ') + floor.name;
@@ -276,6 +283,7 @@ export function setupFloorPlans(
     previewGeneration += 1;
     pending = null;
     checkingCapacity = false;
+    policyBlocked = false;
     reading = false;
     capacityWarning.textContent = '';
     setOldImage(null);
