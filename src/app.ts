@@ -967,11 +967,14 @@ const stickyObserver = new ResizeObserver(syncStickyHeights);
 stickyObserver.observe(stickyTop);
 stickyObserver.observe(bulkActions);
 element('#reload-latest').onclick = () => location.reload();
-onRevision(revision => {
+function noticeRevision(revision: string | null) {
   revisions.notice(revision);
   if (!directory) return;
   syncStaleBanner();
-  syncBackup();
+}
+onRevision(revision => {
+  noticeRevision(revision);
+  if (directory) syncBackup();
 });
 
 function busy(value: boolean) {
@@ -1096,7 +1099,7 @@ const syncBackup = setupBackup(() => directory, next => {
   resetFilters();
   status.textContent = '';
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !verifyDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !element<HTMLDialogElement>('#plan-preview').open, revisions.isStale);
+}, () => !editor.open && !operation.open && !switchDialog.open && !verifyDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !element<HTMLDialogElement>('#plan-preview').open, revisions.isStale, noticeRevision);
 
 const pinControls = setupPins(() => directory, next => {
   directory = next;

@@ -18,7 +18,7 @@ import {
 } from '../dist/labels.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
 import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, maxWorkspaceImageBytes, projectWorkspaceBackup, replacementFromWorkspace, workspaceBackupCapacityWarning } from '../dist/workspace-backup.js';
-import { backupFilename, describeRecency, localDate, parseLastBackup } from '../dist/backup-recency.js';
+import { backupFilename, backupFreshness, describeRecency, localDate, parseLastBackup } from '../dist/backup-recency.js';
 import { staleTracker } from '../dist/revision-notice.js';
 import { breakerName, byBreakerPosition, query } from '../dist/query.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
@@ -1745,6 +1745,16 @@ test('breaker position ordering sorts naturally across numeric and literal label
     '12 · Upper',
     'A-1 · Custom',
   ]);
+});
+
+test('only complete exports of the persisted revision update backup recency', () => {
+  assert.deepEqual(backupFreshness(null, null, false), { stale: false, record: true });
+  assert.deepEqual(backupFreshness('a', 'a', false), { stale: false, record: true });
+  assert.deepEqual(backupFreshness('a', 'a', true), { stale: false, record: false });
+  for (const [view, persisted] of [[null, 'first'], ['a', 'b'], ['a', null], [null, 'reset']]) {
+    assert.deepEqual(backupFreshness(view, persisted, false), { stale: true, record: false });
+    assert.deepEqual(backupFreshness(view, persisted, true), { stale: true, record: false });
+  }
 });
 
 test('backup recency uses the local date and compares revisions', () => {

@@ -68,7 +68,7 @@ type Write = { expected: string | null } &
     { kind: 'edit-sketch-room'; floorId: string; edit: SketchRoomEdit } |
     { kind: 'configure-panel'; settings: Omit<PanelSettings, 'placement'> });
 
-async function transact(write?: Write): Promise<Directory> {
+async function transact(write?: Write, inspect?: (revision: Directory['revision']) => void): Promise<Directory> {
   const db = await open();
   try {
     if (db.objectStoreNames.length !== 1 || !db.objectStoreNames.contains(storeName)) {
@@ -99,7 +99,10 @@ async function transact(write?: Write): Promise<Directory> {
               : request.result === undefined ? emptyDirectory() : request.result;
             validate(current);
             result = current;
-            if (!write) return;
+            if (!write) {
+              inspect?.(current.revision);
+              return;
+            }
             if (current.revision !== write.expected) throw new StaleEdit();
             if (write.kind === 'delete') {
               requireFullSupport(current);
@@ -131,6 +134,11 @@ async function transact(write?: Write): Promise<Directory> {
 }
 
 export const load = () => transact();
+// Run synchronously inside the readonly transaction so another tab cannot
+// commit an edit between the revision check and the backup marker update.
+export const withPersistedRevision = (inspect: (revision: Directory['revision']) => void) =>
+  transact(undefined, inspect);
+
 export const save = (previous: Directory, next: Directory) =>
   transact({ expected: previous.revision, kind: 'save', next });
 
