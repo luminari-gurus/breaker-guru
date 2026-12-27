@@ -17,6 +17,7 @@ import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
 import { applyEdit, canBeControlled, deviceKinds, removeFloorPlan, type Breaker, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
 import { breakerName, byBreakerPosition, confidenceOf, query, textOrder, type Filters, type Sort } from './query.js';
+import { roomSummaries, roomSummaryText } from './room-summary.js';
 import { onRevision, staleTracker } from './revision-notice.js';
 import { InvalidEdit, load, saveEdit, StaleEdit } from './storage.js';
 import {
@@ -418,6 +419,26 @@ function renderFilteredViews() {
   syncPins();
 }
 
+function viewRoomDevices(roomId: string, floorId: string) {
+  search.value = '';
+  filterKind.value = '';
+  filterCircuit.value = '';
+  filterConfidence.value = '';
+  filterFloor.value = floorId;
+  populateFilterRooms();
+  filterRoom.value = roomId;
+  filterOptions.open = true;
+  renderFilteredViews();
+  filterRoom.focus();
+}
+
+function viewRoomMap(floorId: string) {
+  planControls.showFloor(floorId);
+  const explore = element('#map-explore');
+  if (!explore.hidden) element('#map-viewport').focus();
+  else element<HTMLSelectElement>('#plan-floor').focus();
+}
+
 function renderLocations() {
   const list = element('#location-list');
   list.replaceChildren();
@@ -425,6 +446,8 @@ function renderLocations() {
   const floorsById = floorLabels(directory);
   const roomsById = localRoomLabels(directory);
   const roomActionsById = roomActionLabels(directory);
+  const summaries = roomSummaries(directory);
+  const breakersById = new Map(directory.breakers.map(breaker => [breaker.id, breaker]));
   for (const item of [...directory.floors].sort(stableByName)) {
     const floorLabel = floorsById.get(item.id) ?? item.name;
     const group = row('floor', item.id, floorLabel, {
@@ -441,9 +464,38 @@ function renderLocations() {
         const li = document.createElement('li');
         const roomLabel = roomsById.get(r.id) ?? r.name;
         const actionLabel = roomActionsById.get(r.id) ?? (roomLabel + ' on ' + floorLabel);
-        li.append(text('span', roomLabel));
+        const summary = summaries.get(r.id);
         li.id = 'record-' + r.id;
         li.tabIndex = -1;
+        const head = document.createElement('div');
+        head.className = 'room-head';
+        head.append(text('span', roomLabel));
+        if (summary?.panelRoom) {
+          const badge = text('span', 'Main panel');
+          badge.className = 'badge badge-panel-room';
+          head.append(badge);
+        }
+        li.append(head);
+        if (summary) {
+          li.append(text('p', roomSummaryText(summary)));
+          if (summary.circuits.length) {
+            const circuits = document.createElement('div');
+            circuits.className = 'room-circuits';
+            for (const circuit of summary.circuits) {
+              const breaker = breakersById.get(circuit.breakerId);
+              if (!breaker) continue;
+              const circuitLink = link(breaker.id, breakerName(breaker), 'breaker');
+              circuitLink.setAttribute('aria-label', 'View circuit: ' + breakerName(breaker) + ' for ' + actionLabel);
+              circuits.append(circuitLink);
+            }
+            li.append(circuits);
+          }
+        }
+        const lookup = document.createElement('div');
+        lookup.className = 'inline room-lookup';
+        const devices = namedButton('View devices', actionLabel, () => viewRoomDevices(r.id, r.floorId));
+        const map = namedButton('View map', actionLabel, () => viewRoomMap(r.floorId));
+        lookup.append(devices, map);
         const change = button('Edit', 'secondary', () => edit('room', r.id));
         change.setAttribute('aria-label', 'Edit room: ' + actionLabel);
         const remove = button('Delete', 'secondary', () => reviewRoomDelete(r.id));
@@ -451,7 +503,7 @@ function renderLocations() {
         const actions = document.createElement('div');
         actions.className = 'breaker-actions';
         actions.append(change, remove);
-        li.append(actions);
+        li.append(lookup, actions);
         ul.append(li);
       }
       group.append(ul);

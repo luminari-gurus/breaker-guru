@@ -157,10 +157,22 @@ article summary { min-height: 44px; padding-block: .6rem; font-size: .92rem; fon
 #locations { margin-block: 0 1.25rem; }
 .inline { display: flex; gap: .5rem; flex-wrap: wrap; }
 .location-group { padding: .7rem 1.25rem; border-top: 1px solid #dce6ee; }
-.location-group li { margin-block: .4rem; overflow-wrap: anywhere; }
 .location-group ul { padding: 0; margin-block: .5rem 0; list-style: none; }
-.location-group li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-.location-group li > span { min-width: 0; padding-inline-start: 1rem; }
+.location-group li {
+  display: grid;
+  gap: .4rem;
+  margin-block: .7rem;
+  padding: .55rem 0 .55rem 1rem;
+  overflow-wrap: anywhere;
+  scroll-margin: 1rem;
+}
+.location-group li:focus { outline: 3px solid #14747e; outline-offset: 2px; background: #effbfd; }
+.room-head { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .75rem; }
+.room-head > span:first-child { min-width: 0; font-weight: 650; }
+.location-group li > p { margin: 0; font-size: .92rem; }
+.room-circuits { display: grid; gap: .1rem; }
+.badge-panel-room { color: #0b5275; background: #e7f3fa; }
+.room-lookup { margin-block: .15rem; }
 .filters {
   margin: 1.1rem 1.25rem .5rem;
 }

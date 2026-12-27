@@ -41,7 +41,11 @@ When recording several devices in one room, use **Save & add another**; new
 devices start on the last-used floor and room until you reload or filter by
 another floor.
 Follow links in either direction and use the search and filters on
-the device directory. **Filters and sorting** expands the filters and shows how
+the device directory. Each room lists recorded device, circuit, and unassigned
+counts from device links only. **View devices** filters the directory to that
+room, **View map** opens its floor, and recorded breakers in the room are
+links. The room assigned to the main panel shows a **Main panel** badge.
+**Filters and sorting** expands the filters and shows how
 many are active. A device's details open directly below its card. A new or
 different breaker link starts as inferred.
 Once you have confirmed a link, select **Mark verified…** on that device and
