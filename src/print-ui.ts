@@ -1,3 +1,4 @@
+import { localDate } from './backup-recency.js';
 import type { Directory } from './model.js';
 import { panelCardProjection, type CardCircuit, type CardSlot, type PanelCard } from './panel-card.js';
 import { panelPrintProjection, type PrintedDirectory } from './panel-print.js';
@@ -10,11 +11,17 @@ function line(tag: string, value: string) {
   return node;
 }
 
+// Read at render time, so a preview left open past midnight prints the right day.
+const printDate = () => line('p', 'Print date: ' + localDate(new Date()));
+const verifiedMeaning = ' is a recorded observation, not confirmation that a circuit is off or safe.';
+
 function renderDirectory(sheet: PrintedDirectory, container: HTMLElement) {
   container.replaceChildren(
     line('h2', sheet.panel + ' · Breaker directory'),
+    printDate(),
     line('p', 'Recorded observations only. This directory is not a complete survey and does not show live electrical status or establish safety.'),
     line('p', 'Unassigned devices: ' + sheet.unassigned + ' · Inferred links (not verified): ' + sheet.inferred),
+    line('p', 'Verified' + verifiedMeaning),
   );
   if (!sheet.breakers.length) {
     container.append(line('p', 'No breakers have been recorded.'));
@@ -57,7 +64,7 @@ function circuitLines(circuit: CardCircuit) {
   if (!circuit.areas.length) return [heading, line('div', 'No devices recorded')];
   const lines = [heading, ...circuit.areas.map(({ area, devices }) =>
     line('div', area + ': ' + devices.map(device => device.name + (device.inferred ? '*' : '')).join(', ')))];
-  if (circuit.moreDevices) lines.push(line('div', '+ ' + circuit.moreDevices + ' more in the full directory'));
+  if (circuit.moreDevices) lines.push(line('div', '+ ' + circuit.moreDevices + ' more in the full directory (' + circuit.moreInferred + ' inferred)'));
   return lines;
 }
 
@@ -85,6 +92,7 @@ function renderCard(card: PanelCard, container: HTMLElement) {
   const count = card.slotCount === null ? 'Slot count not recorded' : card.slotCount + (card.slotCount === 1 ? ' slot' : ' slots');
   const content = [
     line('h2', card.panel + ' · Panel-door card'),
+    printDate(),
     line('p', (card.location ? 'Location: ' + card.location : 'Location not recorded') + ' · ' + count),
   ];
   if (card.rows.length) {
@@ -122,6 +130,7 @@ function renderCard(card: PanelCard, container: HTMLElement) {
   if (card.rows.some(row => row.kind === 'pair' && [row.odd, row.even].some(slot => slot?.kind === 'circuit' && slot.suggested))) {
     content.push(line('p', '† Slot suggested by the entered label, not confirmed.'));
   }
+  content.push(line('p', 'Verified (no asterisk)' + verifiedMeaning));
   content.push(line('p', 'Unassigned devices: ' + card.unassigned +
     '. Recorded observations only. This card is not a complete survey and does not show live electrical status or establish safety.'));
   container.replaceChildren(...content);
