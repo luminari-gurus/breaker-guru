@@ -1,3 +1,4 @@
+import { deviceLabels } from './labels.js';
 import { controlStyles, wiringRoles, type Directory, type SwitchDetails } from './model.js';
 import { textMatcher } from './query.js';
 import { InvalidEdit, saveEdit, StaleEdit } from './storage.js';
@@ -92,6 +93,7 @@ export function setupSwitchEditor(current: () => Directory, committed: (next: Di
     style.value = point.switchDetails?.style ?? '';
     targets.replaceChildren();
     const groups = targetGroups(before, id);
+    const labels = deviceLabels(before);
     search.value = '';
     search.parentElement!.hidden = !groups.length;
     if (!groups.length) targets.textContent = 'No eligible devices have been recorded.';
@@ -107,7 +109,9 @@ export function setupSwitchEditor(current: () => Directory, committed: (next: Di
         input.type = 'checkbox';
         input.value = item.id;
         input.checked = point.switchDetails?.targets.includes(item.id) ?? false;
-        label.append(input, item.name + ' · ' + item.kind);
+        const info = labels.get(item.id);
+        input.setAttribute('aria-label', (info?.label ?? item.name) + ' · ' + item.kind);
+        label.append(input, (info?.shortName ?? item.name) + ' · ' + item.kind);
         group.append(label);
       }
       targets.append(group);

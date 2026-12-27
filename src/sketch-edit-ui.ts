@@ -1,3 +1,4 @@
+import { floorLabels } from './labels.js';
 import type { Directory } from './model.js';
 import { pointOnImage } from './placement.js';
 import {
@@ -157,7 +158,8 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     floorId = floor.id;
     openedFromRoom = id;
     stale = false;
-    get('room-sketch-editor-title').textContent = 'Edit room sketch: ' + floor.name;
+    const floorName = floorLabels(before).get(floor.id) ?? floor.name;
+    get('room-sketch-editor-title').textContent = 'Edit room sketch: ' + floorName;
     const rooms = sketchRoomChoices(before.rooms.filter(room => room.floorId === floor.id), floor.sketch);
     selector.replaceChildren(new Option(newSketchRoomLabel, 'new'), ...rooms.map(room =>
       new Option(room.label, idValue(room.id))));
