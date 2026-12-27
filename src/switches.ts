@@ -1,4 +1,5 @@
-import { canBeControlled, validate, type Directory, type Point, type SwitchDetails } from './model.js';
+import { canBeControlled, requireDeviceList, validate, type Directory, type Point, type SwitchDetails } from './model.js';
+import { exactKeys, indexedArrayOnly } from './record-shape.js';
 import { byName } from './query.js';
 
 export function controlLinks(directory: Directory, id: string) {
@@ -33,8 +34,17 @@ export function targetGroups(directory: Directory, id: string) {
     .map(({ name, points }) => ({ name, points }));
 }
 
+export function requireEditableControls(point: Point) {
+  const details = point.switchDetails;
+  if (details && (!exactKeys(details, ['role', 'style', 'targets']) || !indexedArrayOnly(details.targets))) {
+    throw new Error('This workspace contains switch data this version cannot safely edit. Open a version that supports it.');
+  }
+}
+
 export function setSwitchControls(directory: Directory, id: string, details: SwitchDetails): Directory {
   const point = requireSwitch(directory, id);
+  requireEditableControls(point);
+  requireDeviceList(directory);
   const { switchDetails: _old, ...base } = point;
   const nextPoint: Point = details.role === null && details.style === null && details.targets.length === 0
     ? base : { ...base, switchDetails: { role: details.role, style: details.style, targets: [...details.targets] } };
@@ -51,7 +61,8 @@ export function previewDeleteSwitch(directory: Directory, id: string) {
 }
 
 export function deleteSwitch(directory: Directory, id: string): Directory {
-  requireSwitch(directory, id);
+  requireEditableControls(requireSwitch(directory, id));
+  requireDeviceList(directory);
   // A switch can be a source, never a target. Removing that source removes
   // only its own outgoing links, not its controlled records or other sources.
   const next = { ...directory, revision: crypto.randomUUID(),

@@ -3,7 +3,7 @@ import { type FloorPlan } from './plan-format.js';
 import { normalizePlan } from './plan-image.js';
 import { rectangleStyle, sketchRoomChoices } from './room-sketch.js';
 import { byName } from './query.js';
-import { save, StaleEdit } from './storage.js';
+import { InvalidEdit, saveEdit, StaleEdit } from './storage.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const dimensions = (plan: FloorPlan) => plan.width + ' × ' + plan.height + ' px';
@@ -156,10 +156,11 @@ export function setupFloorPlans(
     sketchSaving = sketchAction.disabled = choose.disabled = removePlan.disabled = true;
     status.textContent = '';
     try {
-      next = await save(before, setBlankSketch(before, floor.id, create));
+      next = await saveEdit(before, current => setBlankSketch(current, floor.id, create));
     } catch (reason) {
       status.textContent = 'Not saved. ' + (reason instanceof StaleEdit
         ? 'The directory changed in another tab. Reload before editing again.'
+        : reason instanceof InvalidEdit ? reason.message
         : 'The selected floor is unchanged. Check browser storage or choose a different floor.');
       return;
     } finally {
@@ -233,12 +234,12 @@ export function setupFloorPlans(
     error.textContent = '';
     let next: Directory;
     try {
-      const proposed = setFloorPlan(before, floorId, plan, selectedPolicy);
-      next = await save(before, proposed);
+      next = await saveEdit(before, current => setFloorPlan(current, floorId, plan, selectedPolicy));
     } catch (reason) {
       stale = reason instanceof StaleEdit;
       error.textContent = stale
         ? 'Not saved. The directory changed in another tab. Cancel, reload, and choose the image again.'
+        : reason instanceof InvalidEdit ? 'Not saved. ' + reason.message
         : 'Not saved. The current floor plan and directory are unchanged. Check available storage and try again.';
       return;
     } finally {

@@ -191,6 +191,12 @@ export type Edit = EditBase & (
       confidence: Confidence; evidence: string }
 );
 
+export function requireDeviceList(directory: Directory) {
+  if (!indexedArrayOnly(directory.points)) {
+    throw new Error('This workspace contains device data this version cannot safely edit. Open a version that supports it.');
+  }
+}
+
 export function applyEdit(directory: Directory, edit: Edit): Directory {
   const id = edit.id ?? crypto.randomUUID();
   const name = edit.name.trim();
@@ -205,11 +211,14 @@ export function applyEdit(directory: Directory, edit: Edit): Directory {
     case 'room': {
       const existing = directory.rooms.find(room => room.id === edit.id);
       if (existing && existing.floorId !== edit.floorId) throw new Error('A room cannot change floors.');
-      next.rooms = replace(directory.rooms, edit.id, { id, name, floorId: edit.floorId });
+      next.rooms = replace(directory.rooms, edit.id, { ...existing, id, name, floorId: edit.floorId });
       break;
     }
     case 'breaker': {
       const existing = directory.breakers.find(breaker => breaker.id === edit.id);
+      if (existing && !indexedArrayOnly(existing.positions)) {
+        throw new Error('This version cannot safely edit these breaker positions. Open a version that supports them.');
+      }
       next.breakers = replace(directory.breakers, edit.id, {
         ...existing, id, name, panelId: mainPanel.id, positions: edit.positions.map(position => position.trim()),
         amps: edit.amps, poles: edit.poles, panelLabel: edit.panelLabel.trim() || null,
@@ -222,10 +231,17 @@ export function applyEdit(directory: Directory, edit: Edit): Directory {
       if (previous?.switchDetails && edit.kind !== 'Switch') {
         throw new Error('Clear its switch role, style, and controlled devices before changing its device type.');
       }
+      if (previous?.assignment && !exactKeys(previous.assignment, ['breakerId', 'confidence', 'evidence'])) {
+        throw new Error('This version cannot safely edit this device assignment. Open a version that supports it.');
+      }
+      const { placement, ...fields } = previous ?? {};
+      if (placement && previous?.floorId !== edit.floorId && !exactKeys(placement, ['x', 'y'])) {
+        throw new Error('This version cannot safely remove this pin. Open a version that supports it.');
+      }
       next.points = replace(directory.points, edit.id, {
+        ...fields,
         id, name, floorId: edit.floorId, roomId: edit.roomId, kind: edit.kind,
-        ...(previous?.floorId === edit.floorId && previous.placement ? { placement: previous.placement } : {}),
-        ...(previous?.switchDetails ? { switchDetails: previous.switchDetails } : {}),
+        ...(previous?.floorId === edit.floorId && placement ? { placement } : {}),
         assignment: edit.breakerId === null ? null : {
           breakerId: edit.breakerId,
           confidence: unchanged ? edit.confidence : 'inferred',
@@ -249,6 +265,13 @@ export function setFloorPlan(
   if (floor.sketch) throw new Error('Choose a floor without a room sketch for this image.');
   if (floor.plan && policy !== 'keep' && policy !== 'clear') {
     throw new Error('Choose how to handle placements for a replacement.');
+  }
+  if (floor.plan && !exactKeys(floor.plan, ['width', 'height', 'blob'])) {
+    throw new Error('This version cannot safely replace this floor plan. Open a version that supports it.');
+  }
+  if (policy === 'clear' && (!indexedArrayOnly(directory.points) || directory.points.some(point =>
+    point.floorId === floorId && point.placement && !exactKeys(point.placement, ['x', 'y'])))) {
+    throw new Error('This version cannot safely clear these pins. Open a version that supports them.');
   }
   const next: Directory = {
     ...directory, revision: crypto.randomUUID(),
@@ -294,7 +317,7 @@ export function setBlankSketch(directory: Directory, floorId: string, create: bo
   const floor = directory.floors.find(record => record.id === floorId);
   if (!floor) throw new Error('Choose an existing floor.');
   if (!indexedArrayOnly(directory.floors)) {
-    throw new Error('This workspace contains floor data this version cannot safely edit.');
+    throw new Error('This workspace contains floor data this version cannot safely edit. Open a version that supports it.');
   }
   const { sketch, ...withoutSketch } = floor;
   if (create && (floor.plan || sketch)) throw new Error('Choose a blank floor for a new room sketch.');
@@ -346,6 +369,10 @@ export function clearPlacement(directory: Directory, id: string): Directory {
 }
 
 function replace<T extends { id: string }>(rows: T[], id: string | undefined, record: T): T[] {
+  // Both spread and map discard named array properties preserved by IndexedDB.
+  if (!indexedArrayOnly(rows)) {
+    throw new Error('This version cannot safely edit this list. Open a version that supports it.');
+  }
   if (id === undefined) return [...rows, record];
   if (!rows.some(row => row.id === id)) throw new Error('Record not found.');
   return rows.map(row => row.id === id ? record : row);

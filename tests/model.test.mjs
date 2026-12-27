@@ -65,6 +65,50 @@ test('floor and room references remain valid and IDs survive edits', () => {
   assert.notEqual(device.revision, edited.revision);
 });
 
+test('ordinary edits retain unknown record fields and refuse annotated lists on add or edit', () => {
+  const room = { type: 'room', floorId: 'ground', name: 'Loft' };
+  const directory = [room, breaker, point].reduce(applyEdit, emptyDirectory());
+  for (const [rows, edit] of [
+    ['floors', { type: 'floor' }], ['rooms', room], ['breakers', breaker], ['points', point],
+  ]) {
+    const data = structuredClone(directory);
+    const record = data[rows][0];
+    record.future = { label: 'Blue' };
+    const rename = { ...edit, id: record.id, name: 'Renamed' };
+    const edited = applyEdit(data, rename);
+    assert.equal(edited[rows][0].name, 'Renamed');
+    assert.deepEqual(edited[rows][0].future, record.future);
+    assert.equal(hasUnsupportedWorkspaceData(edited), true);
+
+    data[rows].futureIndex = { keep: true };
+    const before = structuredClone(data);
+    assert.throws(() => applyEdit(data, rename), /cannot safely edit this list/);
+    assert.throws(() => applyEdit(data, { ...edit, name: 'Additional' }), /cannot safely edit this list/);
+    assert.deepEqual(data, before);
+  }
+});
+
+test('ordinary edits refuse lossy position, assignment and pin replacements', () => {
+  const data = applyEdit(emptyDirectory(), breaker);
+  const breakerId = data.breakers[0].id;
+  data.breakers[0].positions.futureLayout = { keep: true };
+  assert.throws(() => applyEdit(data, { ...breaker, id: breakerId }), /cannot safely edit these breaker positions/);
+
+  const upstairs = applyEdit(data, { type: 'floor', name: 'Loft' });
+  const placed = applyEdit(setBlankSketch(upstairs, 'ground', true), { ...point, breakerId });
+  const device = placed.points[0];
+  device.placement = { x: 0.2, y: 0.6, futureCalibration: true };
+  const rename = { ...point, id: device.id, breakerId, name: 'East wall' };
+  assert.deepEqual(applyEdit(placed, rename).points[0].placement, device.placement);
+  assert.throws(() => applyEdit(placed, { ...rename, floorId: upstairs.floors[1].id }), /cannot safely remove this pin/);
+
+  device.assignment.futureSource = 'Fixture';
+  const before = structuredClone(placed);
+  assert.throws(() => applyEdit(placed, rename), /cannot safely edit this device assignment/);
+  assert.throws(() => applyEdit(placed, { ...rename, breakerId: null }), /cannot safely edit this device assignment/);
+  assert.deepEqual(placed, before);
+});
+
 test('multiple positions, optional ratings and poles, and case-insensitive uniqueness', () => {
   const directory = applyEdit(emptyDirectory(), breaker);
   assert.deepEqual(directory.breakers[0].positions, ['2', '4']);
@@ -483,6 +527,72 @@ function switchFixture() {
   const south = directory.points.at(-1);
   return { directory, low, high, equipment, other, north, south, keep };
 }
+
+test('switch edits refuse unknown controls and target metadata without dropping links', () => {
+  const { directory, low, north } = switchFixture();
+  const controls = { role: '3-way', style: null, targets: [low.id] };
+  const mapped = setSwitchControls(directory, north.id, controls);
+  for (const annotate of [
+    data => { data.points.futureIndex = true; },
+    data => { data.points.find(p => p.id === north.id).switchDetails.futureMode = 'blue'; },
+    data => { data.points.find(p => p.id === north.id).switchDetails.targets.futureOrder = true; },
+  ]) {
+    const data = structuredClone(mapped);
+    annotate(data);
+    const before = structuredClone(data);
+    assert.throws(() => setSwitchControls(data, north.id, { role: null, style: null, targets: [] }), /cannot safely edit/);
+    assert.throws(() => deleteSwitch(data, north.id), /cannot safely edit/);
+    assert.deepEqual(data, before);
+  }
+});
+
+test('bulk assignment and verification preserve device fields and refuse annotated device lists', () => {
+  const { directory, low, high, bulk } = bulkFixture();
+  low.futureLabel = 'blue';
+  const linked = bulkAssign(directory, [low.id], bulk.id);
+  assert.equal(linked.points[0].futureLabel, 'blue');
+  linked.points[0].assignment.futureNote = 'green';
+  const verified = verifyAssignment(linked, low.id, 'Fixture');
+  assert.equal(verified.points[0].assignment.futureNote, 'green');
+  assert.equal(verified.points[0].assignment.confidence, 'verified');
+  linked.points.futureIndex = true;
+  const before = structuredClone(linked);
+  assert.throws(() => bulkAssign(linked, [high.id], bulk.id), /cannot safely edit/);
+  assert.throws(() => verifyAssignment(linked, low.id, 'Fixture'), /cannot safely edit/);
+  assert.deepEqual(linked, before);
+});
+
+test('breaker deletion protects the removed record, lists and cleared assignments', () => {
+  const { directory, low, bulk, keep } = bulkFixture();
+  const linked = bulkAssign(directory, [low.id], bulk.id);
+  for (const annotate of [
+    data => { data.breakers.futureIndex = true; },
+    data => { data.breakers[0].futureLabel = 'blue'; },
+    data => { data.breakers[0].positions.futureLayout = true; },
+    data => { data.points.futureIndex = true; },
+    data => { data.points[0].assignment.futureNote = 'green'; },
+  ]) {
+    const data = structuredClone(linked);
+    annotate(data);
+    const before = structuredClone(data);
+    assert.throws(() => deleteBreaker(data, bulk.id), /cannot safely/);
+    assert.deepEqual(data, before);
+  }
+  linked.points[0].assignment.futureNote = 'green';
+  assert.equal(deleteBreaker(linked, keep.id).points[0].assignment.futureNote, 'green');
+});
+
+test('plan replacement protects unknown image and pin data while allowing pins to be kept', async () => {
+  const data = await backupFixture();
+  const plan = data.floors[0].plan;
+  const pin = data.points.find(p => p.floorId === 'ground' && p.placement);
+  pin.placement.futureCalibration = true;
+  assert.throws(() => setFloorPlan(data, 'ground', plan, 'clear'), /cannot safely clear/);
+  const kept = setFloorPlan(data, 'ground', plan, 'keep');
+  assert.equal(kept.points.find(p => p.id === pin.id).placement.futureCalibration, true);
+  data.floors[0].plan = { ...plan, futureLayer: true };
+  assert.throws(() => setFloorPlan(data, 'ground', plan, 'keep'), /cannot safely replace/);
+});
 
 test('a many-to-many control graph is independent of assignments, wiring role and visible control style', () => {
   const { directory, low, high, equipment, north, south, keep } = switchFixture();
