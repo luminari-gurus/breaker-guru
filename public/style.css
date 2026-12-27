@@ -273,6 +273,10 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #floor-plans { margin-top: 1.25rem; }
 .plan-content { padding: 1rem 1.25rem; display: grid; gap: .65rem; }
 .plan-content label { margin: 0; max-width: 22rem; }
+#floor-plans :is(input, select) { border-color: #577285; }
+#floor-plans input[type="checkbox"] { accent-color: #0b5275; }
+#floor-plans .secondary { box-shadow: inset 0 0 0 1px #577285; }
+#floor-plans #placement-editor .secondary { box-shadow: inset 0 0 0 1px #577285; }
 #saved-plan { max-width: 100%; height: auto; max-height: 28rem; object-fit: contain; justify-self: start; }
 #plan-preview { width: min(44rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); overflow: auto; }
 .plan-comparison { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: .7rem; }
@@ -294,8 +298,8 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   min-width: 0;
   max-height: min(50vh, 30rem);
   overflow: auto;
-  padding: 22px;
-  border: 1px solid #b7cedd;
+  padding: 30px;
+  border: 1px solid #577285;
   border-radius: .55rem;
   background: #edf3f7;
   overscroll-behavior: contain;
@@ -314,7 +318,7 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   background-image: linear-gradient(#b5ccd9 1px, transparent 1px),
     linear-gradient(90deg, #b5ccd9 1px, transparent 1px);
   background-size: 5% 6.666667%;
-  outline: 1px solid #91aabb;
+  outline: 1px solid #577285;
   outline-offset: -1px;
 }
 #room-sketch-editor { width: min(54rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); overflow: auto; overflow-wrap: anywhere; }
@@ -418,30 +422,153 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   font-size: .83rem;
   overflow-wrap: anywhere;
 }
+.pin-legend { display: grid; gap: .4rem; font-size: .9rem; }
+.pin-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem .9rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  color: #102e47;
+}
+.pin-key li {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  font-size: .86rem;
+}
+.pin-key-sample {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: 4px;
+  flex: none;
+  font-size: .68rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -.02em;
+}
 #map-pins { position: absolute; inset: 0; pointer-events: none; }
+/* Keep at least a 44px interactive target while painting a smaller visual marker inside. */
 .map-pin {
   position: absolute;
   display: grid;
   place-items: center;
-  border: 2px solid white;
-  box-shadow: 0 0 0 2px #082c4e;
+  border: 0;
   border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
   transform: translate(-50%, -50%);
   width: 44px;
   height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   pointer-events: auto;
 }
-.map-pin[aria-pressed="true"] { background: #743916; outline: 3px solid #f9b84a; }
+.map-pin:hover { background: transparent; }
+.pin-marker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid #082c4e;
+  background: #0b5275;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px #ffffff;
+  font-size: .72rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -.02em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* Distinguish recorded verification, inferred, and unassigned beyond color. */
+.pin-verified .pin-marker, .pin-key-sample.pin-verified {
+  border-radius: 50%;
+  border: 2px solid #0d3d20;
+  background: #14572f;
+  color: #ffffff;
+}
+.pin-inferred .pin-marker, .pin-key-sample.pin-inferred {
+  border-radius: 6px;
+  border: 2px dashed #6b3c00;
+  background: #fff3d9;
+  color: #5a3400;
+}
+.pin-unassigned .pin-marker, .pin-key-sample.pin-unassigned {
+  border-radius: 50%;
+  border: 2px dotted #334e63;
+  background: #ffffff;
+  color: #1f3647;
+}
+.pin-key-sample.pin-key-circuit {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px #0b526b;
+}
+.map-pin.circuit-pin .pin-marker {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px #0b526b, 0 0 0 7px #ffffff;
+}
+.map-pin.circuit-pin .pin-marker::after, .pin-key-sample.pin-key-circuit::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #0b526b;
+  border: 1.5px solid #ffffff;
+}
 .map-pin[aria-pressed="true"] { z-index: 1; }
+.map-pin[aria-pressed="true"] .pin-marker {
+  transform: scale(1.08);
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px #8c2d0c, 0 0 0 7px #ffffff;
+}
+.map-pin.circuit-pin[aria-pressed="true"] .pin-marker {
+  transform: none;
+  box-shadow: 0 0 0 1.5px #ffffff, 0 0 0 3.5px #8c2d0c, 0 0 0 5px #ffffff, 0 0 0 7px #0b526b;
+}
+.map-pin:not(:disabled):hover .pin-marker { transform: scale(1.08); }
+.map-pin[aria-pressed="true"]:not(:disabled):hover .pin-marker { transform: scale(1.12); }
+.map-pin.circuit-pin[aria-pressed="true"]:not(:disabled):hover .pin-marker { transform: scale(1.04); }
 #map-panel { align-items: center; }
-/* Square, so the panel does not read as a device. */
-.map-pin.panel-pin { width: 56px; border-radius: .35rem; background: #f9b84a; color: #102e47; font-size: .85rem; }
-.map-pin:is(:hover, :focus-visible) { z-index: 2; }
+/* Wide rectangle, so the panel does not read as a device marker. */
+.map-pin.panel-pin {
+  width: auto;
+  min-width: 56px;
+  height: 44px;
+  border-radius: .45rem;
+}
+.map-pin.panel-pin .pin-marker {
+  width: auto;
+  min-width: 48px;
+  height: 26px;
+  padding-inline: .35rem;
+  border-radius: .3rem;
+  border: 2px solid #082c4e;
+  background: #f9b84a;
+  color: #102e47;
+  font-size: .8rem;
+}
+.map-pin:hover { z-index: 2; }
+/* Keyboard focus stays on the 44px button perimeter, independent of selection and circuit rings. */
+.map-pin:focus-visible {
+  z-index: 3;
+  outline: 3px solid #0b3d91;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 7px #ffffff;
+}
 .pin-name {
   display: none;
   position: absolute;
-  top: calc(100% + 5px);
+  top: calc(100% + 8px);
   left: 50%;
   transform: translateX(-50%);
   width: max-content;
@@ -457,11 +584,18 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   white-space: nowrap;
   pointer-events: none;
 }
+.map-pin[aria-pressed="true"] .pin-name {
+  background: #102e47;
+  color: #ffffff;
+  border-color: #102e47;
+  box-shadow: 0 0 0 1px #ffffff;
+  font-weight: 700;
+}
 /* One name at a time has room to show in full. */
 .map-pin:is([aria-pressed="true"], :hover, :focus-visible) .pin-name { white-space: normal; overflow-wrap: anywhere; }
 .pin-name.from-left { left: 0; transform: none; }
 .pin-name.from-right { left: auto; right: 0; transform: none; }
-.pin-name.above { top: auto; bottom: calc(100% + 5px); }
+.pin-name.above { top: auto; bottom: calc(100% + 8px); }
 .show-names .pin-name, .map-pin:is([aria-pressed="true"], :hover, :focus-visible) .pin-name { display: block; }
 #map-viewport:not(.map-viewport-sketch) #map-stage { cursor: grab; }
 #map-viewport:not(.map-viewport-sketch) #map-stage:active { cursor: grabbing; }
@@ -475,6 +609,7 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   border-radius: 50%;
   border: 3px dashed #702c0d;
   background: #ffd364;
+  box-shadow: 0 0 0 2px #ffffff;
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
@@ -482,7 +617,7 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #map-device-lists h4 { margin: .5rem 0; }
 #map-device-lists ul { padding-left: 1.2rem; margin-block: .5rem 1rem; }
 #map-device-lists li { margin-block: .5rem; }
-#placement-editor { border: 1px solid #9ab9cc; border-radius: .65rem; padding: 1rem; background: #eaf5fb; }
+#placement-editor { border: 1px solid #577285; border-radius: .65rem; padding: 1rem; background: #eaf5fb; }
 #map-status { min-height: 1.5rem; }
 #placement-editor legend { font-weight: 700; }
 #placement-editor .inline { margin-top: .7rem; }
@@ -517,7 +652,6 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #circuit-floors li { margin-block: .2rem; overflow-wrap: anywhere; }
 #circuit-floors button { margin-inline-start: .5rem; }
 #map-filter-note:not(:empty) { font-weight: 650; }
-.map-pin.circuit-pin { box-shadow: 0 0 0 3px #0b526b, 0 0 0 5px #7dedf5; }
 
 .switch-links ul { padding-inline-start: 1.25rem; }
 .switch-links h4 { margin-block: .75rem .2rem; }

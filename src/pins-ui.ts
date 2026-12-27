@@ -12,7 +12,7 @@ const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getEle
 const levels = [1, 1.5, 2, 3];
 const symbols: Record<DeviceKind, string> = { Outlet: 'O', Light: 'L', Switch: 'S', 'Hardwired equipment': 'H', Other: '?' };
 const stateText = { inferred: 'Inferred', verified: 'Verified', unassigned: 'Unassigned' };
-const stateMark = { inferred: 'I', verified: 'V', unassigned: 'U' };
+const stateMark = { inferred: '~', verified: '✓', unassigned: '–' };
 
 const percentText = (fraction: number, digits: number) => String(Number((fraction * 100).toFixed(digits)));
 
@@ -220,10 +220,14 @@ export function setupPins(
     panelAction.textContent = placement ? 'Move panel pin' : 'Place panel pin';
     panelAction.disabled = committing || Boolean(editing);
     if (!placement) return;
-    const pin = action('Panel', () => { status.textContent = 'Main panel · ' + roomLabel + '.'; });
+    const pin = action('', () => { status.textContent = 'Main panel · ' + roomLabel + '.'; });
     pin.className = 'map-pin panel-pin';
     pin.disabled = Boolean(editing);
     pin.setAttribute('aria-label', 'Main panel pin · ' + roomLabel);
+    const marker = document.createElement('span');
+    marker.className = 'pin-marker';
+    marker.textContent = 'Panel';
+    pin.append(marker);
     position(pin, placement);
     pins.append(pin);
   }
@@ -331,11 +335,12 @@ export function setupPins(
         row.append(summary, actions);
         group.append(row);
         if (!point.placement) continue;
-        const pin = action(symbols[point.kind] + stateMark[confidenceOf(point)], () => showSelection(point, 'marker'));
-        pin.className = 'map-pin';
+        const confidence = confidenceOf(point);
+        const pin = action('', () => showSelection(point, 'marker'));
+        pin.className = 'map-pin pin-' + confidence;
+        pin.dataset.confidence = confidence;
         if (onCircuit) {
           pin.classList.add('circuit-pin');
-          pin.append(' •');
           pin.setAttribute('aria-description', 'On selected circuit');
         }
         pin.dataset.point = point.id;
@@ -343,6 +348,11 @@ export function setupPins(
         pin.disabled = Boolean(editing);
         pin.setAttribute('aria-label', deviceLabel + ' pin · ' + point.kind + ' · ' + state);
         pin.setAttribute('aria-pressed', String(selectedPoint?.id === point.id));
+        const marker = document.createElement('span');
+        marker.className = 'pin-marker';
+        marker.setAttribute('aria-hidden', 'true');
+        marker.textContent = symbols[point.kind] + stateMark[confidence];
+        pin.append(marker);
         position(pin, point.placement);
         // The accessible name already covers this. Names near an edge open inwards.
         const name = document.createElement('span');
