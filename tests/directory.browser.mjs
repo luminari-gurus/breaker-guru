@@ -1770,6 +1770,65 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await context.close();
       }
     }),
+    runPhase('backup freshness across two tabs without BroadcastChannel', async () => {
+      const context = await observedContext();
+      try {
+        await context.addInitScript(() => { delete window.BroadcastChannel; });
+        const older = await context.newPage();
+        const editor = await context.newPage();
+        const recency = tab => tab.locator('#backup-recency');
+        const marker = () => editor.evaluate(() => localStorage.getItem('breaker-guru-last-backup'));
+        const download = async (tab, name) => {
+          const [file] = await Promise.all([tab.waitForEvent('download'), button(name, tab).click()]);
+          return JSON.parse(await readFile(await file.path(), 'utf8'));
+        };
+        await older.goto(url);
+        await recency(older).getByText(/No complete backup/).waitFor();
+        await editor.goto(url);
+        await button('Add floor', editor).click();
+        await editor.getByLabel('Name', { exact: true }).fill('Fictional loft');
+        await submit(editor);
+
+        const directory = await download(older, 'Download directory backup');
+        assert.equal(directory.version, 1);
+        assert.equal(directory.partial, false);
+        assert.equal(directory.records.floors.length, 1);
+        await recency(older).getByText(/older data.*Reload/).waitFor();
+        await older.locator('#backup-status').getByText(/older data.*Reload/).waitFor();
+        assert.equal(await marker(), null);
+
+        const latest = await download(editor, 'Download full workspace backup');
+        assert.equal(latest.version, 4);
+        assert.equal(latest.records.floors.at(-1).name, 'Fictional loft');
+        await recency(editor).getByText(/No changes since then/).waitFor();
+        const saved = await marker();
+        assert.ok(JSON.parse(saved).revision);
+        const stale = await download(older, 'Download full workspace backup');
+        assert.equal(stale.records.floors.length, 1);
+        await older.locator('#backup-status').getByText(/Full backup.*older data.*Reload/).waitFor();
+        assert.equal(await marker(), saved);
+
+        await button('Reload latest data', older).click();
+        await recency(older).getByText(/No changes since then/).waitFor();
+        const current = await download(older, 'Download directory backup');
+        assert.deepEqual(current.records.floors, latest.records.floors);
+        assert.equal(await marker(), saved);
+
+        // A new complete backup in the editor triggers a storage event. The
+        // other tab must detect the mismatch even before its next download.
+        await button('Add floor', editor).click();
+        await editor.getByLabel('Name', { exact: true }).fill('Fictional studio');
+        await submit(editor);
+        await recency(editor).getByText(/has changed since then/).waitFor();
+        await download(editor, 'Download directory backup');
+        await recency(editor).getByText(/No changes since then/).waitFor();
+        await recency(older).getByText(/older data.*Reload/).waitFor();
+        assert.notEqual(await marker(), saved);
+      } finally {
+        await context.close();
+      }
+    }),
+
     // 5. Directory-only backup handoff and transactional guards (independent
     // from full workspace restore, including the same-revision metadata race).
     runPhase('directory backup and transactional restore guards', async () => {

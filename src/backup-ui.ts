@@ -1,10 +1,10 @@
 import { exportBackup, hasNonDirectoryData, LossyRestoreError } from './backup.js';
 import {
-  backupFilename, describeRecency, localDate, onLastBackupChange, readLastBackup, recordLastBackup,
+  backupFilename, backupFreshness, describeRecency, localDate, onLastBackupChange, readLastBackup, recordLastBackup,
 } from './backup-recency.js';
 import { type Directory } from './model.js';
 import { normalizeBackupPlan } from './plan-image.js';
-import { clearWorkspace, restore, StaleEdit } from './storage.js';
+import { clearWorkspace, restore, StaleEdit, withPersistedRevision } from './storage.js';
 import {
   decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes,
   OlderWorkspaceBackupError, UnsupportedWorkspaceData, workspaceRestoreBlocker, type PortableBackup,
@@ -44,6 +44,7 @@ export function setupBackup(
   restored: (next: Directory) => void,
   mayOpenPreview: () => boolean,
   isStale: () => boolean,
+  noticeRevision: (revision: string | null) => void,
 ) {
   const download = get<HTMLButtonElement>('download-backup');
   const full = get<HTMLButtonElement>('download-full-backup');
@@ -66,62 +67,78 @@ export function setupBackup(
   let reading = false;
   let exporting = false;
 
-  const syncRecency = () => {
-    get('backup-recency').textContent = describeRecency(readLastBackup(), current().revision, isStale());
+  const recency = get('backup-recency');
+  let recencyCheck = 0;
+  const syncRecency = async () => {
+    if (!current()) return;
+    const id = ++recencyCheck;
+    const view = current().revision;
+    if (isStale()) recency.textContent = describeRecency(null, view, true);
+    try {
+      await withPersistedRevision(revision => {
+        if (id !== recencyCheck || view !== current().revision) return;
+        const stale = view !== revision;
+        if (stale) noticeRevision(revision);
+        recency.textContent = describeRecency(readLastBackup(), view, stale);
+      });
+    } catch {
+      if (id === recencyCheck) recency.textContent = 'Cannot verify backup status. Reload and try again.';
+    }
   };
-  // A stale tab's export is not a backup of the latest data, so it leaves the record alone.
-  const recordExport = (directory: Directory, date: string) => {
-    if (!isStale()) recordLastBackup({ revision: directory.revision, date });
-    syncRecency();
-  };
-  const staleNote = () => isStale() ? ' It contains the older data shown in this tab.' : '';
 
-  const sync = () => {
+  const syncControls = () => {
     const partial = hasNonDirectoryData(current());
     const unsupported = hasUnsupportedWorkspaceData(current());
-    download.disabled = false;
-    full.disabled = exporting || unsupported;
+    download.disabled = exporting || reading;
+    full.disabled = exporting || reading || unsupported;
     launchErase.disabled = unsupported;
     get('workspace-backup-guard').hidden = !unsupported;
     choose.disabled = reading || exporting || preview.open;
     download.textContent = partial ? 'Download partial directory backup' : 'Download directory backup';
-    syncRecency();
+  };
+  const sync = () => {
+    syncControls();
+    void syncRecency();
   };
 
-  download.onclick = () => {
-    try {
-      const { text, partial } = exportBackup(current());
-      const date = localDate(new Date());
-      requestDownload(text, backupFilename(partial ? 'breaker-guru-directory-partial' : 'breaker-guru-directory', date));
-      if (!partial) recordExport(current(), date);
-      status.textContent = (partial
-        ? 'This partial backup excludes data that is not in the directory format.'
-        : 'Backup download requested. Keep this file private.') + staleNote();
-    } catch (reason) {
-      status.textContent = 'Cannot export. ' + (reason instanceof Error ? reason.message : 'Try again.');
-    }
-  };
-
-  full.onclick = async () => {
+  const downloadSnapshot = async (format: 'workspace' | 'directory') => {
+    const workspace = format === 'workspace';
     if (exporting || reading) return;
     const before = current();
     exporting = true;
-    sync();
-    status.textContent = 'Preparing the full workspace backup locally…';
+    syncControls();
+    status.textContent = 'Preparing the backup locally…';
     try {
-      const text = await exportWorkspace(before);
-      if (before.revision !== current().revision) throw new Error('The workspace changed. Download again.');
-      const date = localDate(new Date());
-      requestDownload(text, backupFilename('breaker-guru-workspace', date));
-      recordExport(before, date);
-      status.textContent = 'Full backup download requested. It contains private plans and notes.' + staleNote();
+      const { text, partial } = workspace
+        ? { text: await exportWorkspace(before), partial: false }
+        : exportBackup(before);
+      const base = workspace ? 'breaker-guru-workspace'
+        : partial ? 'breaker-guru-directory-partial' : 'breaker-guru-directory';
+      await withPersistedRevision(revision => {
+        if (before.revision !== current().revision) throw new Error('The workspace changed. Download again.');
+        const { stale, record } = backupFreshness(before.revision, revision, partial);
+        const date = localDate(new Date());
+        requestDownload(text, backupFilename(base, date));
+        if (record) recordLastBackup({ revision: before.revision, date });
+        if (stale) noticeRevision(revision);
+        ++recencyCheck;
+        recency.textContent = describeRecency(readLastBackup(), before.revision, stale);
+        const message = workspace ? 'Full backup download requested. It contains private plans and notes.'
+          : partial ? 'This partial backup excludes data that is not in the directory format.'
+            : 'Backup download requested. Keep this file private.';
+        status.textContent = message + (stale
+          ? ' It contains the older data shown in this tab. Reload the latest data and download again.' : '');
+      });
     } catch (reason) {
-      status.textContent = 'Cannot export. ' + (reason instanceof Error ? reason.message : 'Try again.');
+      status.textContent = 'Cannot export. ' + (reason instanceof Error ? reason.message : 'Reload and try again.');
+      void syncRecency();
     } finally {
       exporting = false;
-      sync();
+      syncControls();
     }
   };
+  download.onclick = () => downloadSnapshot('directory');
+  full.onclick = () => downloadSnapshot('workspace');
 
   choose.onclick = () => { file.value = ''; file.click(); };
   file.onchange = async () => {
@@ -253,6 +270,10 @@ export function setupBackup(
     erase.close();
   };
 
-  onLastBackupChange(() => { if (current()) syncRecency(); });
+  onLastBackupChange(syncRecency);
+  window.addEventListener('focus', syncRecency);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void syncRecency();
+  });
   return sync;
 }

@@ -214,7 +214,10 @@ discard incoming metadata, while preserving normalized dimensions.
 Backup filenames end with the local date, such as
 `breaker-guru-workspace-2026-01-31.json`. The backup section shows when this
 browser last requested a complete backup and whether the workspace has
-changed since. Partial directory backups do not count. The app cannot tell
+changed since. If another tab saved changes, a download from an older tab
+still contains the records shown there and does not update the backup date.
+Select **Reload latest data** and download again to include the changes.
+Partial directory backups do not count. The app cannot tell
 whether the file was saved or still exists. The date and revision ID are kept
 in this browser's local storage, not in the backup, and are cleared when you
 delete the local workspace.
