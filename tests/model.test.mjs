@@ -11,7 +11,7 @@ import { editSketchRoom } from '../dist/sketch-edit.js';
 import { artboardHeight, artboardWidth, blankSketch, moveRoom, newSketchRoomLabel, resizeRoomCorner, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
 import { panelLayout } from '../dist/panel-layout.js';
 import { labelsMatchSlots, previewPanelEdit, proposedSlots, vacatedSlots } from '../dist/panel-edit.js';
-import { applyPanelSettings, panelRoomChoices } from '../dist/panel-config.js';
+import { applyPanelSettings, panelRoomChoices, setPanelPlacement } from '../dist/panel-config.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
 import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, maxWorkspaceImageBytes, projectWorkspaceBackup, replacementFromWorkspace, workspaceBackupCapacityWarning } from '../dist/workspace-backup.js';
 import { backupFilename, describeRecency, localDate, parseLastBackup } from '../dist/backup-recency.js';
@@ -911,7 +911,7 @@ test('full workspace restore rejects invalid formats, image bytes, dims and link
     ...wire.records, floors: [{ ...floors[0], plan: { ...floors[0].plan, ...plan } }, floors[1]],
   } });
   for (const invalid of [
-    { ...wire, version: 5 },
+    { ...wire, version: 6 },
     { ...wire, records: { ...wire.records, workspaceSecret: 'unknown' } },
     corruptImage({ width: 0 }),
     corruptImage({ width: 90 }),
@@ -1076,7 +1076,7 @@ test('ordinary label/rating edits preserve layout, and deletion frees only that 
 test('full panel annotations round-trip; legacy full/directory restore cannot erase those records', async () => {
   const { directory } = panelRecordsFixture();
   const wire = JSON.parse(await exportWorkspace(directory));
-  assert.equal(wire.version, 4);
+  assert.equal(wire.version, 5);
   const decoded = await decodePortableBackup(JSON.stringify(wire), fixtureImageDecoder);
   assert.deepEqual(decoded.directory.breakers, directory.breakers);
   assert.deepEqual(decoded.directory.recordedEmptySlots, [2]);
@@ -1256,7 +1256,7 @@ test('current and v3 full backups transfer sketches and still refuse lossy legac
   const text = await exportWorkspace(resized);
   const parsed = await decodePortableBackup(text, fixtureImageDecoder);
   const restored = replacementFromWorkspace(emptyDirectory(), parsed);
-  assert.equal(parsed.version, 4);
+  assert.equal(parsed.version, 5);
   const v3 = await decodePortableBackup(JSON.stringify({ ...JSON.parse(text), version: 3 }), fixtureImageDecoder);
   assert.deepEqual(v3.directory.floors.at(-1).sketch, resized.floors.at(-1).sketch);
   assert.deepEqual(restored.floors.at(-1).sketch, resized.floors.at(-1).sketch);
@@ -1518,12 +1518,12 @@ test('main panel location uses a room ID, retains it on rename, and refuses orph
   validate({ ...unassigned, rooms: [first, third] });
 });
 
-test('full v4 round-trips main panel settings and prevents loss on older or directory-only restore', async () => {
+test('full backup round-trips main panel settings and prevents loss on older or directory-only restore', async () => {
   const base = applyEdit(emptyDirectory(), { type: 'room', floorId: 'ground', name: 'Fixture closet' });
   const sized = applyPanelSettings(base, { roomId: base.rooms[0].id, slotCount: 68 });
   const reserved = previewPanelEdit(sized, { kind: 'empty', slot: 65, marked: true }).next;
   const current = JSON.parse(await exportWorkspace(reserved));
-  assert.equal(current.version, 4);
+  assert.equal(current.version, 5);
   const restored = replacementFromWorkspace(emptyDirectory(), await decodePortableBackup(JSON.stringify(current), fixtureImageDecoder));
   assert.deepEqual(restored.panelSettings, reserved.panelSettings);
   assert.deepEqual(restored.recordedEmptySlots, [65]);
@@ -1544,6 +1544,63 @@ test('full v4 round-trips main panel settings and prevents loss on older or dire
   assert.equal(hasUnsupportedWorkspaceData(unsupported), true);
   assert.throws(() => applyPanelSettings(unsupported, { roomId: null, slotCount: 68 }), /cannot safely edit/);
   await assert.rejects(() => exportWorkspace(unsupported), /Invalid main panel settings/);
+});
+
+test('the panel pin follows its assigned room and is never lost silently', async () => {
+  const add = (data, name, floorId = 'ground') => applyEdit(data, { type: 'room', floorId, name });
+  const rooms = add(add(emptyDirectory(), 'Utility'), 'Garage');
+  const [utility, garage] = rooms.rooms;
+  assert.throws(() => setPanelPlacement(rooms, { x: .5, y: .5 }), /Assign the main panel/);
+  const assigned = applyPanelSettings(rooms, { roomId: utility.id, slotCount: 20 });
+  assert.throws(() => setPanelPlacement(assigned, { x: .5, y: .5 }), /floor that has a plan/);
+  const sketched = setBlankSketch(assigned, 'ground', true);
+  assert.throws(() => setPanelPlacement(sketched, { x: 1.1, y: .5 }), /valid panel location/);
+  assert.throws(() => setPanelPlacement(sketched, null), /not on the map/);
+  const placed = setPanelPlacement(sketched, { x: .25, y: .75 });
+  assert.notEqual(placed.revision, sketched.revision);
+  assert.deepEqual(placed.panelSettings, { roomId: utility.id, slotCount: 20, placement: { x: .25, y: .75 } });
+  assert.deepEqual(setPanelPlacement(placed, null).panelSettings, assigned.panelSettings);
+  assert.throws(() => setBlankSketch(placed, 'ground', false), /without rooms or pins/);
+
+  // Changing only the slot count keeps the pin; changing the room clears it.
+  assert.deepEqual(applyPanelSettings(placed, { roomId: utility.id, slotCount: null }).panelSettings,
+    { roomId: utility.id, slotCount: null, placement: { x: .25, y: .75 } });
+  assert.deepEqual(applyPanelSettings(placed, { roomId: garage.id, slotCount: 20 }).panelSettings,
+    { roomId: garage.id, slotCount: 20 });
+  for (const panelSettings of [
+    { roomId: null, slotCount: 20, placement: { x: .5, y: .5 } },
+    { roomId: utility.id, slotCount: 20, placement: { x: 2, y: .5 } },
+    { roomId: utility.id, slotCount: 20, placement: { x: .5, y: .5, z: 1 } },
+    { roomId: utility.id, slotCount: 20, placement: undefined },
+  ]) assert.throws(() => validate({ ...placed, panelSettings }), /Invalid main panel settings/);
+  assert.throws(() => validate({ ...placed, floors: assigned.floors }), /panel pin must be within/);
+
+  const text = await exportWorkspace(placed);
+  const restored = replacementFromWorkspace(placed, await decodePortableBackup(text, fixtureImageDecoder));
+  assert.deepEqual(restored.panelSettings, placed.panelSettings);
+  await assert.rejects(() => decodePortableBackup(JSON.stringify({ ...JSON.parse(text), version: 4 }), fixtureImageDecoder),
+    /Invalid workspace backup records/);
+  const v4 = await decodePortableBackup(
+    JSON.stringify({ ...JSON.parse(await exportWorkspace(sketched)), version: 4 }), fixtureImageDecoder);
+  assert.deepEqual(replacementFromWorkspace(sketched, v4).panelSettings, sketched.panelSettings);
+  assert.throws(() => replacementFromWorkspace(placed, v4), /cannot replace the panel pin/);
+});
+
+test('replacing or removing a floor-plan image handles the panel pin on that floor only', async () => {
+  const data = await backupFixture();
+  const floor = data.floors.find(item => item.plan);
+  const withRoom = applyEdit(data, { type: 'room', floorId: floor.id, name: 'Panel closet' });
+  const roomId = withRoom.rooms.at(-1).id;
+  const placed = setPanelPlacement(applyPanelSettings(withRoom, { roomId, slotCount: null }), { x: .1, y: .2 });
+  const cleared = { roomId, slotCount: null };
+  assert.equal(previewRemoveFloorPlan(placed, floor.id).panelPlaced, true);
+  assert.deepEqual(removeFloorPlan(placed, floor.id).panelSettings, cleared);
+  assert.deepEqual(setFloorPlan(placed, floor.id, floor.plan, 'clear').panelSettings, cleared);
+  assert.deepEqual(setFloorPlan(placed, floor.id, floor.plan, 'keep').panelSettings, placed.panelSettings);
+  const other = applyEdit(placed, { type: 'floor', name: 'Attic' });
+  const attic = setFloorPlan(other, other.floors.at(-1).id, floor.plan, null);
+  assert.equal(previewRemoveFloorPlan(attic, other.floors.at(-1).id).panelPlaced, false);
+  assert.deepEqual(removeFloorPlan(attic, other.floors.at(-1).id).panelSettings, placed.panelSettings);
 });
 
 

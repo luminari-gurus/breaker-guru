@@ -35,7 +35,7 @@ function countsFor(directory: Pick<Directory, 'floors' | 'rooms' | 'breakers' | 
     directory.floors.filter(floor => floor.sketch).length,
     directory.floors.reduce((sum, floor) => sum + (floor.sketch?.rooms.length ?? 0), 0),
     directory.panelSettings?.slotCount ?? 'Not configured',
-    directory.panelSettings?.roomId != null ? 'Room assigned' : 'Room unassigned',
+    directory.panelSettings?.roomId != null ? 'Room assigned' + (directory.panelSettings.placement ? ', pin placed' : '') : 'Room unassigned',
   ];
 }
 

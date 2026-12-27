@@ -62,12 +62,12 @@ view.
 
 ## Longer-term / exploratory opportunities
 
-### 5. Visual switch-control overlays and panel location pin
+### 5. Visual switch-control overlays and subpanel pins
 - When inspecting a switch or controlled fixture on a floor plan or room sketch,
   render optional dashed leader lines connecting the switch pin to its
   controlled device pins so multi-way lighting layouts are visually traceable.
-- Allow placing a dedicated **Main panel** (or subpanel) marker on a floor plan
-  or room sketch.
+- The main panel already has a map pin. Extend it to subpanels once multiple
+  panels are supported.
 
 ### 6. Local image preparation and optional PDF floor-plan import
 - Add a zero-dependency local Canvas crop and 90° rotation step inside the
