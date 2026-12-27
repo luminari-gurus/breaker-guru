@@ -1,5 +1,6 @@
 import { floorLabels } from './labels.js';
 import type { Directory } from './model.js';
+import { panelRoom } from './panel-positions.js';
 import { pointOnImage } from './placement.js';
 import {
   artboardHeight, artboardWidth, minRoomSize, moveRoom, newSketchRoomLabel, rectangleStyle, resizeRoomCorner, roomCorners,
@@ -134,13 +135,15 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
       shape.textContent = named.get(rect.roomId) ?? '';
       canvas.insertBefore(shape, draftShape);
     }
-    // Device pins are for reference only; they stay put while rooms change.
-    for (const point of before?.points ?? []) {
-      if (point.floorId !== floorId || !point.placement) continue;
+    // Pins are for reference only; they stay put while rooms change.
+    const placements = (before?.points ?? []).filter(point => point.floorId === floorId).map(point => point.placement);
+    if (before && panelRoom(before)?.floorId === floorId) placements.push(before.panelSettings?.placement);
+    for (const placement of placements) {
+      if (!placement) continue;
       const pin = document.createElement('span');
       pin.className = 'sketch-preview-pin';
-      pin.style.left = point.placement.x * 100 + '%';
-      pin.style.top = point.placement.y * 100 + '%';
+      pin.style.left = placement.x * 100 + '%';
+      pin.style.top = placement.y * 100 + '%';
       canvas.insertBefore(pin, handles);
     }
     update();

@@ -1,5 +1,5 @@
 import { floorChoices, floorLabels } from './labels.js';
-import { floorSurface, setBlankSketch, setFloorPlan, type Directory, type Floor, type ReplacementPolicy } from './model.js';
+import { floorSurface, hasPins, setBlankSketch, setFloorPlan, type Directory, type Floor, type ReplacementPolicy } from './model.js';
 import { type FloorPlan } from './plan-format.js';
 import { normalizePlan } from './plan-image.js';
 import { rectangleStyle, sketchRoomChoices } from './room-sketch.js';
@@ -113,8 +113,7 @@ export function setupFloorPlans(
     get('sketch-plan-help').hidden = !sketch;
     editSketch.hidden = !sketch;
     editSketch.disabled = sketchSaving || reading || preview.open;
-    const canRemoveSketch = sketch && !sketch.rooms.length &&
-      !current().points.some(point => point.floorId === selected?.id && point.placement);
+    const canRemoveSketch = selected && sketch && !sketch.rooms.length && !hasPins(current(), selected.id);
     sketchAction.hidden = Boolean(plan || (sketch && !canRemoveSketch));
     sketchAction.disabled = !selected || sketchSaving || reading || preview.open;
     sketchAction.textContent = sketch ? 'Remove empty room sketch' : 'Start blank room sketch';
