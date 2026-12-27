@@ -1,8 +1,8 @@
+import { floorChoices, floorLabels } from './labels.js';
 import { floorSurface, hasPins, setBlankSketch, setFloorPlan, type Directory, type Floor, type ReplacementPolicy } from './model.js';
 import { type FloorPlan } from './plan-format.js';
 import { normalizePlan } from './plan-image.js';
 import { rectangleStyle, sketchRoomChoices } from './room-sketch.js';
-import { byName } from './query.js';
 import { InvalidEdit, saveEdit, StaleEdit } from './storage.js';
 import {
   projectWorkspaceBackup, UnsupportedWorkspaceData, workspaceBackupCapacityWarning,
@@ -92,12 +92,14 @@ export function setupFloorPlans(
   }
 
   function refreshFloor() {
-    const selected = current().floors.find(floor => floor.id === floors.value);
+    const directory = current();
+    const selected = directory.floors.find(floor => floor.id === floors.value);
+    const floorName = selected ? (floorLabels(directory).get(selected.id) ?? selected.name) : '';
     const plan = selected?.plan;
     const sketch = selected?.sketch;
     setSavedImage(plan?.blob ?? null);
     savedImage.hidden = !plan;
-    savedImage.alt = plan && selected ? 'Floor plan for ' + selected.name : '';
+    savedImage.alt = plan && selected ? 'Floor plan for ' + floorName : '';
     get('plan-blank').hidden = Boolean(floorSurface(selected));
     const size = get('saved-plan-size');
     size.hidden = !plan;
@@ -120,7 +122,7 @@ export function setupFloorPlans(
 
   function sync() {
     const selected = floors.value;
-    floors.replaceChildren(...[...current().floors].sort(byName).map(floor => new Option(floor.name, floor.id)));
+    floors.replaceChildren(...floorChoices(current()).map(floor => new Option(floor.label, floor.id)));
     if (current().floors.some(floor => floor.id === selected)) floors.value = selected;
     floors.disabled = false;
     refreshFloor();
@@ -243,7 +245,8 @@ export function setupFloorPlans(
       policyBlocked = false;
       error.textContent = '';
       status.textContent = '';
-      get('plan-preview-title').textContent = (floor.plan ? 'Replace floor plan: ' : 'Add floor plan: ') + floor.name;
+      const floorName = floorLabels(before).get(floor.id) ?? floor.name;
+      get('plan-preview-title').textContent = (floor.plan ? 'Replace floor plan: ' : 'Add floor plan: ') + floorName;
       get('old-plan').hidden = !floor.plan;
       get('old-plan-caption').textContent = floor.plan ? 'Current · ' + dimensions(floor.plan) : '';
       get('new-plan-caption').textContent = 'New · ' + dimensions(plan);

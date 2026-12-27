@@ -1,3 +1,4 @@
+import { roomChoices } from './labels.js';
 import type { Breaker, Directory } from './model.js';
 import { panelLayout, type PanelSlot } from './panel-layout.js';
 import { printedDevices, type PrintedDevice } from './panel-print.js';
@@ -83,11 +84,12 @@ export function panelCardProjection(directory: Directory): PanelCard {
     entry.labels.push(label);
     unplaced.set(breaker.id, entry);
   }
-  const room = directory.rooms.find(room => room.id === directory.panelSettings?.roomId);
-  const floor = directory.floors.find(floor => floor.id === room?.floorId);
+  const location = directory.panelSettings?.roomId
+    ? roomChoices(directory).find(choice => choice.id === directory.panelSettings?.roomId)?.label ?? null
+    : null;
   return {
     panel,
-    location: room ? [room.name, floor?.name].filter(Boolean).join(' · ') : null,
+    location,
     slotCount: directory.panelSettings?.slotCount ?? null,
     rows: cardRows,
     others: [...unplaced.values()].map(({ breaker, labels }) => ({ enteredLabels: labels, circuit: circuit(breaker, null) })),

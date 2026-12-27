@@ -177,7 +177,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Add device', page).click();
         await page.getByLabel('Name', { exact: true }).fill('Hall light');
         await combobox('Floor', page).selectOption({ label: 'Upstairs' });
-        await combobox('Room (optional)', page).selectOption({ label: 'Landing' });
+        await combobox('Room (optional)', page).selectOption({ label: 'Landing · Upstairs' });
         await combobox('Device type', page).selectOption('Light');
         await submit(page);
         await button('Add device', page).click();
@@ -186,7 +186,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         const floorField = combobox('Floor', page);
         const roomField = combobox('Room (optional)', page);
         const chosen = field => field.evaluate(select => select.selectedOptions[0].text);
-        assert.deepEqual([await chosen(floorField), await chosen(roomField)], ['Upstairs', 'Landing']);
+        assert.deepEqual([await chosen(floorField), await chosen(roomField)], ['Upstairs', 'Landing · Upstairs']);
         await floorField.selectOption({ label: 'Ground floor' });
         assert.equal(await chosen(roomField), 'No room');
         await combobox('Device type', page).selectOption('Switch');
@@ -196,19 +196,19 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         const hallCard = devices.locator('article').filter({
           has: page.getByRole('heading', { name: 'Hall light', exact: true }),
         });
-        await button('Edit device: Hall light', page).click();
+        await button('Edit device: Hall light · Upstairs · Landing', page).click();
         await combobox('Breaker', page).selectOption({ label: '2 · Study' });
         await submit(page);
         await hallCard.getByText('Inferred', { exact: true }).waitFor();
-        await button('Edit device: Hall light', page).click();
+        await button('Edit device: Hall light · Upstairs · Landing', page).click();
         await combobox('Confidence', page).selectOption('verified');
         await page.getByRole('textbox', { name: 'Evidence note (optional)' }).fill('Manual verification of Study');
         await submit(page);
         await page.reload();
-        await button('Hall light · Upstairs · Verified', page).waitFor();
+        await button('Hall light · Upstairs · Landing · Verified', page).waitFor();
         await page.getByText('Evidence: Manual verification of Study', { exact: true }).waitFor();
         // Changing the breaker must warn before saving, naming the previous breaker.
-        await button('Edit device: Hall light', page).click();
+        await button('Edit device: Hall light · Upstairs · Landing', page).click();
         const evidenceWarning = page.locator('#evidence-warning');
         await combobox('Breaker', page).selectOption({ label: '10 · Hall' });
         assert.equal(await evidenceWarning.isVisible(), true);
@@ -217,9 +217,9 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         // Cancel leaves the recorded verification untouched.
         await button('Cancel', page).click();
         await page.getByRole('dialog').waitFor({ state: 'hidden' });
-        await button('Hall light · Upstairs · Verified', page).waitFor();
+        await button('Hall light · Upstairs · Landing · Verified', page).waitFor();
         // Switching back before saving restores the draft evidence and drops the warning.
-        await button('Edit device: Hall light', page).click();
+        await button('Edit device: Hall light · Upstairs · Landing', page).click();
         await combobox('Breaker', page).selectOption({ label: '10 · Hall' });
         await combobox('Breaker', page).selectOption({ label: '2 · Study' });
         assert.equal(await evidenceWarning.isVisible(), false);
@@ -231,7 +231,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(await combobox('Confidence', page).isVisible(), false);
         await submit(page);
         await page.reload();
-        await button('Hall light · Upstairs · Inferred', page).waitFor();
+        await button('Hall light · Upstairs · Landing · Inferred', page).waitFor();
         assert.equal(await page.getByText('Evidence: Manual verification of Study', { exact: true }).count(), 0);
         const reassigned = await page.evaluate(() => new Promise((resolve, reject) => {
           const open = indexedDB.open('breaker-guru');
@@ -252,7 +252,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.deepEqual(reassigned.assignment, {
           breakerId: reassigned.hallId, confidence: 'inferred', evidence: null,
         });
-        await button('Edit device: Hall light', page).click();
+        await button('Edit device: Hall light · Upstairs · Landing', page).click();
         // Return it to unassigned for the independent bulk-assignment scenario.
         await combobox('Breaker', page).selectOption({ label: 'Unassigned' });
         // Nothing recorded would be lost, so no warning appears.
@@ -261,7 +261,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await hallCard.getByText('Unassigned', { exact: true }).waitFor();
 
         // Link switch to Hall light and West wall, independent of breaker links.
-        await button('View details: Entry switch', page).click();
+        await button('View details: Entry switch · Ground floor · No room', page).click();
         // Details open right after their card, clear of the sticky bar, and close back to it.
         const cardBeforeDetail = () => page.evaluate(() =>
           document.querySelector('#device-detail').previousElementSibling?.querySelector('h3')?.textContent);
@@ -271,7 +271,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Close details', page).click();
         assert.equal(await page.locator('#device-detail').isVisible(), false);
         assert.equal(await page.evaluate(() => document.activeElement.querySelector('h3').textContent), 'Entry switch');
-        await button('View details: Entry switch', page).click();
+        await button('View details: Entry switch · Ground floor · No room', page).click();
         await button('Manage switch controls', page).click();
         const swDialog = page.getByRole('dialog', { name: 'Switch controls: Entry switch' });
         await swDialog.getByRole('combobox', { name: 'Wiring role (optional)' }).selectOption('3-way');
@@ -279,8 +279,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.deepEqual(await swDialog.locator('#switch-target-list legend').allTextContents(),
           ['Ground floor · No room', 'Upstairs · Landing']);
         const targetSearch = swDialog.getByRole('searchbox', { name: 'Search devices, rooms, or floors' });
-        const hallTarget = swDialog.getByRole('checkbox', { name: 'Hall light · Light', exact: true });
-        const wallTarget = swDialog.getByRole('checkbox', { name: 'West wall · Outlet', exact: true });
+        const hallTarget = swDialog.getByRole('checkbox', { name: 'Hall light · Upstairs · Landing · Light', exact: true });
+        const wallTarget = swDialog.getByRole('checkbox', { name: 'West wall · Ground floor · No room · Outlet', exact: true });
         await targetSearch.fill('LANDING light');
         assert.equal(await wallTarget.isVisible(), false);
         await hallTarget.check();
@@ -300,8 +300,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
 
         // Both targets were saved even though the search was hiding them.
         const details = page.locator('#device-detail');
-        await details.getByRole('button', { name: 'View controlled device: Hall light', exact: true }).waitFor();
-        await details.getByRole('button', { name: 'View controlled device: West wall', exact: true }).waitFor();
+        await details.getByRole('button', { name: 'View controlled device: Hall light · Upstairs · Landing', exact: true }).waitFor();
+        await details.getByRole('button', { name: 'View controlled device: West wall · Ground floor · No room', exact: true }).waitFor();
 
         // Log several devices without leaving the editor; only the location carries over.
         const deviceEditor = page.getByRole('dialog', { name: 'Add device', exact: true });
@@ -310,13 +310,13 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Add floor', page).click();
         assert.equal(await another.isVisible(), false);
         await button('Cancel', page).click();
-        await button('Edit device: Hall light', page).click();
+        await button('Edit device: Hall light · Upstairs · Landing', page).click();
         assert.equal(await another.isVisible(), false);
         await button('Cancel', page).click();
         await button('Add device', page).click();
         await nameField.fill('Walk one');
         await floorField.selectOption({ label: 'Upstairs' });
-        await roomField.selectOption({ label: 'Landing' });
+        await roomField.selectOption({ label: 'Landing · Upstairs' });
         await combobox('Device type', page).selectOption('Light');
         await combobox('Breaker', page).selectOption({ label: '10 · Hall' });
         await another.tap();
@@ -324,7 +324,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(await nameField.inputValue(), '');
         assert.equal(await nameField.evaluate(node => node === document.activeElement), true);
         assert.deepEqual(await Promise.all([floorField, roomField, combobox('Device type', page),
-          combobox('Breaker', page)].map(chosen)), ['Upstairs', 'Landing', 'Outlet', 'Unassigned']);
+          combobox('Breaker', page)].map(chosen)), ['Upstairs', 'Landing · Upstairs', 'Outlet', 'Unassigned']);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         assert.ok((await another.boundingBox()).height >= 44);
         // An empty name keeps the editor open without saving a record.
@@ -336,8 +336,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await deviceEditor.waitFor({ state: 'hidden' });
         // Verify one tested device without reopening its editor.
         const verifyDialog = page.getByRole('dialog', { name: 'Mark verified: Walk one', exact: true });
-        assert.equal(await button('Mark verified: Walk two', page).count(), 0);
-        await button('Mark verified: Walk one', page).tap();
+        assert.equal(await button('Mark verified: Walk two · Upstairs · Landing', page).count(), 0);
+        await button('Mark verified: Walk one · Upstairs · Landing', page).tap();
         await verifyDialog.getByText('Walk one · Upstairs · Landing → Breaker 10 · Hall', { exact: true }).waitFor();
         await button('Cancel', page).click();
         // Filters start collapsed; the summary counts the ones that are narrowing the list.
@@ -346,7 +346,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await filterSummary(page).tap();
         await combobox('Filter by confidence', page).selectOption('inferred');
         await page.getByText('Filters and sorting · 1 active', { exact: true }).waitFor();
-        await button('Mark verified: Walk one', page).click();
+        await button('Mark verified: Walk one · Upstairs · Landing', page).click();
         await verifyDialog.getByLabel('Evidence note (optional)').fill('Fictional walk check');
         await button('Mark verified', page).tap();
         await verifyDialog.waitFor({ state: 'hidden' });
@@ -357,19 +357,19 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(await button('Clear filters', page).isVisible(), false);
         await page.getByText('Filters and sorting', { exact: true }).waitFor();
         await devices.getByText('Evidence: Fictional walk check', { exact: true }).waitFor();
-        assert.equal(await button('Mark verified: Walk one', page).count(), 0);
+        assert.equal(await button('Mark verified: Walk one · Upstairs · Landing', page).count(), 0);
         for (const [name, state] of [['Walk one', 'Verified'], ['Walk two', 'Unassigned']]) {
           const card = devices.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
           await card.getByText(state, { exact: true }).waitFor();
           assert.match(await card.innerText(), /Upstairs[\s\S]*Landing/);
-          await button('Delete device: ' + name, page).click();
+          await button('Delete device: ' + name + ' · Upstairs · Landing', page).click();
           await button('Delete device', page).click();
           await page.getByRole('dialog').waitFor({ state: 'hidden' });
         }
         // Filtering to the remembered floor keeps its room; another floor replaces the location.
         await combobox('Filter by floor', page).selectOption({ label: 'Upstairs' });
         await button('Add device', page).click();
-        assert.deepEqual([await chosen(floorField), await chosen(roomField)], ['Upstairs', 'Landing']);
+        assert.deepEqual([await chosen(floorField), await chosen(roomField)], ['Upstairs', 'Landing · Upstairs']);
         await button('Cancel', page).click();
         await combobox('Filter by floor', page).selectOption({ label: 'Ground floor' });
         await combobox('Filter by floor', page).selectOption({ label: 'Any floor' });
@@ -381,7 +381,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Add device', page).click();
         await page.getByLabel('Name', { exact: true }).fill('Lower outlet');
         await submit(page);
-        const check = name => page.getByRole('checkbox', { name: new RegExp('Select ' + name + ' on') });
+        const check = name => page.getByRole('checkbox', { name: new RegExp('Select ' + name + ' · ') });
         assert.equal(await button('Review bulk assignment', page).isVisible(), false);
         await check('West wall').focus();
         await page.keyboard.press('Space');
@@ -402,7 +402,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Review bulk assignment', page).click();
         await combobox('Destination breaker', page).selectOption({ label: '10 · Hall' });
         await bulk.getByText('Hall light · Upstairs · Landing', { exact: true }).waitFor();
-        await bulk.getByText('Lower outlet · Ground floor', { exact: true }).waitFor();
+        await bulk.getByText('Lower outlet · Ground floor · No room', { exact: true }).waitFor();
         await bulk.getByText('2 devices will be linked as inferred to 10 · Hall.').waitFor();
         await bulk.getByRole('button', { name: 'Cancel', exact: true }).click();
         await bulk.waitFor({ state: 'hidden' });
@@ -421,7 +421,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(await combobox('Destination breaker', page).isDisabled(), true);
         await bulkWriter.close();
         await page.reload();
-        await button('Edit device: Lower outlet', page).waitFor();
+        await button('Edit device: Lower outlet · Ground floor · No room', page).waitFor();
         assert.equal(await devices.locator('article').getByText('Unassigned', { exact: true }).count(), 3);
         await check('Hall light').check();
         await check('Lower outlet').check();
@@ -432,8 +432,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await bulk.waitFor({ state: 'hidden' });
         assert.equal(await page.evaluate(() => document.activeElement.id), 'filter-summary');
         await page.reload();
-        await button('Hall light · Upstairs · Inferred', page).waitFor();
-        await button('Lower outlet · Ground floor · Inferred', page).waitFor();
+        await button('Hall light · Upstairs · Landing · Inferred', page).waitFor();
+        await button('Lower outlet · Ground floor · No room · Inferred', page).waitFor();
 
         // Verify cross-tab stale edit guard once.
         const stale = await context.newPage();
@@ -450,7 +450,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Save', stale).click();
         await stale.getByText(/Not saved.*another tab/).waitFor();
         await button('Cancel', stale).click();
-        await button('View details: Hall light', stale).click();
+        await button('View details: Hall light · Upstairs · Landing', stale).click();
         await button('Mark selected device verified…', stale).click();
         await button('Mark verified', stale).click();
         await stale.locator('#verify-error').getByText(/Not saved.*another tab/).waitFor();
@@ -548,7 +548,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Delete breaker: 10 · Hall', page).click();
         const delBreaker = page.getByRole('dialog', { name: 'Delete breaker?' });
         await delBreaker.getByText('Hall light · Upstairs · Landing · Inferred').waitFor();
-        await delBreaker.getByText('Lower outlet · Ground floor · Inferred').waitFor();
+        await delBreaker.getByText('Lower outlet · Ground floor · No room · Inferred').waitFor();
         await page.keyboard.press('Escape');
         await delBreaker.waitFor({ state: 'hidden' });
         await button('Delete breaker: 10 · Hall', page).click();
@@ -558,25 +558,25 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await delBreaker.getByRole('button', { name: 'Delete breaker', exact: true }).click();
         await delBreaker.getByText(/Not saved.*No changes were applied/).waitFor();
         await page.reload();
-        await button('Hall light · Upstairs · Inferred', page).waitFor();
-        await button('Lower outlet · Ground floor · Inferred', page).waitFor();
+        await button('Hall light · Upstairs · Landing · Inferred', page).waitFor();
+        await button('Lower outlet · Ground floor · No room · Inferred', page).waitFor();
         await button('Delete breaker: 10 · Hall', page).click();
         await delBreaker.getByRole('button', { name: 'Delete breaker', exact: true }).click();
         await delBreaker.waitFor({ state: 'hidden' });
         await page.reload();
-        await button('Edit device: Hall light', page).waitFor();
-        await button('Edit device: Lower outlet', page).waitFor();
+        await button('Edit device: Hall light · Upstairs · Landing', page).waitFor();
+        await button('Edit device: Lower outlet · Ground floor · No room', page).waitFor();
         assert.equal(await devices.locator('article').getByText('Unassigned', { exact: true }).count(), 3);
         assert.equal(await button('Delete breaker: 10 · Hall', page).count(), 0);
 
         // Delete non-switch device cleans incoming switch link.
-        await button('Delete device: West wall', page).click();
+        await button('Delete device: West wall · Ground floor · No room', page).click();
         const delDevice = page.getByRole('dialog', { name: 'Delete device?' });
-        await delDevice.getByText('Switch link removed: Entry switch · Ground floor', { exact: true }).waitFor();
+        await delDevice.getByText('Switch link removed: Entry switch · Ground floor · No room', { exact: true }).waitFor();
         await delDevice.getByRole('button', { name: 'Delete device', exact: true }).click();
         await delDevice.waitFor({ state: 'hidden' });
-        assert.equal(await button('Edit device: West wall', page).count(), 0);
-        await button('View details: Entry switch', page).click();
+        assert.equal(await button('Edit device: West wall · Ground floor · No room', page).count(), 0);
+        await button('View details: Entry switch · Ground floor · No room', page).click();
         assert.equal(await page.locator('#device-detail').getByText('West wall').count(), 0);
 
         // Configure panel room, verify room & floor delete guards, then unassign and delete both.
@@ -608,10 +608,10 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Delete room: Landing on Upstairs', page).click();
         await delRoom.getByRole('button', { name: 'Delete room', exact: true }).click();
         await delRoom.waitFor({ state: 'hidden' });
-        await devices.getByText('Light · Upstairs · No room').waitFor();
+        await hallCard.getByText('Light · Upstairs · No room', { exact: true }).waitFor();
 
         await button('Delete floor: Upstairs', page).click();
-        await delFloor.getByText('Switch link updated: Entry switch · Ground floor', { exact: true }).waitFor();
+        await delFloor.getByText('Switch link updated: Entry switch · Ground floor · No room', { exact: true }).waitFor();
         await delFloor.getByRole('button', { name: 'Delete floor', exact: true }).click();
         await delFloor.waitFor({ state: 'hidden' });
         await page.reload();
@@ -624,7 +624,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await page.evaluate(() => {
           Object.defineProperty(window, 'indexedDB', { configurable: true, get() { throw new Error('Storage denied'); } });
         });
-        await button('Edit device: Entry switch', page).click();
+        await button('Edit device: Entry switch · Ground floor · No room', page).click();
         await page.getByLabel('Name', { exact: true }).fill('Unsaved draft');
         await button('Save', page).click();
         await page.getByText(/Not saved.*storage/).waitFor();
@@ -663,8 +663,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         // The app's own buttons open the pickers; the native inputs stay hidden.
         for (const id of ['#plan-file', '#backup-file']) assert.equal(await page.locator(id).isVisible(), false);
         // Row actions show a short label but keep the device in the accessible name.
-        assert.equal(await button('View details: West wall', page).innerText(), 'View details');
-        assert.equal(await button('Edit record: West wall', page).innerText(), 'Edit record');
+        assert.equal(await button('View details: West wall · Ground floor · No room', page).innerText(), 'View details');
+        assert.equal(await button('Edit record: West wall · Ground floor · No room', page).innerText(), 'Edit record');
 
         // Upload PNG, verify object URL revocation, then replace with EXIF-rotated JPEG.
         await page.evaluate(() => {
@@ -686,7 +686,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await page.waitForFunction(value => window.revokedPlans.includes(value), previewUrl);
 
         // Place pin via keyboard, then verify EXIF-rotated replacement keeps coordinates and strips EXIF.
-        await button('Place pin: West wall', page).focus();
+        await button('Place pin: West wall · Ground floor · No room', page).focus();
         await page.keyboard.press('Enter');
         const xField = page.getByRole('spinbutton', { name: 'From left (%)' });
         const yField = page.getByRole('spinbutton', { name: 'From top (%)' });
@@ -700,7 +700,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           return editor.top >= top && map.top >= editor.bottom && map.top < innerHeight;
         }), 'The pin editor opens directly above the visible map.');
         await button('Save pin location', page).click();
-        const westPin = button('West wall pin · Outlet · Inferred', page);
+        const westPin = button('West wall · Ground floor · No room pin · Outlet · Inferred', page);
         await westPin.waitFor();
         // Saving returns to the new pin, which is selected and so shows its name.
         await page.waitForFunction(() => document.activeElement.classList.contains('map-pin'));
@@ -831,13 +831,13 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await replacePlan.click();
         await viewPlan.waitFor({ state: 'hidden' });
         await page.reload();
-        await button('Place pin: West wall', page).waitFor();
+        await button('Place pin: West wall · Ground floor · No room', page).waitFor();
         assert.equal(await westPin.count(), 0);
         assert.deepEqual(await shownPlan.evaluate(async img => {
           await img.decode(); return [img.naturalWidth, img.naturalHeight];
         }), [96, 60]);
         await page.getByText('2 of 2 devices').waitFor();
-        await button('Place pin: West wall', page).click();
+        await button('Place pin: West wall · Ground floor · No room', page).click();
         await xField.fill('30');
         await yField.fill('24');
         await button('Save pin location', page).click();
@@ -846,21 +846,21 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         // Remove floor-plan image with preview; keeps device record and clears pin.
         await button('Remove floor-plan image', page).click();
         const rmPlan = page.getByRole('dialog', { name: 'Remove floor-plan image?' });
-        await rmPlan.getByText('Pin cleared: West wall · Ground floor', { exact: true }).waitFor();
+        await rmPlan.getByText('Pin cleared: West wall · Ground floor · No room', { exact: true }).waitFor();
         await rmPlan.getByRole('button', { name: 'Remove floor-plan image', exact: true }).click();
         await rmPlan.waitFor({ state: 'hidden' });
         assert.equal(await button('Remove floor-plan image', page).isVisible(), false);
-        await button('Edit device: West wall', page).waitFor();
+        await button('Edit device: West wall · Ground floor · No room', page).waitFor();
 
         // Blank room sketch: place pin, draw & touch-resize corner with scroll cancellation,
         // then clear pin and remove empty sketch.
         await combobox('View floor plan', page).selectOption({ label: 'Sketch floor' });
         await button('Start blank room sketch', page).tap();
-        await button('Place pin: Sketch outlet', page).click();
+        await button('Place pin: Sketch outlet · Sketch floor · No room', page).click();
         await xField.fill('45');
         await yField.fill('72');
         await button('Save pin location', page).click();
-        await button('Sketch outlet pin · Outlet · Verified', page).waitFor();
+        await button('Sketch outlet · Sketch floor · No room pin · Outlet · Verified', page).waitFor();
 
         const roomEditor = page.getByRole('dialog', { name: 'Edit room sketch: Sketch floor' });
         await button('Edit room sketch', page).tap();
@@ -1017,10 +1017,10 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await roomEditor.waitFor({ state: 'hidden' });
 
         // Clear individual pin, remove rectangle, and verify empty sketch can now be removed.
-        await button('Move pin: Sketch outlet', page).click();
+        await button('Move pin: Sketch outlet · Sketch floor · No room', page).click();
         await button('Clear pin…', page).click();
         await button('Clear pin', page).click();
-        await button('Place pin: Sketch outlet', page).waitFor();
+        await button('Place pin: Sketch outlet · Sketch floor · No room', page).waitFor();
         await button('Edit rectangle: Workshop', page).click();
         await roomEditor.getByRole('button', { name: 'Remove rectangle…' }).click();
         await roomEditor.getByRole('button', { name: 'Remove rectangle' }).click();
@@ -1404,7 +1404,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await dialog.waitFor({ state: 'hidden' });
 
         await target.reload();
-        await button('West wall pin · Outlet · Verified', target).waitFor();
+        await button('West wall · Ground floor · No room pin · Outlet · Verified', target).waitFor();
         assert.deepEqual(
           await target.getByRole('img', { name: 'Floor plan for Ground floor' })
             .evaluate(async img => { await img.decode(); return [img.naturalWidth, img.naturalHeight]; }),
@@ -1418,7 +1418,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         corruptImage.bytes = 33;
         await chooseWorkspace(Buffer.from(JSON.stringify(corruptWorkspace)));
         await target.getByText(/Nothing was imported.*decoded and safely normalized/).waitFor();
-        await button('West wall pin · Outlet · Verified', target).waitFor();
+        await button('West wall · Ground floor · No room pin · Outlet · Verified', target).waitFor();
 
         const taggedWorkspace = structuredClone(workspaceWire);
         const taggedPlan = taggedWorkspace.records.floors.find(f => f.id === 'upper').plan;
@@ -1428,7 +1428,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         const taggedJpeg = Buffer.concat([originalJpeg.subarray(0, 2), identityExif, originalJpeg.subarray(2)]);
         taggedPlan.data = taggedJpeg.toString('base64');
         taggedPlan.bytes = taggedJpeg.length;
-        await button('Move pin: West wall', target).click();
+        await button('Move pin: West wall · Ground floor · No room', target).click();
         await target.locator('#pin-x').fill('93');
         await chooseWorkspace(Buffer.from(JSON.stringify(taggedWorkspace)));
         await dialog.getByRole('button', { name: 'Replace workspace' }).click();
@@ -1445,12 +1445,12 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.deepEqual(normalized.records.floors.find(f => f.id === 'sketch-f').sketch,
           workspaceWire.records.floors.find(f => f.id === 'sketch-f').sketch);
         await target.reload();
-        await button('West wall pin · Outlet · Verified', target).waitFor();
+        await button('West wall · Ground floor · No room pin · Outlet · Verified', target).waitFor();
         await combobox('View floor plan', target).selectOption({ label: 'Upper floor' });
         assert.deepEqual(await target.getByRole('img', { name: 'Floor plan for Upper floor' })
           .evaluate(async img => { await img.decode(); return [img.naturalWidth, img.naturalHeight]; }), [80, 48]);
         await combobox('View floor plan', target).selectOption({ label: 'Ground floor' });
-        await button('West wall pin · Outlet · Verified', target).waitFor();
+        await button('West wall · Ground floor · No room pin · Outlet · Verified', target).waitFor();
 
         await button('Show panel layout', target).click();
         const layout = target.getByRole('region', { name: 'Panel layout', exact: true });
@@ -1470,11 +1470,11 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await target.getByText('Selected circuit: 2, 4 · Study · 3 linked devices').waitFor();
         await target.getByText(/Ground floor \(current floor\) · 1 placed · 1 unplaced/).waitFor();
         await target.getByText(/Sketch floor · 1 placed · 0 unplaced/).waitFor();
-        const groundPin = button('West wall pin · Outlet · Verified', target);
-        const sketchPin = button('Sketch lamp pin · Light · Inferred', target);
+        const groundPin = button('West wall · Ground floor · No room pin · Outlet · Verified', target);
+        const sketchPin = button('Sketch lamp · Sketch floor · Workshop pin · Light · Inferred', target);
         assert.equal(await groundPin.getAttribute('aria-description'), 'On selected circuit');
         await target.getByText('Selected circuit: 1 unplaced on this floor.').waitFor();
-        assert.equal(await button('Show on map: Lower outlet', target).count(), 0);
+        assert.equal(await button('Show on map: Lower outlet · Ground floor · No room', target).count(), 0);
         const search = target.getByRole('searchbox', { name: 'Search devices' });
         await search.fill('Sketch lamp');
         await target.getByText(/No placed devices on the selected circuit match the current filters/).waitFor();
@@ -1482,10 +1482,10 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('View floor: Sketch floor', target).click();
         await sketchPin.waitFor();
         assert.equal(await sketchPin.getAttribute('aria-description'), 'On selected circuit');
-        await button('Show on map: Sketch lamp', target).click();
+        await button('Show on map: Sketch lamp · Sketch floor · Workshop', target).click();
         assert.equal(await sketchPin.evaluate(el => document.activeElement === el), true);
         assert.equal(await search.inputValue(), 'Sketch lamp');
-        await button('West wall · Ground floor · Verified', target).click();
+        await button('West wall · Ground floor · No room · Verified', target).click();
         const detail = target.getByRole('region', { name: 'Device details: West wall' });
         await detail.getByRole('button', { name: 'Show selected device on map' }).click();
         await groundPin.waitFor();
@@ -1515,7 +1515,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await writer.close();
         const assertWorkspacePreserved = async () => {
           await target.getByText('Panel label: New local label').waitFor();
-          await button('West wall pin · Outlet · Verified', target).waitFor();
+          await button('West wall · Ground floor · No room pin · Outlet · Verified', target).waitFor();
           assert.deepEqual(await target.getByRole('img', { name: 'Floor plan for Ground floor' })
             .evaluate(async img => { await img.decode(); return [img.naturalWidth, img.naturalHeight]; }), [96, 60]);
         };
@@ -1538,7 +1538,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         const confirmation = erase.getByRole('textbox', { name: 'Type DELETE to confirm' });
         const pinX = target.locator('#pin-x');
         const pinEditor = target.locator('#placement-editor');
-        await button('Move pin: West wall', target).click();
+        await button('Move pin: West wall · Ground floor · No room', target).click();
         await pinX.fill('83');
         await openErase();
         await confirmation.fill('delete');
@@ -1559,7 +1559,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(await pinX.inputValue(), '83');
         await target.reload();
         await assertWorkspacePreserved();
-        await button('Move pin: West wall', target).click();
+        await button('Move pin: West wall · Ground floor · No room', target).click();
         await pinX.fill('91');
         await openErase();
         await confirmation.fill('DELETE');
@@ -1617,7 +1617,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal((await stored()).revision, revision);
         await guardPage.reload();
         await button('Edit breaker: 2, 4 · Study', guardPage).waitFor();
-        await button('View details: Entry switch', guardPage).click();
+        await button('View details: Entry switch · Ground floor · No room', guardPage).click();
         await button('Manage switch controls', guardPage).click();
         await button('Save switch controls', guardPage).click();
         await guardPage.locator('#switch-error').getByText(/Not saved.*cannot safely edit.*Open a version/).waitFor();
@@ -1625,7 +1625,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(refused.revision, revision);
         assert.equal(refused.points[2].switchDetails.futureMode, 'blue');
         await button('Cancel', guardPage).click();
-        for (const [label, name] of [['room: Workshop on Sketch floor', 'Studio'], ['device: West wall', 'West lamp']]) {
+        for (const [label, name] of [['room: Workshop on Sketch floor', 'Studio'], ['device: West wall · Ground floor · No room', 'West lamp']]) {
           await button('Edit ' + label, guardPage).click();
           await guardPage.locator('#name').fill(name);
           await submit(guardPage);
@@ -1731,16 +1731,16 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         // Long linked-device lists stay collapsed, and an opened one survives a re-render.
         // From deep in the list, the bulk bar stays reachable without covering the focused control,
         // and clearing the selection keeps the reader's place.
-        const deepBox = page.getByRole('checkbox', { name: /^Select Fixture 40 on/ });
+        const deepBox = page.getByRole('checkbox', { name: /^Select Fixture 40 · / });
         const barTop = () => page.locator('#points').evaluate(points => points.getBoundingClientRect().top);
         const listTop = await barTop();
         const scrolled = await page.evaluate(() => window.scrollY);
-        await page.getByRole('checkbox', { name: /^Select Fixture 00 on/ }).evaluate(box => box.click());
+        await page.getByRole('checkbox', { name: /^Select Fixture 00 · / }).evaluate(box => box.click());
         assert.equal(await barTop() + await page.evaluate(() => window.scrollY), listTop + scrolled,
           'Selecting a device does not move the list.');
         await deepBox.check();
         await page.evaluate(() => { document.activeElement.blur(); window.scrollBy(0, 1500); });
-        await page.getByRole('button', { name: 'View details: Fixture 40', exact: true }).focus();
+        await page.getByRole('button', { name: 'View details: Fixture 40 · Second floor · Fixture hall', exact: true }).focus();
         assert.ok(await page.evaluate(() => document.activeElement.getBoundingClientRect().top >=
           document.querySelector('#bulk-actions').getBoundingClientRect().bottom), 'Focus stays clear of the bulk bar.');
         const place = await page.evaluate(() => window.scrollY);
@@ -1758,7 +1758,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         }), 'Clearing focuses a card that is on screen.');
 
         const longCard = page.locator('#record-b-large');
-        const longLink = button('Fixture 01 · Second floor · Inferred', longCard);
+        const longLink = button('Fixture 01 · Second floor · Fixture hall · Inferred', longCard);
         assert.equal(await longLink.isVisible(), false);
         await longCard.getByText('Linked devices: 51', { exact: true }).click();
         await longLink.waitFor();
@@ -1982,8 +1982,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
       try {
         const source = await sourceContext.newPage();
         await seedSnapshot(source, legacy, 1);
-        await button('West wall · Ground floor · Inferred', source).waitFor();
-        await button('Edit device: West wall', source).click();
+        await button('West wall · Ground floor · No room · Inferred', source).waitFor();
+        await button('Edit device: West wall · Ground floor · No room', source).click();
         await combobox('Confidence', source).selectOption('verified');
         await source.getByRole('textbox', { name: 'Evidence note (optional)' }).fill('Fictional observation');
         await submit(source);
@@ -2018,7 +2018,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await confirm.click();
         await preview.waitFor({ state: 'hidden' });
         await target.reload();
-        await button('West wall · Ground floor · Verified', target).waitFor();
+        await button('West wall · Ground floor · No room · Verified', target).waitFor();
         await target.getByText('Evidence: Fictional observation').waitFor();
         assert.deepEqual(await rows(target).evaluateAll(items => items.map(row => row.id).sort()), sourceIds);
         assert.equal(await rows(target).getByText('Unassigned', { exact: true }).count(), 1);
@@ -2035,7 +2035,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await preview.getByText('Devices: 2 now → 2 after restore').waitFor();
         const writer = await targetContext.newPage();
         await writer.goto(url);
-        await button('Edit device: Lower outlet', writer).click();
+        await button('Edit device: Lower outlet · Ground floor · No room', writer).click();
         await writer.getByLabel('Name', { exact: true }).fill('Changed by another tab');
         await submit(writer);
         await confirm.click();
@@ -2043,7 +2043,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(await confirm.isDisabled(), true);
         await writer.close();
         await target.reload();
-        await button('Edit device: Changed by another tab', target).waitFor();
+        await button('Edit device: Changed by another tab · Ground floor · No room', target).waitFor();
 
         await pickFile();
         await preview.getByText('Devices: 2 now → 2 after restore').waitFor();
@@ -2053,7 +2053,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await confirm.click();
         await preview.getByText(/Not restored.*No changes were applied/).waitFor();
         await target.reload();
-        await button('Edit device: Changed by another tab', target).waitFor();
+        await button('Edit device: Changed by another tab · Ground floor · No room', target).waitFor();
 
         // Async file decoding cannot overwrite an editor opened while it waits.
         await target.evaluate(() => {
@@ -2067,7 +2067,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         });
         await pickFile();
         await target.getByText('Reading the backup file…').waitFor();
-        await button('Edit device: Changed by another tab', target).click();
+        await button('Edit device: Changed by another tab · Ground floor · No room', target).click();
         const draft = target.getByRole('dialog', { name: 'Edit device' });
         await draft.getByLabel('Name', { exact: true }).fill('Unsaved pre-restore draft');
         await target.evaluate(() => window.releaseBackupRead());
@@ -2102,7 +2102,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await preview.getByText(/Restore is blocked.*cannot replace/).waitFor();
         assert.equal(await confirm.isDisabled(), true);
         await target.reload();
-        await button('Edit device: Changed by another tab', target).waitFor();
+        await button('Edit device: Changed by another tab · Ground floor · No room', target).waitFor();
         const [partial] = await Promise.all([
           target.waitForEvent('download'),
           button('Download partial directory backup', target).click(),
@@ -2135,6 +2135,231 @@ test('local directory browser flows pass in parallel with zero unexpected networ
       } finally {
         await sourceContext.close();
         await targetContext.close();
+      }
+    }),
+
+    // 6. Focused fictional fixture for location-aware labels, room/device
+    // selectors, circuit device lists, unassigned room, and unique accessible actions.
+    runPhase('location disambiguation across selectors, circuit lists, and actions', async () => {
+      const context = await observedContext({ viewport: { width: 1280, height: 800 } });
+      try {
+        const page = await context.newPage();
+        await seedSnapshot(page, {
+          schemaVersion: 2,
+          revision: 'disambig-r',
+          floors: [
+            { id: 'ground', name: 'Ground floor', sketch: { width: 1000, height: 750, rooms: [] } },
+            { id: 'upper', name: 'Upstairs' },
+          ],
+          rooms: [
+            { id: 'r-g-bath', floorId: 'ground', name: 'Bath' },
+            { id: 'r-g-closet-b', floorId: 'ground', name: 'Closet' },
+            { id: 'r-g-closet-a', floorId: 'ground', name: 'Closet' },
+            { id: 'r-u-bath', floorId: 'upper', name: 'Bath' },
+          ],
+          breakers: [
+            { id: 'b1', panelId: 'main', positions: ['1'], name: 'Lighting', panelLabel: null, amps: 15, poles: 1 },
+          ],
+          points: [
+            { id: 'p-g-bath-1', floorId: 'ground', roomId: 'r-g-bath', name: 'Ceiling light', kind: 'Light',
+              placement: { x: 0.25, y: 0.3 },
+              assignment: { breakerId: 'b1', confidence: 'verified', evidence: 'Fictional check' } },
+            { id: 'p-g-bath-2', floorId: 'ground', roomId: 'r-g-bath', name: 'Ceiling light', kind: 'Light',
+              placement: { x: 0.55, y: 0.3 },
+              assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+            { id: 'p-g-closet-a', floorId: 'ground', roomId: 'r-g-closet-a', name: 'Ceiling light', kind: 'Light',
+              assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+            { id: 'p-g-closet-b', floorId: 'ground', roomId: 'r-g-closet-b', name: 'Ceiling light', kind: 'Light',
+              assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+            { id: 'p-u-bath', floorId: 'upper', roomId: 'r-u-bath', name: 'Ceiling light', kind: 'Light',
+              assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+            { id: 'p-g-none', floorId: 'ground', roomId: null, name: 'Ceiling light', kind: 'Light',
+              assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+            { id: 'p-switch', floorId: 'ground', roomId: null, name: 'Hall switch', kind: 'Switch',
+              switchDetails: { role: 'Single-pole', style: 'Toggle', targets: ['p-g-closet-b', 'p-u-bath', 'p-g-none'] },
+              assignment: null },
+          ],
+        }, 7);
+        await page.getByText('7 of 7 devices').waitFor();
+
+        // Circuit device list shows floor, room (including No room), and stable disambiguators.
+        const breakerCard = page.locator('#record-b1');
+        assert.deepEqual(
+          await breakerCard.locator('button.link').allTextContents(),
+          [
+            'Ceiling light · Ground floor · Bath (device 1) · Verified',
+            'Ceiling light · Ground floor · Bath (device 2) · Inferred',
+            'Ceiling light · Ground floor · Closet (room 1) · Inferred',
+            'Ceiling light · Ground floor · Closet (room 2) · Inferred',
+            'Ceiling light · Ground floor · No room · Inferred',
+            'Ceiling light · Upstairs · Bath · Inferred',
+          ],
+        );
+
+        // Clicking a disambiguated circuit link focuses that exact device record.
+        await button('Ceiling light · Ground floor · Closet (room 2) · Inferred', breakerCard).click();
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'record-p-g-closet-b');
+
+        // Accessible action names are globally unique while visible button text stays short.
+        const uniqueAria = async selector => {
+          const items = await page.locator(selector).evaluateAll(nodes =>
+            nodes.map(node => ({ text: node.textContent.trim(), aria: node.getAttribute('aria-label') })));
+          assert.ok(items.length > 0);
+          const labels = items.map(item => item.aria);
+          assert.equal(new Set(labels).size, labels.length, 'Unique aria-labels for ' + selector);
+          return items;
+        };
+        const roomEditButtons = await uniqueAria('#location-list li button:first-child');
+        assert.ok(roomEditButtons.every(item => item.text === 'Edit'));
+        const deviceActionButtons = await uniqueAria('#points article button.secondary');
+        assert.ok(deviceActionButtons.every(item =>
+          ['Edit', 'Delete', 'View details', 'Show on map', 'Mark verified…'].includes(item.text)));
+        await uniqueAria('#points article input[type="checkbox"]');
+        const mapActionButtons = await uniqueAria('#map-device-lists button.secondary');
+        assert.ok(mapActionButtons.every(item =>
+          ['Inspect', 'Device details', 'Edit record', 'Place pin', 'Move pin'].includes(item.text)));
+        await uniqueAria('#map-pins button.map-pin');
+
+        // Room filter uses stable location-aware labels across and within floors.
+        await filterSummary(page).click();
+        assert.deepEqual(
+          await page.locator('#filter-room option').allTextContents(),
+          [
+            'Any room',
+            'No room',
+            'Bath · Ground floor',
+            'Closet · Ground floor (room 1)',
+            'Closet · Ground floor (room 2)',
+            'Bath · Upstairs',
+          ],
+        );
+        await combobox('Filter by floor', page).selectOption({ label: 'Ground floor' });
+        assert.deepEqual(
+          await page.locator('#filter-room option').allTextContents(),
+          [
+            'Any room',
+            'No room',
+            'Bath · Ground floor',
+            'Closet · Ground floor (room 1)',
+            'Closet · Ground floor (room 2)',
+          ],
+        );
+        await combobox('Filter by room', page).selectOption({ label: 'Closet · Ground floor (room 2)' });
+        await page.getByText('1 of 7 devices').waitFor();
+        assert.deepEqual(
+          await page.locator('#points article').evaluateAll(cards => cards.map(card => card.id)),
+          ['record-p-g-closet-b'],
+        );
+        await combobox('Filter by room', page).selectOption({ label: 'No room' });
+        await page.getByText('2 of 7 devices').waitFor();
+        await button('Clear filters', page).click();
+
+        // Device entry room selector uses stable location-aware labels and preserves literal data/IDs.
+        await button('Edit device: Ceiling light · Ground floor · Closet (room 2)', page).click();
+        assert.equal(await page.getByLabel('Name', { exact: true }).inputValue(), 'Ceiling light');
+        assert.deepEqual(
+          await page.locator('#room option').allTextContents(),
+          [
+            'No room',
+            'Bath · Ground floor',
+            'Closet · Ground floor (room 1)',
+            'Closet · Ground floor (room 2)',
+          ],
+        );
+        assert.equal(await page.locator('#room').inputValue(), 'r-g-closet-b');
+        await combobox('Floor', page).selectOption({ label: 'Upstairs' });
+        assert.deepEqual(
+          await page.locator('#room option').allTextContents(),
+          ['No room', 'Bath · Upstairs'],
+        );
+        await button('Cancel', page).click();
+
+        // Room edit action opens the exact duplicate room with its literal name unchanged.
+        await button('Edit room: Closet (room 2) on Ground floor', page).click();
+        assert.equal(await page.getByLabel('Name', { exact: true }).inputValue(), 'Closet');
+        await button('Cancel', page).click();
+
+        // Switch details and target picker disambiguate same-named targets across and within floors.
+        await button('View details: Hall switch · Ground floor · No room', page).click();
+        const detail = page.locator('#device-detail');
+        await detail.getByRole('button', { name: 'View controlled device: Ceiling light · Ground floor · Closet (room 2)', exact: true }).waitFor();
+        await detail.getByRole('button', { name: 'View controlled device: Ceiling light · Ground floor · No room', exact: true }).waitFor();
+        await detail.getByRole('button', { name: 'View controlled device: Ceiling light · Upstairs · Bath', exact: true }).waitFor();
+        await button('Manage switch controls', page).click();
+        const swDialog = page.getByRole('dialog', { name: 'Switch controls: Hall switch' });
+        assert.deepEqual(
+          await swDialog.locator('#switch-target-list legend').allTextContents(),
+          [
+            'Ground floor · No room',
+            'Ground floor · Bath',
+            'Ground floor · Closet (room 1)',
+            'Ground floor · Closet (room 2)',
+            'Upstairs · Bath',
+          ],
+        );
+        const targetNames = await swDialog.locator('#switch-target-list input[type="checkbox"]')
+          .evaluateAll(inputs => inputs.map(input => input.getAttribute('aria-label')));
+        assert.equal(new Set(targetNames).size, targetNames.length);
+        assert.ok(targetNames.includes('Ceiling light · Ground floor · Bath (device 1) · Light'));
+        assert.ok(targetNames.includes('Ceiling light · Ground floor · Bath (device 2) · Light'));
+        assert.ok(targetNames.includes('Ceiling light · Ground floor · Closet (room 2) · Light'));
+        assert.ok(targetNames.includes('Ceiling light · Ground floor · No room · Light'));
+        await button('Cancel', page).click();
+
+        // Main panel location & map-pin workflow with duplicate same-named rooms on the same floor.
+        await button('Configure main panel', page).click();
+        const panelDialog = page.getByRole('dialog', { name: 'Configure main panel', exact: true });
+        await panelDialog.getByRole('combobox', { name: 'Panel room' }).selectOption({ label: 'Closet · Ground floor (room 2)' });
+        await button('Save panel settings', panelDialog).click();
+        await panelDialog.waitFor({ state: 'hidden' });
+        await page.locator('#panel-settings-summary').getByText('Panel room: Closet · Ground floor (room 2)').waitFor();
+        await button('Place panel on map', page).click();
+        await page.getByRole('group', { name: 'Edit pin location: Main panel' }).waitFor();
+        await page.locator('#map-panel-summary').getByText('Main panel · Closet (room 2) · Not on plan').waitFor();
+        await page.locator('#pin-x').fill('70');
+        await page.locator('#pin-y').fill('60');
+        await button('Save pin location', page).click();
+        const panelPinBtn = button('Main panel pin · Closet (room 2)', page);
+        await panelPinBtn.waitFor();
+        assert.equal(await panelPinBtn.innerText(), 'Panel');
+        await page.locator('#map-panel-summary').getByText('Main panel · Closet (room 2) · Placed').waitFor();
+        await panelPinBtn.click();
+        await page.locator('#map-status').getByText('Main panel · Closet (room 2).', { exact: true }).waitFor();
+        // Device pins and panel pin all retain unique accessible names together.
+        await uniqueAria('#map-pins button.map-pin');
+        // Switching to the other same-named Closet on the same floor warns and clears the panel pin.
+        await button('Configure main panel', page).click();
+        await panelDialog.getByRole('combobox', { name: 'Panel room' }).selectOption({ label: 'Closet · Ground floor (room 1)' });
+        await panelDialog.locator('#panel-settings-preview').getByText(/Changing the room clears the panel pin/).waitFor();
+        await button('Save panel settings', panelDialog).click();
+        await panelDialog.waitFor({ state: 'hidden' });
+        await page.locator('#panel-settings-summary').getByText('Panel room: Closet · Ground floor (room 1)').waitFor();
+        await page.locator('#map-panel-summary').getByText('Main panel · Closet (room 1) · Not on plan').waitFor();
+        assert.equal(await page.locator('.panel-pin').count(), 0);
+
+        // Stored identifiers and literal names remain untouched in IndexedDB.
+        const stored = await page.evaluate(() => new Promise((resolve, reject) => {
+          const open = indexedDB.open('breaker-guru');
+          open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction('workspaces');
+            const req = tx.objectStore('workspaces').get('sample');
+            tx.oncomplete = () => { db.close(); resolve(req.result); };
+            tx.onabort = () => reject(tx.error);
+          };
+          open.onerror = () => reject(open.error);
+        }));
+        assert.deepEqual(stored.rooms.map(r => [r.id, r.name]), [
+          ['r-g-bath', 'Bath'],
+          ['r-g-closet-b', 'Closet'],
+          ['r-g-closet-a', 'Closet'],
+          ['r-u-bath', 'Bath'],
+        ]);
+        assert.equal(stored.points.find(p => p.id === 'p-g-closet-b').name, 'Ceiling light');
+        assert.equal(stored.points.find(p => p.id === 'p-g-none').roomId, null);
+        assert.deepEqual(stored.panelSettings, { roomId: 'r-g-closet-a', slotCount: null });
+      } finally {
+        await context.close();
       }
     }),
   ]);

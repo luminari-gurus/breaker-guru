@@ -1,3 +1,4 @@
+import { deviceLabels } from './labels.js';
 import { breakerName } from './query.js';
 import type { Directory } from './model.js';
 import { previewVerify, verifyAssignment } from './operations.js';
@@ -48,10 +49,11 @@ export function setupVerify(current: () => Directory, committed: (next: Director
   return (id: string) => {
     if (dialog.open) return;
     const before = current();
-    const { point, breaker, location } = previewVerify(before, id);
+    const { point, breaker } = previewVerify(before, id);
+    const label = deviceLabels(before).get(point.id)?.label ?? point.name;
     pending = { before, id };
     get('verify-title').textContent = 'Mark verified: ' + point.name;
-    get('verify-link').textContent = [point.name, ...location].join(' · ') + ' → Breaker ' + breakerName(breaker);
+    get('verify-link').textContent = label + ' → Breaker ' + breakerName(breaker);
     evidence.value = point.assignment.evidence ?? '';
     error.textContent = '';
     submit.disabled = false;

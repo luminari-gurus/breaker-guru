@@ -1,3 +1,4 @@
+import { floorLabels, localRoomLabels, stableByName, unassignedRoomLabel } from './labels.js';
 import { canBeControlled, requireDeviceList, validate, type Directory, type Point, type SwitchDetails } from './model.js';
 import { exactKeys, indexedArrayOnly } from './record-shape.js';
 import { byName } from './query.js';
@@ -20,12 +21,15 @@ function requireSwitch(directory: Directory, id: string): Point {
 /** Eligible targets by location: the switch's own room, then its floor, then the rest by name. */
 export function targetGroups(directory: Directory, id: string) {
   const origin = requireSwitch(directory, id);
-  const eligible = directory.points.filter(item => canBeControlled(item.kind)).sort(byName);
-  const floors = [...directory.floors].sort(byName);
+  const eligible = directory.points.filter(item => canBeControlled(item.kind)).sort(stableByName);
+  const floorsById = floorLabels(directory);
+  const roomsById = localRoomLabels(directory);
+  const floors = [...directory.floors].sort(stableByName);
   const groups = floors.flatMap(floor => {
-    const rooms = directory.rooms.filter(room => room.floorId === floor.id).sort(byName);
+    const floorName = floorsById.get(floor.id) ?? floor.name;
+    const rooms = directory.rooms.filter(room => room.floorId === floor.id).sort(stableByName);
     return [...rooms, null].map(room => ({
-      name: floor.name + ' · ' + (room?.name ?? 'No room'),
+      name: floorName + ' · ' + (room ? roomsById.get(room.id) ?? room.name : unassignedRoomLabel),
       rank: floor.id !== origin.floorId ? 2 : (room?.id ?? null) !== origin.roomId ? 1 : 0,
       points: eligible.filter(item => item.floorId === floor.id && item.roomId === (room?.id ?? null)),
     }));

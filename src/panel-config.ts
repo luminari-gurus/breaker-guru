@@ -1,7 +1,7 @@
+import { roomChoices } from './labels.js';
 import { floorSurface, validate, type Directory } from './model.js';
 import { maxConfiguredSlots, maxLayoutPosition, panelRoom, validPanelSettings, type PanelSettings } from './panel-positions.js';
 import { validPlacement, type Placement } from './placement.js';
-import { byName } from './query.js';
 
 type PanelSettingsEdit = Omit<PanelSettings, 'placement'>;
 
@@ -56,24 +56,5 @@ export function setPanelPlacement(directory: Directory, placement: Placement | n
 export const unassignedPanelRoom = 'No room assigned';
 
 export function panelRoomChoices(directory: Pick<Directory, 'rooms' | 'floors'>) {
-  const floors = new Map(directory.floors.map(floor => [floor.id, floor]));
-  const sort = (a: { id: string; name: string }, b: { id: string; name: string }) =>
-    byName(a, b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  const candidates = directory.rooms.flatMap(room => {
-    const floor = floors.get(room.floorId);
-    return floor ? [{ room, floor, label: room.name + ' · ' + floor.name }] : [];
-  }).sort((a, b) => sort(a.floor, b.floor) || sort(a.room, b.room));
-  const key = (label: string) => label.normalize('NFKC').replace(/\s+/gu, ' ').trim().toLocaleLowerCase('en');
-  const counts = new Map<string, number>();
-  for (const { label } of candidates) counts.set(key(label), (counts.get(key(label)) ?? 0) + 1);
-  const used = new Set([key(unassignedPanelRoom), ...counts.keys()]);
-  return candidates.map(({ room, label }) => {
-    const base = label;
-    if (counts.get(key(base))! > 1) {
-      let ordinal = 1;
-      do { label = base + ' (room ' + ordinal++ + ')'; } while (used.has(key(label)));
-      used.add(key(label));
-    }
-    return { id: room.id, label };
-  });
+  return roomChoices(directory, { reserved: [unassignedPanelRoom] });
 }

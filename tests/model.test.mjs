@@ -12,6 +12,10 @@ import { artboardHeight, artboardWidth, blankSketch, moveRoom, newSketchRoomLabe
 import { panelLayout } from '../dist/panel-layout.js';
 import { labelsMatchSlots, previewPanelEdit, proposedSlots, vacatedSlots } from '../dist/panel-edit.js';
 import { applyPanelSettings, panelRoomChoices, setPanelPlacement } from '../dist/panel-config.js';
+import {
+  deviceLabels, floorChoices, localRoomLabels, locationLabel,
+  roomActionLabels, roomChoices, unassignedRoomLabel,
+} from '../dist/labels.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
 import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, maxWorkspaceImageBytes, projectWorkspaceBackup, replacementFromWorkspace, workspaceBackupCapacityWarning } from '../dist/workspace-backup.js';
 import { backupFilename, backupFreshness, describeRecency, localDate, parseLastBackup } from '../dist/backup-recency.js';
@@ -1828,4 +1832,204 @@ test('dragging a room snaps moved edges only and stays on the artboard', () => {
   assert.deepEqual(resizeRoomCorner(room, 'bottom-right', 20, -4, true), { ...room, width: 315 });
   assert.deepEqual(resizeRoomCorner(room, 'top-left', 0, 0, true), room);
   assert.deepEqual(resizeRoomCorner(room, 'bottom-right', 5000, -5000, true), { ...room, width: 890, height: 40 });
+});
+
+test('location-aware label helpers disambiguate duplicate rooms, floors and devices across and within floors', () => {
+  const directory = {
+    schemaVersion: 2,
+    revision: 'label-r',
+    floors: [
+      { id: 'upper', name: 'Upstairs' },
+      { id: 'ground', name: 'Ground floor' },
+    ],
+    rooms: [
+      { id: 'r-g-closet-b', floorId: 'ground', name: 'Closet' },
+      { id: 'r-u-bath', floorId: 'upper', name: 'Bath' },
+      { id: 'r-g-closet-a', floorId: 'ground', name: 'Closet' },
+      { id: 'r-g-bath', floorId: 'ground', name: 'Bath' },
+      { id: 'r-g-literal-none', floorId: 'ground', name: 'No room' },
+    ],
+    breakers: [
+      { id: 'b1', panelId: 'main', positions: ['1'], name: 'Lighting', panelLabel: null, amps: 15, poles: 1 },
+    ],
+    panelSettings: { roomId: 'r-g-closet-b', slotCount: 12 },
+    points: [
+      { id: 'p-u-bath', floorId: 'upper', roomId: 'r-u-bath', name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+      { id: 'p-g-bath-2', floorId: 'ground', roomId: 'r-g-bath', name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+      { id: 'p-g-bath-1', floorId: 'ground', roomId: 'r-g-bath', name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'verified', evidence: null } },
+      { id: 'p-g-closet-b', floorId: 'ground', roomId: 'r-g-closet-b', name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+      { id: 'p-g-closet-a', floorId: 'ground', roomId: 'r-g-closet-a', name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+      { id: 'p-g-unassigned-b', floorId: 'ground', roomId: null, name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+      { id: 'p-g-unassigned-a', floorId: 'ground', roomId: null, name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+      { id: 'p-g-literal-none', floorId: 'ground', roomId: 'r-g-literal-none', name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+      { id: 'p-u-unassigned', floorId: 'upper', roomId: null, name: 'Hall outlet', kind: 'Outlet',
+        assignment: null },
+      { id: 'p-switch', floorId: 'ground', roomId: null, name: 'Hall switch', kind: 'Switch',
+        assignment: null },
+    ],
+  };
+  const snapshot = structuredClone(directory);
+  validate(directory);
+
+  const allRooms = roomChoices(directory, { reserved: ['Any room', unassignedRoomLabel] });
+  assert.deepEqual(allRooms, [
+    { id: 'r-g-bath', label: 'Bath · Ground floor' },
+    { id: 'r-g-closet-a', label: 'Closet · Ground floor (room 1)' },
+    { id: 'r-g-closet-b', label: 'Closet · Ground floor (room 2)' },
+    { id: 'r-g-literal-none', label: 'No room · Ground floor' },
+    { id: 'r-u-bath', label: 'Bath · Upstairs' },
+  ]);
+  // Filtering by floor keeps the exact same stable labels as the cross-floor selector.
+  assert.deepEqual(
+    roomChoices(directory, { floorId: 'ground', reserved: [unassignedRoomLabel] }),
+    allRooms.slice(0, 4),
+  );
+  assert.deepEqual(
+    roomChoices(directory, { floorId: 'upper', reserved: [unassignedRoomLabel] }),
+    allRooms.slice(4),
+  );
+
+  // Local room labels reserve "No room" so a literal room cannot collide with unassigned room.
+  const localRooms = localRoomLabels(directory);
+  assert.equal(localRooms.get('r-g-bath'), 'Bath');
+  assert.equal(localRooms.get('r-g-closet-a'), 'Closet (room 1)');
+  assert.equal(localRooms.get('r-g-closet-b'), 'Closet (room 2)');
+  assert.equal(localRooms.get('r-g-literal-none'), 'No room (room 1)');
+  assert.equal(localRooms.get('r-u-bath'), 'Bath');
+
+  // Room action labels are unique across and within floors.
+  const actions = roomActionLabels(directory);
+  assert.equal(actions.get('r-g-bath'), 'Bath on Ground floor');
+  assert.equal(actions.get('r-u-bath'), 'Bath on Upstairs');
+  assert.equal(actions.get('r-g-closet-a'), 'Closet (room 1) on Ground floor');
+  assert.equal(actions.get('r-g-closet-b'), 'Closet (room 2) on Ground floor');
+  assert.equal(actions.get('r-g-literal-none'), 'No room (room 1) on Ground floor');
+
+  // Location formatting explicitly handles unassigned rooms.
+  assert.equal(locationLabel(directory, 'ground', null), 'Ground floor · No room');
+  assert.equal(locationLabel(directory, 'ground', 'r-g-closet-b'), 'Ground floor · Closet (room 2)');
+
+  // Device labels are globally unique, location-aware, and handle unassigned & duplicate rooms.
+  const labels = deviceLabels(directory);
+  assert.equal(labels.get('p-g-bath-1').label, 'Ceiling light · Ground floor · Bath (device 1)');
+  assert.equal(labels.get('p-g-bath-2').label, 'Ceiling light · Ground floor · Bath (device 2)');
+  assert.equal(labels.get('p-g-bath-1').shortName, 'Ceiling light (device 1)');
+  assert.equal(labels.get('p-g-bath-2').shortName, 'Ceiling light (device 2)');
+  assert.equal(labels.get('p-u-bath').label, 'Ceiling light · Upstairs · Bath');
+  assert.equal(labels.get('p-u-bath').shortName, 'Ceiling light');
+  assert.equal(labels.get('p-g-closet-a').label, 'Ceiling light · Ground floor · Closet (room 1)');
+  assert.equal(labels.get('p-g-closet-b').label, 'Ceiling light · Ground floor · Closet (room 2)');
+  assert.equal(labels.get('p-g-unassigned-a').label, 'Ceiling light · Ground floor · No room (device 1)');
+  assert.equal(labels.get('p-g-unassigned-b').label, 'Ceiling light · Ground floor · No room (device 2)');
+  assert.equal(labels.get('p-g-literal-none').label, 'Ceiling light · Ground floor · No room (room 1)');
+  assert.equal(labels.get('p-u-unassigned').label, 'Hall outlet · Upstairs · No room');
+  assert.equal(new Set([...labels.values()].map(item => item.label.toLowerCase())).size, directory.points.length);
+
+  // Switch target groups disambiguate duplicate rooms and literal "No room".
+  assert.deepEqual(targetGroups(directory, 'p-switch').map(group => group.name), [
+    'Ground floor · No room',
+    'Ground floor · Bath',
+    'Ground floor · Closet (room 1)',
+    'Ground floor · Closet (room 2)',
+    'Ground floor · No room (room 1)',
+    'Upstairs · Bath',
+    'Upstairs · No room',
+  ]);
+
+  // Panel card keeps duplicate same-floor rooms separate and uses the disambiguated panel location.
+  const card = panelCardProjection(directory);
+  assert.equal(card.location, 'Closet · Ground floor (room 2)');
+  assert.ok(card.rows[0].odd.circuit.areas.some(area => area.area === 'Closet (room 1) · Ground floor'));
+  assert.ok(card.rows[0].odd.circuit.areas.some(area => area.area === 'Closet (room 2) · Ground floor'));
+
+  // Reversing input arrays produces the exact same labels for every ID, without mutating input data.
+  const reversed = {
+    ...directory,
+    floors: [...directory.floors].reverse(),
+    rooms: [...directory.rooms].reverse(),
+    points: [...directory.points].reverse(),
+  };
+  assert.deepEqual(roomChoices(reversed, { reserved: ['Any room', unassignedRoomLabel] }), allRooms);
+  assert.deepEqual([...deviceLabels(reversed).entries()], [...labels.entries()]);
+  assert.deepEqual(directory, snapshot);
+});
+
+test('label helpers handle duplicate floor names, reserved options, and literal ordinal collisions', () => {
+  const directory = {
+    floors: [
+      { id: 'f-b', name: 'Annex' },
+      { id: 'f-a', name: 'Annex' },
+      { id: 'f-lit', name: 'Annex (floor 1)' },
+      { id: 'f-any', name: 'Any floor' },
+    ],
+    rooms: [
+      { id: 'r-1', floorId: 'f-a', name: 'Closet' },
+      { id: 'r-2', floorId: 'f-b', name: 'Closet' },
+    ],
+    points: [
+      { id: 'p-1', floorId: 'f-a', roomId: 'r-1', name: 'Lamp', kind: 'Light', assignment: null },
+      { id: 'p-2', floorId: 'f-a', roomId: 'r-1', name: 'Lamp', kind: 'Outlet', assignment: null },
+      { id: 'p-lit', floorId: 'f-a', roomId: 'r-1', name: 'Lamp (device 1)', kind: 'Light', assignment: null },
+      { id: 'p-ws', floorId: 'f-a', roomId: 'r-1', name: 'Lamp   (device 2)', kind: 'Light', assignment: null },
+    ],
+  };
+
+  assert.deepEqual(floorChoices(directory, ['Any floor']), [
+    { id: 'f-a', label: 'Annex (floor 2)' },
+    { id: 'f-b', label: 'Annex (floor 3)' },
+    { id: 'f-lit', label: 'Annex (floor 1)' },
+    { id: 'f-any', label: 'Any floor (floor 1)' },
+  ]);
+
+  // Duplicate floors disambiguate rooms on each floor automatically.
+  assert.deepEqual(roomChoices(directory), [
+    { id: 'r-1', label: 'Closet · Annex (floor 2)' },
+    { id: 'r-2', label: 'Closet · Annex (floor 3)' },
+  ]);
+
+  // Literal "(device 1)" and whitespace-equivalent "(device 2)" are preserved and skipped by fallbacks.
+  const labels = deviceLabels(directory);
+  assert.equal(labels.get('p-lit').shortName, 'Lamp (device 1)');
+  assert.equal(labels.get('p-ws').shortName, 'Lamp   (device 2)');
+  assert.equal(labels.get('p-1').shortName, 'Lamp (device 3)');
+  assert.equal(labels.get('p-2').shortName, 'Lamp (device 4)');
+  assert.equal(labels.get('p-1').label, 'Lamp · Annex (floor 2) · Closet (device 3)');
+  assert.equal(labels.get('p-2').label, 'Lamp · Annex (floor 2) · Closet (device 4)');
+});
+
+test('panel map pin and disambiguated room settings preserve IDs, clear pin across same-named rooms, and keep print allowlist', () => {
+  let directory = setBlankSketch(emptyDirectory(), 'ground', true);
+  directory = {
+    ...directory,
+    rooms: [
+      { id: 'r-closet-b', floorId: 'ground', name: 'Closet' },
+      { id: 'r-closet-a', floorId: 'ground', name: 'Closet' },
+    ],
+  };
+  assert.deepEqual(panelRoomChoices(directory), [
+    { id: 'r-closet-a', label: 'Closet · Ground floor (room 1)' },
+    { id: 'r-closet-b', label: 'Closet · Ground floor (room 2)' },
+  ]);
+  const assigned = applyPanelSettings(directory, { roomId: 'r-closet-b', slotCount: 20 });
+  const placed = setPanelPlacement(assigned, { x: 0.7, y: 0.6 });
+  assert.deepEqual(placed.panelSettings, { roomId: 'r-closet-b', slotCount: 20, placement: { x: 0.7, y: 0.6 } });
+  // Keeping the same duplicate room while changing slot count retains the panel pin.
+  const resized = applyPanelSettings(placed, { roomId: 'r-closet-b', slotCount: 24 });
+  assert.deepEqual(resized.panelSettings, { roomId: 'r-closet-b', slotCount: 24, placement: { x: 0.7, y: 0.6 } });
+  // Panel-door card shows the disambiguated room label without leaking placement coordinates or IDs.
+  const card = panelCardProjection(resized);
+  assert.equal(card.location, 'Closet · Ground floor (room 2)');
+  assert.doesNotMatch(JSON.stringify(card), /placement|r-closet/);
+  // Moving the panel to the other same-named room on the same floor clears the pin and keeps literal room names.
+  const moved = applyPanelSettings(resized, { roomId: 'r-closet-a', slotCount: 24 });
+  assert.deepEqual(moved.panelSettings, { roomId: 'r-closet-a', slotCount: 24 });
+  assert.deepEqual(moved.rooms.map(r => [r.id, r.name]), [['r-closet-b', 'Closet'], ['r-closet-a', 'Closet']]);
 });

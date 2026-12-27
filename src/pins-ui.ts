@@ -1,9 +1,10 @@
+import { deviceLabels, floorLabels, localRoomLabels, unassignedRoomLabel } from './labels.js';
 import { clearPlacement, floorSurface, setPlacement, type DeviceKind, type Directory, type Point } from './model.js';
 import { setPanelPlacement } from './panel-config.js';
 import { panelRoom } from './panel-positions.js';
 import { percentPosition, pointOnImage, type Placement } from './placement.js';
 import { type circuitView } from './circuits.js';
-import { breakerName, byName, confidenceOf } from './query.js';
+import { breakerName, byName, confidenceOf, textOrder } from './query.js';
 import { artboardHeight, artboardWidth } from './room-sketch.js';
 import { save, StaleEdit } from './storage.js';
 
@@ -114,7 +115,9 @@ export function setupPins(
         !before.floors.some(record => record.id === target.floorId && floorSurface(record))) return;
     editing = { before, id: target.id, placed: Boolean(target.placement) };
     removing = false;
-    get('placement-title').textContent = 'Edit pin location: ' + target.name;
+    get('placement-title').textContent = 'Edit pin location: ' + (target.id === null
+      ? target.name
+      : deviceLabels(before).get(target.id)?.label ?? target.name);
     removeNote.textContent = target.id === null
       ? 'Clearing this pin removes only the panel’s location on the map. Its assigned room, slots, and breakers stay in place.'
       : 'Clearing this pin removes only its location on the map. The device record, breaker assignment, and switch links stay in place.';
@@ -163,7 +166,8 @@ export function setupPins(
     status.textContent = '';
     const target = directory.floors.find(item => item.id === room.floorId);
     if (!floorSurface(target)) {
-      status.textContent = 'Choose a floor-plan image or start a blank room sketch for ' + target?.name + ' before placing the panel.';
+      const floorName = target ? (floorLabels(directory).get(target.id) ?? target.name) : '';
+      status.textContent = 'Choose a floor-plan image or start a blank room sketch for ' + floorName + ' before placing the panel.';
       get('choose-plan').focus();
     } else if (directory.panelSettings?.placement) {
       viewport.focus();
@@ -210,15 +214,16 @@ export function setupPins(
     const room = panelRoom(directory);
     panelRow.hidden = room?.floorId !== floor.value;
     if (!room || panelRow.hidden) return;
+    const roomLabel = localRoomLabels(directory).get(room.id) ?? room.name;
     const placement = directory.panelSettings?.placement;
-    get('map-panel-summary').textContent = 'Main panel · ' + room.name + (placement ? ' · Placed' : ' · Not on plan');
+    get('map-panel-summary').textContent = 'Main panel · ' + roomLabel + (placement ? ' · Placed' : ' · Not on plan');
     panelAction.textContent = placement ? 'Move panel pin' : 'Place panel pin';
     panelAction.disabled = committing || Boolean(editing);
     if (!placement) return;
-    const pin = action('Panel', () => { status.textContent = 'Main panel · ' + room.name + '.'; });
+    const pin = action('Panel', () => { status.textContent = 'Main panel · ' + roomLabel + '.'; });
     pin.className = 'map-pin panel-pin';
     pin.disabled = Boolean(editing);
-    pin.setAttribute('aria-label', 'Main panel pin · ' + room.name);
+    pin.setAttribute('aria-label', 'Main panel pin · ' + roomLabel);
     position(pin, placement);
     pins.append(pin);
   }
@@ -227,18 +232,23 @@ export function setupPins(
     const directory = current();
     const coverage = view(floor.value);
     const { point: selectedPoint, breaker, visible, floor: counts } = coverage;
+    const labels = deviceLabels(directory);
+    const floorsById = floorLabels(directory);
     const explicit = highlightedPoint();
     const extra = coverage.currentPoints.find(point => point.id === explicit &&
       point.placement && !visible.has(point.id));
     const points = coverage.currentPoints.filter(point =>
-      visible.has(point.id) || point.id === extra?.id || point.id === editing?.id).sort(byName);
+      visible.has(point.id) || point.id === extra?.id || point.id === editing?.id)
+      .sort((a, b) => textOrder.compare(labels.get(a.id)?.label ?? a.name, labels.get(b.id)?.label ?? b.name) || byName(a, b));
     const onCurrentFloor = selectedPoint?.floorId === floor.value;
-    const otherFloor = directory.floors.find(item => item.id === selectedPoint?.floorId);
+    const selectedInfo = selectedPoint ? labels.get(selectedPoint.id) : undefined;
+    const otherFloor = selectedPoint ? floorsById.get(selectedPoint.floorId) : undefined;
     selection.textContent = selectedPoint
-      ? 'Selected: ' + selectedPoint.name + ' · ' + selectedPoint.kind + ' · ' +
+      ? 'Selected: ' + (selectedInfo?.shortName ?? selectedPoint.name) + ' · ' +
+        (selectedInfo?.room ?? unassignedRoomLabel) + ' · ' + selectedPoint.kind + ' · ' +
         stateText[confidenceOf(selectedPoint)] +
         (onCurrentFloor ? (selectedPoint.placement ? ' · Placed' : ' · Not on plan') :
-          ' · On ' + (otherFloor?.name ?? 'another floor'))
+          ' · On ' + (otherFloor ?? 'another floor'))
       : 'No device selected.';
     get('map-circuit').textContent = breaker
       ? 'Selected circuit: ' + breakerName(breaker) + ' · ' + coverage.linked.length +
@@ -251,10 +261,11 @@ export function setupPins(
     if (breaker) for (const entry of coverage.floors) {
       const row = document.createElement('li');
       const onFloor = entry.id === floor.value;
-      const name = onFloor ? entry.name + ' (current floor)' : entry.name;
+      const floorName = floorsById.get(entry.id) ?? entry.name;
+      const name = onFloor ? floorName + ' (current floor)' : floorName;
       row.textContent = name + ' · ' + entry.placed + ' placed · ' + entry.unplaced + ' unplaced';
       if (entry.shown !== entry.placed) row.append(' · ' + entry.shown + ' placed match current filters');
-      if (!onFloor) row.append(action('View floor: ' + entry.name, () => { showFloor(entry.id); floor.focus(); }));
+      if (!onFloor) row.append(action('View floor: ' + floorName, () => { showFloor(entry.id); floor.focus(); }));
       floors.append(row);
     }
     const note = get('map-filter-note');
@@ -295,20 +306,24 @@ export function setupPins(
       for (const point of visible) {
         const state = stateText[confidenceOf(point)];
         const onCircuit = Boolean(breaker && point.assignment?.breakerId === breaker.id);
+        const info = labels.get(point.id);
+        const deviceLabel = info?.label ?? point.name;
+        const shortName = info?.shortName ?? point.name;
+        const roomName = info?.room ?? unassignedRoomLabel;
         const row = document.createElement('li');
         const summary = document.createElement('p');
-        summary.textContent = point.name + ' · ' + point.kind + ' · ' + state + (onCircuit ? ' · On selected circuit' : '');
+        summary.textContent = shortName + ' · ' + roomName + ' · ' + point.kind + ' · ' + state + (onCircuit ? ' · On selected circuit' : '');
         const actions = document.createElement('div');
         actions.className = 'inline';
-        const inspect = action('Inspect', () => showSelection(point, 'inspect'), ' ' + point.name);
+        const inspect = action('Inspect', () => showSelection(point, 'inspect'), ' ' + deviceLabel);
         inspect.dataset.point = point.id;
         inspect.dataset.kind = 'inspect';
         inspect.setAttribute('aria-pressed', String(selectedPoint?.id === point.id));
         inspect.disabled = Boolean(editing);
-        const details = action('Edit record', () => openRecord(point.id, point.floorId), ': ' + point.name);
-        actions.append(inspect, action('Device details', () => selectPoint(point.id, true), ': ' + point.name), details);
+        const details = action('Edit record', () => openRecord(point.id, point.floorId), ': ' + deviceLabel);
+        actions.append(inspect, action('Device details', () => selectPoint(point.id, true), ': ' + deviceLabel), details);
         if (floorHasPlan) {
-          const place = action(point.placement ? 'Move pin' : 'Place pin', () => begin(point), ': ' + point.name);
+          const place = action(point.placement ? 'Move pin' : 'Place pin', () => begin(point), ': ' + deviceLabel);
           place.disabled = committing || Boolean(editing);
           place.dataset.editPin = point.id;
           actions.append(place);
@@ -326,14 +341,14 @@ export function setupPins(
         pin.dataset.point = point.id;
         pin.dataset.kind = 'marker';
         pin.disabled = Boolean(editing);
-        pin.setAttribute('aria-label', point.name + ' pin · ' + point.kind + ' · ' + state);
+        pin.setAttribute('aria-label', deviceLabel + ' pin · ' + point.kind + ' · ' + state);
         pin.setAttribute('aria-pressed', String(selectedPoint?.id === point.id));
         position(pin, point.placement);
         // The accessible name already covers this. Names near an edge open inwards.
         const name = document.createElement('span');
         name.className = 'pin-name';
         name.setAttribute('aria-hidden', 'true');
-        name.textContent = point.name;
+        name.textContent = shortName;
         if (point.placement.x < .25) name.classList.add('from-left');
         else if (point.placement.x > .75) name.classList.add('from-right');
         if (point.placement.y > .8) name.classList.add('above');
