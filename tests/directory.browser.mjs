@@ -1665,9 +1665,11 @@ test('local directory browser flows pass in parallel with zero unexpected networ
     // 4. Print allowlist & multi-page PDF pagination, panel layout fallback,
     // overflowing preview focus, v5 VersionError fence, and invalid snapshot guard.
     runPhase('print PDF, layout fallback, and snapshot guards', async () => {
-      const context = await observedContext({ viewport: { width: 360, height: 640 } });
+      const context = await observedContext({ viewport: { width: 360, height: 640 }, timezoneId: 'America/Los_Angeles' });
       try {
         const page = await context.newPage();
+        // Already March 2 in UTC, still March 1 locally.
+        await page.clock.setFixedTime('2026-03-02T06:30:00Z');
         const printRows = Array.from({ length: 52 }, (_, index) => ({
           id: 'print-device-' + index, floorId: index ? 'upper' : 'ground',
           roomId: index ? 'hall' : null, name: 'Fixture ' + String(index).padStart(2, '0'),
@@ -1793,6 +1795,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await preview.getByRole('button', { name: 'Print or save as PDF' }).click();
         await page.emulateMedia({ media: 'print' });
         await paper.getByText('Main panel · Breaker directory').waitFor();
+        await paper.getByText('Print date: 2026-03-01', { exact: true }).waitFor();
+        await paper.getByText('Verified is a recorded observation, not confirmation that a circuit is off or safe.', { exact: true }).waitFor();
         assert.equal(await preview.isVisible(), false);
         assert.equal(await page.locator('main').isVisible(), false);
         assert.equal(await paper.locator('thead').evaluate(header => getComputedStyle(header).display), 'table-header-group');
@@ -1806,13 +1810,17 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         // The panel-door card prints from the same preview, with the same allowlist, on one page here.
         await preview.getByRole('radio', { name: /^Panel-door card/ }).check();
         await preview.getByText('Conflicting entries, listed below').waitFor();
-        await preview.getByText('+ 45 more in the full directory').waitFor();
+        await preview.getByText('+ 45 more in the full directory (45 inferred)', { exact: true }).waitFor();
         assert.ok(await preview.evaluate(el => el.scrollWidth <= el.clientWidth), 'The card fits a phone-width preview.');
         const cardTop = async name => (await preview.getByRole('rowheader', { name, exact: true }).boundingBox()).y;
         assert.ok(await cardTop('17') - await cardTop('16 & 18') > 10, 'Staggered linked pairs keep their row offset.');
+        // The preview stays open past local midnight; the paper carries the day it prints.
+        await page.clock.setFixedTime('2026-03-02T08:30:00Z');
         await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
         await page.emulateMedia({ media: 'print' });
         await paper.getByText('Main panel · Panel-door card').waitFor();
+        await paper.getByText('Print date: 2026-03-02', { exact: true }).waitFor();
+        await paper.getByText('Verified (no asterisk) is a recorded observation, not confirmation that a circuit is off or safe.', { exact: true }).waitFor();
         assert.doesNotMatch(await paper.innerText(), /PRIVATE-[A-Z-]+|Panel print preview/);
         const cardPdf = await page.pdf({ format: 'Letter', preferCSSPageSize: true });
         assert.equal((cardPdf.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length, 1);
