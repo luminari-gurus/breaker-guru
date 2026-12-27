@@ -207,8 +207,27 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await page.reload();
         await button('Hall light · Upstairs · Verified', page).waitFor();
         await page.getByText('Evidence: Manual verification of Study', { exact: true }).waitFor();
+        // Changing the breaker must warn before saving, naming the previous breaker.
+        await button('Edit device: Hall light', page).click();
+        const evidenceWarning = page.locator('#evidence-warning');
+        await combobox('Breaker', page).selectOption({ label: '10 · Hall' });
+        assert.equal(await evidenceWarning.isVisible(), true);
+        assert.match(await evidenceWarning.textContent(),
+          /verified status and evidence note recorded on 2 · Study/);
+        // Cancel leaves the recorded verification untouched.
+        await button('Cancel', page).click();
+        await page.getByRole('dialog').waitFor({ state: 'hidden' });
+        await button('Hall light · Upstairs · Verified', page).waitFor();
+        // Switching back before saving restores the draft evidence and drops the warning.
         await button('Edit device: Hall light', page).click();
         await combobox('Breaker', page).selectOption({ label: '10 · Hall' });
+        await combobox('Breaker', page).selectOption({ label: '2 · Study' });
+        assert.equal(await evidenceWarning.isVisible(), false);
+        assert.equal(await combobox('Confidence', page).isVisible(), true);
+        assert.equal(await page.getByRole('textbox', { name: 'Evidence note (optional)' }).inputValue(),
+          'Manual verification of Study');
+        await combobox('Breaker', page).selectOption({ label: '10 · Hall' });
+        assert.equal(await evidenceWarning.isVisible(), true);
         assert.equal(await combobox('Confidence', page).isVisible(), false);
         await submit(page);
         await page.reload();
@@ -236,6 +255,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Edit device: Hall light', page).click();
         // Return it to unassigned for the independent bulk-assignment scenario.
         await combobox('Breaker', page).selectOption({ label: 'Unassigned' });
+        // Nothing recorded would be lost, so no warning appears.
+        assert.equal(await page.locator('#evidence-warning').isVisible(), false);
         await submit(page);
         await hallCard.getByText('Unassigned', { exact: true }).waitFor();
 
