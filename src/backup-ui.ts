@@ -68,6 +68,7 @@ export function setupBackup(
   let exporting = false;
 
   const recency = get('backup-recency');
+  const unknown = 'Backup freshness is unknown. Keep a copy of this tab’s data before reloading.';
   let recencyCheck = 0;
   const syncRecency = async () => {
     if (!current()) return;
@@ -82,7 +83,7 @@ export function setupBackup(
         recency.textContent = describeRecency(readLastBackup(), view, stale);
       });
     } catch {
-      if (id === recencyCheck) recency.textContent = 'Cannot verify backup status. Reload and try again.';
+      if (id === recencyCheck) recency.textContent = unknown;
     }
   };
 
@@ -105,6 +106,8 @@ export function setupBackup(
     const workspace = format === 'workspace';
     if (exporting || reading) return;
     const before = current();
+    const trigger = workspace ? full : download;
+    const hadFocus = document.activeElement === trigger;
     exporting = true;
     syncControls();
     status.textContent = 'Preparing the backup locally…';
@@ -114,27 +117,42 @@ export function setupBackup(
         : exportBackup(before);
       const base = workspace ? 'breaker-guru-workspace'
         : partial ? 'breaker-guru-directory-partial' : 'breaker-guru-directory';
-      await withPersistedRevision(revision => {
+      const message = workspace ? 'Full backup download requested. It contains private plans and notes.'
+        : partial ? 'This partial backup excludes data that is not in the directory format.'
+          : 'Backup download requested. Keep this file private.';
+      const send = () => {
         if (before.revision !== current().revision) throw new Error('The workspace changed. Download again.');
-        const { stale, record } = backupFreshness(before.revision, revision, partial);
         const date = localDate(new Date());
         requestDownload(text, backupFilename(base, date));
-        if (record) recordLastBackup({ revision: before.revision, date });
-        if (stale) noticeRevision(revision);
         ++recencyCheck;
-        recency.textContent = describeRecency(readLastBackup(), before.revision, stale);
-        const message = workspace ? 'Full backup download requested. It contains private plans and notes.'
-          : partial ? 'This partial backup excludes data that is not in the directory format.'
-            : 'Backup download requested. Keep this file private.';
-        status.textContent = message + (stale
-          ? ' It contains the older data shown in this tab. Reload the latest data and download again.' : '');
-      });
+        return date;
+      };
+      let verified = false;
+      try {
+        await withPersistedRevision(revision => {
+          verified = true;
+          const { stale, record } = backupFreshness(before.revision, revision, partial);
+          const date = send();
+          if (record) recordLastBackup({ revision: before.revision, date });
+          if (stale) noticeRevision(revision);
+          recency.textContent = describeRecency(readLastBackup(), before.revision, stale);
+          status.textContent = message + (stale
+            ? ' It contains the older data shown in this tab. Reload the latest data and download again.' : '');
+        });
+      } catch (reason) {
+        // Only a failed read permits fallback. Never retry a download or a changed workspace.
+        if (verified) throw reason;
+        send();
+        recency.textContent = unknown;
+        status.textContent = message + ' Freshness is unknown. Keep this file before reloading.';
+      }
     } catch (reason) {
       status.textContent = 'Cannot export. ' + (reason instanceof Error ? reason.message : 'Reload and try again.');
       void syncRecency();
     } finally {
       exporting = false;
       syncControls();
+      if (hadFocus && document.activeElement === document.body) trigger.focus({ preventScroll: true });
     }
   };
   download.onclick = () => downloadSnapshot('directory');
