@@ -721,7 +721,7 @@ test('the panel-door card follows the layout, lists each circuit once, and keeps
     breakers: [record('Range', ['Top left'], { physicalSlots: [1, 3], amps: 40 }), record('Dryer', ['2', '4']),
       record('A', ['5']), record('B', ['05']), record('Odd label', ['X1', '30'])],
     points: [
-      ...Array.from({ length: 8 }, (_, index) => load('Lamp ' + index, 'Dryer', index ? 'verified' : 'inferred')),
+      ...Array.from({ length: 8 }, (_, index) => load('Lamp ' + index, 'Dryer', index % 7 ? 'verified' : 'inferred')),
       load('Oven', 'Range', 'verified', { roomId: 'utility' }), load('Bell', 'Odd label'),
       { ...load('PRIVATE-UNASSIGNED', ''), assignment: null },
     ],
@@ -732,19 +732,20 @@ test('the panel-door card follows the layout, lists each circuit once, and keeps
   assert.equal(card.rows.length, 5);
   const [first, second, third, , last] = card.rows;
   assert.deepEqual(first.odd, { kind: 'circuit', slots: [1, 3], suggested: false, enteredLabels: ['Top left'],
-    circuit: { label: 'Range', amps: 40, listedAt: null, moreDevices: 0,
+    circuit: { label: 'Range', amps: 40, listedAt: null, moreDevices: 0, moreInferred: 0,
       areas: [{ area: 'Utility room', devices: [{ name: 'Oven', inferred: false }] }] } });
   assert.equal(second.odd, null, 'The linked pair covers its lower slot.');
   assert.equal(first.even.suggested, true);
   assert.deepEqual(first.even.circuit.areas[0].devices.map(device => device.inferred), [true, false, false, false, false, false]);
-  assert.equal(first.even.circuit.moreDevices, 2);
-  assert.deepEqual(second.even.circuit, { label: 'Dryer', amps: null, listedAt: 2, areas: [], moreDevices: 0 });
+  assert.deepEqual([first.even.circuit.moreDevices, first.even.circuit.moreInferred], [2, 1],
+    'Only inferred links among the omitted devices are counted.');
+  assert.deepEqual(second.even.circuit, { label: 'Dryer', amps: null, listedAt: 2, areas: [], moreDevices: 0, moreInferred: 0 });
   assert.deepEqual([third.odd, third.even], [{ kind: 'conflict', slots: [5] }, { kind: 'empty', slots: [6] }]);
   assert.deepEqual([last.odd, last.even], [{ kind: 'blank', slots: [9] }, { kind: 'none' }]);
   assert.deepEqual(card.others.map(({ enteredLabels, circuit }) => [enteredLabels, circuit.label]),
     [[['5'], 'A'], [['05'], 'B'], [['30', 'X1'], 'Odd label']]);
   assert.equal(card.others[2].circuit.areas[0].devices[0].name, 'Bell');
-  assert.deepEqual([card.unassigned, card.inferred], [1, 1]);
+  assert.deepEqual([card.unassigned, card.inferred], [1, 2]);
   assert.doesNotMatch(JSON.stringify(card), /PRIVATE|breakerId|roomId|evidence/);
   assert.deepEqual(panelCardProjection(emptyDirectory()), {
     panel: 'Main panel', location: null, slotCount: null, rows: [], others: [], unassigned: 0, inferred: 0,

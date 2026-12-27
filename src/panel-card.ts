@@ -15,6 +15,8 @@ export type CardCircuit = {
   listedAt: number | null;
   areas: CardArea[];
   moreDevices: number;
+  /** How many of moreDevices have inferred links. */
+  moreInferred: number;
 };
 export type CardSlot =
   | { kind: 'circuit'; slots: number[]; suggested: boolean; enteredLabels: string[] | null; circuit: CardCircuit }
@@ -55,11 +57,13 @@ export function panelCardProjection(directory: Directory): PanelCard {
   const circuit = (breaker: Breaker, slot: number | null): CardCircuit => {
     const base = { label: breaker.name, amps: breaker.amps };
     const listedAt = listed.get(breaker.id);
-    if (listedAt !== undefined) return { ...base, listedAt, areas: [], moreDevices: 0 };
+    if (listedAt !== undefined) return { ...base, listedAt, areas: [], moreDevices: 0, moreInferred: 0 };
     if (slot !== null) listed.set(breaker.id, slot);
     const devices = byBreaker.get(breaker.id) ?? [];
     const shown = devices.slice(0, maxCardDevices);
-    return { ...base, listedAt: null, areas: areasOf(shown, showFloor), moreDevices: devices.length - shown.length };
+    const omitted = devices.slice(maxCardDevices);
+    return { ...base, listedAt: null, areas: areasOf(shown, showFloor), moreDevices: omitted.length,
+      moreInferred: omitted.filter(device => device.confidence === 'Inferred').length };
   };
   const cardSlot = (slot: PanelSlot | null): CardSlot | null => {
     if (!slot) return { kind: 'none' };
