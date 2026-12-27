@@ -427,6 +427,8 @@ function viewRoomDevices(roomId: string, floorId: string) {
   filterFloor.value = floorId;
   populateFilterRooms();
   filterRoom.value = roomId;
+  // Choosing a different floor to view is a newer cue than where the last device went.
+  if (filterFloor.value && filterFloor.value !== lastLocation?.floorId) lastLocation = null;
   filterOptions.open = true;
   renderFilteredViews();
   filterRoom.focus();

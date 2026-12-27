@@ -172,6 +172,7 @@ article summary { min-height: 44px; padding-block: .6rem; font-size: .92rem; fon
 .location-group li > p { margin: 0; font-size: .92rem; }
 .room-circuits { display: grid; gap: .1rem; }
 .badge-panel-room { color: #0b5275; background: #e7f3fa; }
+.badge-panel-room::before { content: none; }
 .room-lookup { margin-block: .15rem; }
 .filters {
   margin: 1.1rem 1.25rem .5rem;

@@ -2416,6 +2416,10 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         const kitchen = page.locator('#record-r-kitchen');
         await kitchen.getByText('Kitchen', { exact: true }).waitFor();
         await kitchen.getByText('Main panel', { exact: true }).waitFor();
+        assert.equal(
+          await kitchen.locator('.badge-panel-room').evaluate(badge => getComputedStyle(badge, '::before').content),
+          'none',
+        );
         await kitchen.getByText('2 devices · 1 circuit · 1 unassigned', { exact: true }).waitFor();
         await kitchen.getByRole('button', { name: 'View circuit: 2 · Lights for Kitchen on Ground floor', exact: true }).waitFor();
         assert.equal(await page.locator('#record-r-closet-a').getByText('Main panel', { exact: true }).count(), 0);
@@ -2449,6 +2453,25 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('View map: Loft on Upstairs', page).click();
         assert.equal(await page.evaluate(() => document.activeElement.id), 'plan-floor');
         assert.equal(await combobox('View floor plan', page).inputValue(), 'upper');
+
+        // View devices must follow the same last-used floor/room cue as a manual floor filter.
+        const floorField = combobox('Floor', page);
+        const roomField = combobox('Room (optional)', page);
+        const chosen = field => field.evaluate(select => select.selectedOptions[0].text);
+        await button('Clear filters', page).click();
+        await button('Add device', page).click();
+        await page.getByLabel('Name', { exact: true }).fill('Sink outlet');
+        await floorField.selectOption({ label: 'Ground floor' });
+        await roomField.selectOption({ label: 'Kitchen · Ground floor' });
+        await submit(page);
+        await button('View devices: Closet (room 1) on Ground floor', page).click();
+        await button('Add device', page).click();
+        assert.deepEqual([await chosen(floorField), await chosen(roomField)], ['Ground floor', 'Kitchen · Ground floor']);
+        await button('Cancel', page).click();
+        await button('View devices: Loft on Upstairs', page).click();
+        await button('Add device', page).click();
+        assert.deepEqual([await chosen(floorField), await chosen(roomField)], ['Upstairs', 'No room']);
+        await button('Cancel', page).click();
 
         const stored = await page.evaluate(() => new Promise((resolve, reject) => {
           const open = indexedDB.open('breaker-guru');
