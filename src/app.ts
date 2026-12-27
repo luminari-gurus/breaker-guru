@@ -11,10 +11,10 @@ import { setupPins } from './pins-ui.js';
 import { setupSketchEditor } from './sketch-edit-ui.js';
 import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
-import { applyEdit, canBeControlled, deviceKinds, removeFloorPlan, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
+import { canBeControlled, deviceKinds, removeFloorPlan, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
 import { breakerName, byBreakerPosition, byName, confidenceOf, query, type Filters, type Sort } from './query.js';
 import { onRevision, staleTracker } from './revision-notice.js';
-import { load, save, StaleEdit } from './storage.js';
+import { InvalidEdit, load, save, saveEdit, StaleEdit } from './storage.js';
 import {
   bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewDeleteBreaker,
   previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan,
@@ -956,34 +956,28 @@ form.onsubmit = async event => {
   const { type, id } = editing;
   const addAnother = event.submitter === submitAnother;
   const name = nameInput.value;
-  let next: Directory;
-  try {
-    let command: Edit;
-    switch (type) {
-      case 'floor': command = { type, id, name }; break;
-      case 'room': command = { type, id, name, floorId: floor.value }; break;
-      case 'breaker': command = {
-        type, id, name, positions: positions.value.split('\n').map(value => value.trim()).filter(Boolean),
-        amps: amps.value ? amps.valueAsNumber : null, poles: poles.value ? poles.valueAsNumber : null,
-        panelLabel: panelLabel.value,
-      }; break;
-      case 'point': command = { type, id, name, floorId: floor.value, roomId: room.value || null,
-        kind: kind.value as DeviceKind, breakerId: assignment.value || null,
-        confidence: confidence.value as Confidence, evidence: evidence.value }; break;
-    }
-    next = applyEdit(directory, command);
-  } catch (reason) {
-    error.textContent = reason instanceof Error ? reason.message : 'Check your entries.';
-    return;
+  let command: Edit;
+  switch (type) {
+    case 'floor': command = { type, id, name }; break;
+    case 'room': command = { type, id, name, floorId: floor.value }; break;
+    case 'breaker': command = {
+      type, id, name, positions: positions.value.split('\n').map(value => value.trim()).filter(Boolean),
+      amps: amps.value ? amps.valueAsNumber : null, poles: poles.value ? poles.valueAsNumber : null,
+      panelLabel: panelLabel.value,
+    }; break;
+    case 'point': command = { type, id, name, floorId: floor.value, roomId: room.value || null,
+      kind: kind.value as DeviceKind, breakerId: assignment.value || null,
+      confidence: confidence.value as Confidence, evidence: evidence.value }; break;
   }
   busy(true);
   error.textContent = editorStatus.textContent = '';
   status.textContent = '';
   try {
-    directory = await save(directory, next);
+    directory = await saveEdit(directory, command);
   } catch (reason) {
     error.textContent = reason instanceof StaleEdit
       ? 'Not saved. The directory changed in another tab. Reload before editing again.'
+      : reason instanceof InvalidEdit ? reason.message
       : 'Not saved. Check browser storage and available space, then try again.';
     return;
   } finally {

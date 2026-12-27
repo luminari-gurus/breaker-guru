@@ -205,11 +205,14 @@ export function applyEdit(directory: Directory, edit: Edit): Directory {
     case 'room': {
       const existing = directory.rooms.find(room => room.id === edit.id);
       if (existing && existing.floorId !== edit.floorId) throw new Error('A room cannot change floors.');
-      next.rooms = replace(directory.rooms, edit.id, { id, name, floorId: edit.floorId });
+      next.rooms = replace(directory.rooms, edit.id, { ...existing, id, name, floorId: edit.floorId });
       break;
     }
     case 'breaker': {
       const existing = directory.breakers.find(breaker => breaker.id === edit.id);
+      if (existing && !indexedArrayOnly(existing.positions)) {
+        throw new Error('This version cannot safely edit these breaker positions. Open a version that supports them.');
+      }
       next.breakers = replace(directory.breakers, edit.id, {
         ...existing, id, name, panelId: mainPanel.id, positions: edit.positions.map(position => position.trim()),
         amps: edit.amps, poles: edit.poles, panelLabel: edit.panelLabel.trim() || null,
@@ -222,10 +225,17 @@ export function applyEdit(directory: Directory, edit: Edit): Directory {
       if (previous?.switchDetails && edit.kind !== 'Switch') {
         throw new Error('Clear its switch role, style, and controlled devices before changing its device type.');
       }
+      if (previous?.assignment && !exactKeys(previous.assignment, ['breakerId', 'confidence', 'evidence'])) {
+        throw new Error('This version cannot safely edit this device assignment. Open a version that supports it.');
+      }
+      const { placement, ...fields } = previous ?? {};
+      if (placement && previous?.floorId !== edit.floorId && !exactKeys(placement, ['x', 'y'])) {
+        throw new Error('This version cannot safely remove this pin. Open a version that supports it.');
+      }
       next.points = replace(directory.points, edit.id, {
+        ...fields,
         id, name, floorId: edit.floorId, roomId: edit.roomId, kind: edit.kind,
-        ...(previous?.floorId === edit.floorId && previous.placement ? { placement: previous.placement } : {}),
-        ...(previous?.switchDetails ? { switchDetails: previous.switchDetails } : {}),
+        ...(previous?.floorId === edit.floorId && placement ? { placement } : {}),
         assignment: edit.breakerId === null ? null : {
           breakerId: edit.breakerId,
           confidence: unchanged ? edit.confidence : 'inferred',
@@ -346,6 +356,10 @@ export function clearPlacement(directory: Directory, id: string): Directory {
 }
 
 function replace<T extends { id: string }>(rows: T[], id: string | undefined, record: T): T[] {
+  // Both spread and map discard named array properties preserved by IndexedDB.
+  if (!indexedArrayOnly(rows)) {
+    throw new Error('This version cannot safely edit this list. Open a version that supports it.');
+  }
   if (id === undefined) return [...rows, record];
   if (!rows.some(row => row.id === id)) throw new Error('Record not found.');
   return rows.map(row => row.id === id ? record : row);

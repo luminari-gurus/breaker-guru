@@ -64,6 +64,50 @@ test('floor and room references remain valid and IDs survive edits', () => {
   assert.notEqual(device.revision, edited.revision);
 });
 
+test('ordinary edits retain unknown record fields and refuse annotated lists on add or edit', () => {
+  const room = { type: 'room', floorId: 'ground', name: 'Loft' };
+  const directory = [room, breaker, point].reduce(applyEdit, emptyDirectory());
+  for (const [rows, edit] of [
+    ['floors', { type: 'floor' }], ['rooms', room], ['breakers', breaker], ['points', point],
+  ]) {
+    const data = structuredClone(directory);
+    const record = data[rows][0];
+    record.future = { label: 'Blue' };
+    const rename = { ...edit, id: record.id, name: 'Renamed' };
+    const edited = applyEdit(data, rename);
+    assert.equal(edited[rows][0].name, 'Renamed');
+    assert.deepEqual(edited[rows][0].future, record.future);
+    assert.equal(hasUnsupportedWorkspaceData(edited), true);
+
+    data[rows].futureIndex = { keep: true };
+    const before = structuredClone(data);
+    assert.throws(() => applyEdit(data, rename), /cannot safely edit this list/);
+    assert.throws(() => applyEdit(data, { ...edit, name: 'Additional' }), /cannot safely edit this list/);
+    assert.deepEqual(data, before);
+  }
+});
+
+test('ordinary edits refuse lossy position, assignment and pin replacements', () => {
+  const data = applyEdit(emptyDirectory(), breaker);
+  const breakerId = data.breakers[0].id;
+  data.breakers[0].positions.futureLayout = { keep: true };
+  assert.throws(() => applyEdit(data, { ...breaker, id: breakerId }), /cannot safely edit these breaker positions/);
+
+  const upstairs = applyEdit(data, { type: 'floor', name: 'Loft' });
+  const placed = applyEdit(setBlankSketch(upstairs, 'ground', true), { ...point, breakerId });
+  const device = placed.points[0];
+  device.placement = { x: 0.2, y: 0.6, futureCalibration: true };
+  const rename = { ...point, id: device.id, breakerId, name: 'East wall' };
+  assert.deepEqual(applyEdit(placed, rename).points[0].placement, device.placement);
+  assert.throws(() => applyEdit(placed, { ...rename, floorId: upstairs.floors[1].id }), /cannot safely remove this pin/);
+
+  device.assignment.futureSource = 'Fixture';
+  const before = structuredClone(placed);
+  assert.throws(() => applyEdit(placed, rename), /cannot safely edit this device assignment/);
+  assert.throws(() => applyEdit(placed, { ...rename, breakerId: null }), /cannot safely edit this device assignment/);
+  assert.deepEqual(placed, before);
+});
+
 test('multiple positions, optional ratings and poles, and case-insensitive uniqueness', () => {
   const directory = applyEdit(emptyDirectory(), breaker);
   assert.deepEqual(directory.breakers[0].positions, ['2', '4']);

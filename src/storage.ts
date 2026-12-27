@@ -1,4 +1,4 @@
-import { emptyDirectory, migrateLegacy, validate, type Directory } from './model.js';
+import { applyEdit, type Edit, emptyDirectory, migrateLegacy, validate, type Directory } from './model.js';
 import { applyPanelSettings } from './panel-config.js';
 import { type PanelSettings } from './panel-positions.js';
 import { announceRevision } from './revision-notice.js';
@@ -12,6 +12,14 @@ const key = 'sample';
 const resetKey = 'workspace-reset-revision';
 
 export class StaleEdit extends Error {}
+export class InvalidEdit extends Error {}
+
+function editInventory(current: Directory, edit: Edit): Directory {
+  try { return applyEdit(current, edit); }
+  catch (error) {
+    throw new InvalidEdit(error instanceof Error ? error.message : 'Check your entries.');
+  }
+}
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -53,6 +61,7 @@ function open(): Promise<IDBDatabase> {
 // revisions inside the write transaction so stale tabs cannot erase newer edits.
 type Write = { expected: string | null } &
   ({ kind: 'save'; next: Directory } | { kind: 'restore'; backup: PortableBackup } | { kind: 'delete' } |
+    { kind: 'edit'; edit: Edit } |
     { kind: 'edit-sketch-room'; floorId: string; edit: SketchRoomEdit } |
     { kind: 'configure-panel'; settings: PanelSettings });
 
@@ -100,6 +109,7 @@ async function transact(write?: Write): Promise<Directory> {
               return;
             }
             const next = write.kind === 'save' ? write.next
+              : write.kind === 'edit' ? editInventory(current, write.edit)
               : write.kind === 'edit-sketch-room' ? editSketchRoom(current, write.floorId, write.edit)
               : write.kind === 'configure-panel' ? applyPanelSettings(current, write.settings)
               : write.backup.kind === 'directory' ? replacementFromBackup(current, write.backup.backup)
@@ -126,6 +136,9 @@ export const restore = (previous: Directory, backup: PortableBackup) =>
 
 export const clearWorkspace = (previous: Directory) =>
   transact({ expected: previous.revision, kind: 'delete' });
+
+export const saveEdit = (previous: Directory, edit: Edit) =>
+  transact({ expected: previous.revision, kind: 'edit', edit });
 
 export const saveSketchRoom = (previous: Directory, floorId: string, edit: SketchRoomEdit) =>
   transact({ expected: previous.revision, kind: 'edit-sketch-room', floorId, edit });
