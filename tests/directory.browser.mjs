@@ -1452,7 +1452,10 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         // Unknown nested array metadata in IndexedDB blocks lossy restore and erase.
         const guardPage = await sourceContext.newPage();
         await guardPage.goto(url);
-        await guardPage.evaluate(() => new Promise((resolve, reject) => {
+        await button('Edit breaker: 2, 4 · Study', guardPage).click();
+        await guardPage.locator('#name').fill('Draft label');
+        // The persisted data can gain metadata even while the draft is open.
+        const revision = await guardPage.evaluate(() => new Promise((resolve, reject) => {
           const open = indexedDB.open('breaker-guru');
           open.onsuccess = () => {
             const db = open.result;
@@ -1461,14 +1464,41 @@ test('local directory browser flows pass in parallel with zero unexpected networ
             const read = store.get('sample');
             read.onsuccess = () => {
               read.result.breakers[0].positions.futureLayout = { keep: true };
+              read.result.rooms[0].futureRoom = 'blue';
+              read.result.points[0].futureDevice = 'green';
+              read.result.points[2].switchDetails.futureMode = 'blue';
               store.put(read.result, 'sample');
             };
-            tx.oncomplete = () => { db.close(); resolve(); };
+            tx.oncomplete = () => { db.close(); resolve(read.result.revision); };
             tx.onabort = () => reject(tx.error);
           };
           open.onerror = () => reject(open.error);
         }));
+        await button('Save', guardPage).click();
+        await guardPage.locator('#error').getByText(/cannot safely edit.*Open a version/).waitFor();
+        assert.equal(await guardPage.locator('#name').inputValue(), 'Draft label');
+        const stored = () => guardPage.evaluate(async () => (await import('/storage.js')).load());
+        assert.equal((await stored()).revision, revision);
         await guardPage.reload();
+        await button('Edit breaker: 2, 4 · Study', guardPage).waitFor();
+        await button('View details: Entry switch', guardPage).click();
+        await button('Manage switch controls', guardPage).click();
+        await button('Save switch controls', guardPage).click();
+        await guardPage.locator('#switch-error').getByText(/Not saved.*cannot safely edit.*Open a version/).waitFor();
+        const refused = await stored();
+        assert.equal(refused.revision, revision);
+        assert.equal(refused.points[2].switchDetails.futureMode, 'blue');
+        await button('Cancel', guardPage).click();
+        for (const [label, name] of [['room: Workshop on Sketch floor', 'Studio'], ['device: West wall', 'West lamp']]) {
+          await button('Edit ' + label, guardPage).click();
+          await guardPage.locator('#name').fill(name);
+          await submit(guardPage);
+        }
+        const edited = await stored();
+        assert.equal(edited.rooms[0].name, 'Studio');
+        assert.equal(edited.rooms[0].futureRoom, 'blue');
+        assert.equal(edited.points[0].name, 'West lamp');
+        assert.equal(edited.points[0].futureDevice, 'green');
         await guardPage.getByText(/This workspace contains data this version does not understand/).waitFor();
         assert.equal(await button('Download full workspace backup', guardPage).isDisabled(), true);
         // Full backup restore must be refused even though the incoming archive is valid.

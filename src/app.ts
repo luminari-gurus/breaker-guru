@@ -14,7 +14,7 @@ import { setupBackup } from './backup-ui.js';
 import { applyEdit, canBeControlled, deviceKinds, removeFloorPlan, type Breaker, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
 import { breakerName, byBreakerPosition, byName, confidenceOf, query, type Filters, type Sort } from './query.js';
 import { onRevision, staleTracker } from './revision-notice.js';
-import { load, save, StaleEdit } from './storage.js';
+import { InvalidEdit, load, saveEdit, StaleEdit } from './storage.js';
 import {
   bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewClearedEvidence,
   previewDeleteBreaker, previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan,
@@ -823,33 +823,29 @@ operationForm.onsubmit = async event => {
   const removedPlanPoints = command.type === 'remove-plan'
     ? new Set(directory.points.filter(point => point.floorId === command.floorId && point.placement).map(point => point.id))
     : null;
-  let proposed: Directory;
-  try {
-    proposed = command.type === 'bulk'
-      ? bulkAssign(directory, command.ids, destination.value)
+  const breakerId = destination.value;
+  const applyOperation = (current: Directory) => command.type === 'bulk'
+      ? bulkAssign(current, command.ids, breakerId)
       : command.type === 'delete-switch'
-        ? deleteSwitch(directory, command.id)
+        ? deleteSwitch(current, command.id)
         : command.type === 'delete-device'
-          ? deleteDevice(directory, command.id)
+          ? deleteDevice(current, command.id)
           : command.type === 'delete-room'
-            ? deleteRoom(directory, command.roomId)
+            ? deleteRoom(current, command.roomId)
             : command.type === 'delete-floor'
-              ? deleteFloor(directory, command.floorId)
+              ? deleteFloor(current, command.floorId)
               : command.type === 'remove-plan'
-                ? removeFloorPlan(directory, command.floorId)
-                : deleteBreaker(directory, command.breakerId);
-  } catch (reason) {
-    operationError.textContent = 'Not saved. ' + (reason instanceof Error ? reason.message : 'No changes were applied.');
-    return;
-  }
+                ? removeFloorPlan(current, command.floorId)
+                : deleteBreaker(current, command.breakerId);
   try {
     operating = stop.disabled = confirm.disabled = destination.disabled = true;
     operationError.textContent = '';
     status.textContent = '';
-    directory = await save(directory, proposed);
+    directory = await saveEdit(directory, applyOperation);
   } catch (reason) {
     operationError.textContent = reason instanceof StaleEdit
       ? 'Not saved. The directory changed in another tab. Cancel and reload before trying again.'
+      : reason instanceof InvalidEdit ? 'Not saved. ' + reason.message
       : 'Not saved. No changes were applied. Check browser storage and try again.';
     operationStale = reason instanceof StaleEdit;
     confirm.disabled = operationStale;
@@ -971,34 +967,28 @@ form.onsubmit = async event => {
   const { type, id } = editing;
   const addAnother = event.submitter === submitAnother;
   const name = nameInput.value;
-  let next: Directory;
-  try {
-    let command: Edit;
-    switch (type) {
-      case 'floor': command = { type, id, name }; break;
-      case 'room': command = { type, id, name, floorId: floor.value }; break;
-      case 'breaker': command = {
-        type, id, name, positions: positions.value.split('\n').map(value => value.trim()).filter(Boolean),
-        amps: amps.value ? amps.valueAsNumber : null, poles: poles.value ? poles.valueAsNumber : null,
-        panelLabel: panelLabel.value,
-      }; break;
-      case 'point': command = { type, id, name, floorId: floor.value, roomId: room.value || null,
-        kind: kind.value as DeviceKind, breakerId: assignment.value || null,
-        confidence: confidence.value as Confidence, evidence: evidence.value }; break;
-    }
-    next = applyEdit(directory, command);
-  } catch (reason) {
-    error.textContent = reason instanceof Error ? reason.message : 'Check your entries.';
-    return;
+  let command: Edit;
+  switch (type) {
+    case 'floor': command = { type, id, name }; break;
+    case 'room': command = { type, id, name, floorId: floor.value }; break;
+    case 'breaker': command = {
+      type, id, name, positions: positions.value.split('\n').map(value => value.trim()).filter(Boolean),
+      amps: amps.value ? amps.valueAsNumber : null, poles: poles.value ? poles.valueAsNumber : null,
+      panelLabel: panelLabel.value,
+    }; break;
+    case 'point': command = { type, id, name, floorId: floor.value, roomId: room.value || null,
+      kind: kind.value as DeviceKind, breakerId: assignment.value || null,
+      confidence: confidence.value as Confidence, evidence: evidence.value }; break;
   }
   busy(true);
   error.textContent = editorStatus.textContent = '';
   status.textContent = '';
   try {
-    directory = await save(directory, next);
+    directory = await saveEdit(directory, current => applyEdit(current, command));
   } catch (reason) {
     error.textContent = reason instanceof StaleEdit
       ? 'Not saved. The directory changed in another tab. Reload before editing again.'
+      : reason instanceof InvalidEdit ? reason.message
       : 'Not saved. Check browser storage and available space, then try again.';
     return;
   } finally {

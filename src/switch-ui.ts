@@ -1,6 +1,6 @@
 import { controlStyles, wiringRoles, type Directory, type SwitchDetails } from './model.js';
 import { textMatcher } from './query.js';
-import { save, StaleEdit } from './storage.js';
+import { InvalidEdit, saveEdit, StaleEdit } from './storage.js';
 import { setSwitchControls, targetGroups } from './switches.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) =>
@@ -64,11 +64,12 @@ export function setupSwitchEditor(current: () => Directory, committed: (next: Di
     error.textContent = '';
     let next: Directory;
     try {
-      next = await save(before, setSwitchControls(before, id, details));
+      next = await saveEdit(before, current => setSwitchControls(current, id, details));
     } catch (reason) {
       const stale = reason instanceof StaleEdit;
       error.textContent = stale
         ? 'Not saved. The directory changed in another tab. Close this editor and reload before editing again.'
+        : reason instanceof InvalidEdit ? 'Not saved. ' + reason.message
         : 'Not saved. The recorded controls are unchanged. Check browser storage and try again.';
       submit.disabled = stale;
       return;

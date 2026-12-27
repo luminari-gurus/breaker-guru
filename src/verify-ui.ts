@@ -1,7 +1,7 @@
 import { breakerName } from './query.js';
 import type { Directory } from './model.js';
 import { previewVerify, verifyAssignment } from './operations.js';
-import { save, StaleEdit } from './storage.js';
+import { InvalidEdit, saveEdit, StaleEdit } from './storage.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -26,13 +26,15 @@ export function setupVerify(current: () => Directory, committed: (next: Director
     busy = fields.disabled = cancel.disabled = submit.disabled = true;
     error.textContent = '';
     let next: Directory;
+    const note = evidence.value;
     let stale = false;
     try {
-      next = await save(before, verifyAssignment(before, id, evidence.value));
+      next = await saveEdit(before, current => verifyAssignment(current, id, note));
     } catch (reason) {
       stale = reason instanceof StaleEdit;
       error.textContent = stale
         ? 'Not saved. The directory changed in another tab. Cancel and reload before trying again.'
+        : reason instanceof InvalidEdit ? 'Not saved. ' + reason.message
         : 'Not saved. The link is still inferred. Check browser storage and try again.';
       return;
     } finally {

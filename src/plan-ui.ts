@@ -3,7 +3,7 @@ import { type FloorPlan } from './plan-format.js';
 import { normalizePlan } from './plan-image.js';
 import { rectangleStyle, sketchRoomChoices } from './room-sketch.js';
 import { byName } from './query.js';
-import { save, StaleEdit } from './storage.js';
+import { InvalidEdit, saveEdit, StaleEdit } from './storage.js';
 import {
   projectWorkspaceBackup, UnsupportedWorkspaceData, workspaceBackupCapacityWarning,
 } from './workspace-backup.js';
@@ -157,10 +157,14 @@ export function setupFloorPlans(
       if (generation !== previewGeneration || !pending || !preview.open) capacityWarning.textContent = '';
     } catch (reason) {
       if (generation !== previewGeneration || !pending || !preview.open) return;
-      if (!(reason instanceof UnsupportedWorkspaceData)) {
-        error.textContent = 'Could not check full-backup capacity. Cancel and choose the image again.';
+      if (reason instanceof UnsupportedWorkspaceData) return;
+      if (reason instanceof Error && /cannot safely/.test(reason.message)) {
+        error.textContent = reason.message;
         stale = true;
+        return;
       }
+      error.textContent = 'Could not check full-backup capacity. Cancel and choose the image again.';
+      stale = true;
     } finally {
       if (generation === previewGeneration) {
         checkingCapacity = false;
@@ -196,10 +200,11 @@ export function setupFloorPlans(
     sketchSaving = sketchAction.disabled = choose.disabled = removePlan.disabled = true;
     status.textContent = '';
     try {
-      next = await save(before, setBlankSketch(before, floor.id, create));
+      next = await saveEdit(before, current => setBlankSketch(current, floor.id, create));
     } catch (reason) {
       status.textContent = 'Not saved. ' + (reason instanceof StaleEdit
         ? 'The directory changed in another tab. Reload before editing again.'
+        : reason instanceof InvalidEdit ? reason.message
         : 'The selected floor is unchanged. Check browser storage or choose a different floor.');
       return;
     } finally {
@@ -287,12 +292,12 @@ export function setupFloorPlans(
     error.textContent = '';
     let next: Directory;
     try {
-      const proposed = setFloorPlan(before, floorId, plan, selectedPolicy);
-      next = await save(before, proposed);
+      next = await saveEdit(before, current => setFloorPlan(current, floorId, plan, selectedPolicy));
     } catch (reason) {
       stale = reason instanceof StaleEdit;
       error.textContent = stale
         ? 'Not saved. The directory changed in another tab. Cancel, reload, and choose the image again.'
+        : reason instanceof InvalidEdit ? 'Not saved. ' + reason.message
         : 'Not saved. The current floor plan and directory are unchanged. Check available storage and try again.';
       return;
     } finally {
