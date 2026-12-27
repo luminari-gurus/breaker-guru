@@ -58,6 +58,7 @@ export function setupFloorPlans(
   let stale = false;
   let checkingCapacity = false;
   let previewGeneration = 0;
+  let readGeneration = 0;
   let pending: { before: Directory; floorId: string; plan: FloorPlan } | null = null;
 
   function displaySketch(floor: Floor | undefined) {
@@ -147,17 +148,15 @@ export function setupFloorPlans(
     const generation = ++previewGeneration;
     const { before, floorId, plan } = pending;
     checkingCapacity = true;
-    capacityWarning.hidden = true;
     capacityWarning.textContent = '';
     refreshConfirm();
     try {
       const projection = await projectWorkspaceBackup(proposedPlanDirectory(before, floorId, plan, choice()));
-      if (generation !== previewGeneration || !pending) return;
-      const warning = workspaceBackupCapacityWarning(projection);
-      capacityWarning.hidden = !warning;
-      capacityWarning.textContent = warning ?? '';
+      if (generation !== previewGeneration || !pending || !preview.open) return;
+      capacityWarning.textContent = workspaceBackupCapacityWarning(projection) ?? '';
+      if (generation !== previewGeneration || !pending || !preview.open) capacityWarning.textContent = '';
     } catch (reason) {
-      if (generation !== previewGeneration || !pending) return;
+      if (generation !== previewGeneration || !pending || !preview.open) return;
       if (!(reason instanceof UnsupportedWorkspaceData)) {
         error.textContent = 'Could not check full-backup capacity. Cancel and choose the image again.';
         stale = true;
@@ -218,6 +217,7 @@ export function setupFloorPlans(
     const before = current();
     const floor = before.floors.find(item => item.id === floors.value);
     if (!floor || floor.sketch) return;
+    const readId = ++readGeneration;
     reading = choose.disabled = removePlan.disabled = sketchAction.disabled = true;
     status.textContent = 'Processing the floor-plan image locally…';
     try {
@@ -247,13 +247,20 @@ export function setupFloorPlans(
       preview.showModal();
       get('plan-preview-title').focus({ preventScroll: true });
       preview.scrollTop = 0;
+      // Image processing is finished once the preview is open. Clear reading
+      // before the capacity projection so Cancel/Escape can restore controls
+      // immediately, even if that projection is still running.
+      reading = false;
+      refreshFloor();
       await refreshCapacityWarning();
     } catch (reason) {
       status.textContent = 'Not saved. ' + (reason instanceof Error ? reason.message : 'Could not read this image.');
       if (!preview.open) { setOldImage(null); setNewImage(null); pending = null; }
     } finally {
-      reading = false;
-      refreshFloor();
+      if (readId === readGeneration) {
+        reading = false;
+        refreshFloor();
+      }
     }
   };
 
@@ -264,7 +271,7 @@ export function setupFloorPlans(
     previewGeneration += 1;
     pending = null;
     checkingCapacity = false;
-    capacityWarning.hidden = true;
+    reading = false;
     capacityWarning.textContent = '';
     setOldImage(null);
     setNewImage(null);

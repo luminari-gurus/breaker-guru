@@ -754,6 +754,45 @@ test('projected full-backup capacity matches export limits, including replacemen
   assert.equal(beforeAdd.floors.find(floor => floor.id === 'ground').plan.blob.size, maxStored);
 });
 
+test('full-backup projection treats the exact 32 MiB file limit and keep/clear replacement as export does', async () => {
+  const maxStored = 16 * 1024 * 1024;
+  let exact = applyEdit(emptyDirectory(), { type: 'floor', name: 'Upper floor' });
+  exact = setFloorPlan(exact, 'ground', sizedPlan(maxStored), null);
+  exact = setFloorPlan(exact, exact.floors[1].id, sizedPlan(8388330), null);
+  exact = applyEdit(exact, { type: 'floor', id: 'ground', name: 'Ground floorX' });
+  const exactProjection = await projectWorkspaceBackup(exact);
+  assert.equal(exactProjection.encodedBytes, maxWorkspaceBackupBytes);
+  assert.equal(exactProjection.canExport, true);
+  assert.equal(new TextEncoder().encode(await exportWorkspace(exact)).byteLength, maxWorkspaceBackupBytes);
+
+  const over = applyEdit(exact, { type: 'floor', id: 'ground', name: 'Ground floorXY' });
+  const overProjection = await projectWorkspaceBackup(over);
+  assert.equal(overProjection.encodedBytes, maxWorkspaceBackupBytes + 1);
+  assert.equal(overProjection.canExport, false);
+  await assert.rejects(() => exportWorkspace(over), /32 MiB/);
+
+  const small = { blob: new Blob([pngHeader(96, 60)], { type: 'image/png' }), width: 96, height: 60 };
+  let placed = applyEdit(emptyDirectory(), {
+    type: 'point', kind: 'Outlet', name: 'West wall', floorId: 'ground', roomId: null,
+    breakerId: null, confidence: 'inferred', evidence: '',
+  });
+  placed = applyEdit(placed, { type: 'floor', name: 'Upper floor' });
+  placed = setFloorPlan(placed, 'ground', small, null);
+  placed = setFloorPlan(placed, placed.floors[1].id, sizedPlan(maxStored), null);
+  placed = setPlacement(placed, placed.points[0].id, { x: 0.25, y: 0.5 });
+  const keep = setFloorPlan(placed, 'ground', sizedPlan(8388208), 'keep');
+  const clear = setFloorPlan(placed, 'ground', sizedPlan(8388208), 'clear');
+  const keepProjection = await projectWorkspaceBackup(keep);
+  const clearProjection = await projectWorkspaceBackup(clear);
+  assert.equal(keepProjection.canExport, false);
+  assert.equal(clearProjection.canExport, true);
+  assert.ok(keepProjection.encodedBytes > maxWorkspaceBackupBytes);
+  assert.ok(clearProjection.encodedBytes <= maxWorkspaceBackupBytes);
+  await assert.rejects(() => exportWorkspace(keep), /32 MiB/);
+  await exportWorkspace(clear);
+  assert.equal(placed.floors[0].plan.blob.size, small.blob.size);
+});
+
 test('full workspace restore rejects invalid formats, image bytes, dims and links before replacement', async () => {
   const data = await backupFixture();
   const wire = JSON.parse(await exportWorkspace(data));

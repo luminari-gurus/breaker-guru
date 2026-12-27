@@ -1061,17 +1061,22 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           request.onerror = () => reject(request.error);
         }));
         await page.goto(url);
+        const warning = page.locator('#plan-capacity-warning');
+        assert.equal(await warning.getAttribute('hidden'), null);
+        assert.equal(await warning.getAttribute('role'), 'status');
+        assert.equal(await warning.evaluate(element => element.isConnected && !element.hidden), true);
         await combobox('View floor plan', page).selectOption({ label: 'Attic' });
         await page.locator('#plan-file').setInputFiles({ name: 'fictional-attic.png', mimeType: 'image/png', buffer: png });
         const preview = page.locator('#plan-preview');
         await preview.getByRole('heading', { name: 'Add floor plan: Attic' }).waitFor();
-        const warning = preview.locator('#plan-capacity-warning');
-        await warning.waitFor();
-        assert.match(await warning.innerText(), /unable to download a complete backup/);
+        assert.equal(await warning.getAttribute('hidden'), null);
+        await preview.getByText(/unable to download a complete backup/).waitFor();
         assert.match(await warning.innerText(), /Cancel to leave this floor/);
         assert.match(await warning.innerText(), /directory-only backup is not a complete workspace backup/);
         await preview.getByRole('button', { name: 'Cancel' }).click();
         await preview.waitFor({ state: 'hidden' });
+        await page.waitForFunction(() => document.getElementById('plan-capacity-warning').textContent === '');
+        assert.equal(await warning.getAttribute('hidden'), null);
         await page.getByText('No floor-plan image. You can still use the device directory above.').waitFor();
         const stored = await page.evaluate(() => new Promise((resolve, reject) => {
           const open = indexedDB.open('breaker-guru');
@@ -1087,6 +1092,70 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           open.onerror = () => reject(open.error);
         }));
         assert.deepEqual(stored, [['ground', 16 * 1024 * 1024], ['upper', 8 * 1024 * 1024], ['attic', 0]]);
+
+        await page.goto(url + '/fixture');
+        await page.evaluate(() => new Promise((resolve, reject) => {
+          const bytes = new Uint8Array(12 * 1024 * 1024);
+          bytes.set([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]);
+          const view = new DataView(bytes.buffer);
+          view.setUint32(16, 96);
+          view.setUint32(20, 60);
+          const data = {
+            schemaVersion: 2, revision: 'capacity-race',
+            floors: [
+              { id: 'ground', name: 'Ground floor', plan: { blob: new Blob([bytes], { type: 'image/png' }), width: 96, height: 60 } },
+              { id: 'upper', name: 'Upper floor' },
+            ],
+            rooms: [], breakers: [], points: [],
+          };
+          const wipe = indexedDB.deleteDatabase('breaker-guru');
+          wipe.onerror = () => reject(wipe.error);
+          wipe.onsuccess = () => {
+            const request = indexedDB.open('breaker-guru', 6);
+            request.onupgradeneeded = () => request.result.createObjectStore('workspaces').put(data, 'sample');
+            request.onsuccess = () => { request.result.close(); resolve(); };
+            request.onerror = () => reject(request.error);
+          };
+        }));
+        await page.goto(url);
+        await page.evaluate(() => {
+          const original = Blob.prototype.arrayBuffer;
+          Blob.prototype.arrayBuffer = function () {
+            const blob = this;
+            return original.call(blob).then(buffer => blob.size > 1024 * 1024
+              ? new Promise(resolve => setTimeout(() => resolve(buffer), 2000))
+              : buffer);
+          };
+        });
+        await combobox('View floor plan', page).selectOption({ label: 'Upper floor' });
+        await page.locator('#plan-file').setInputFiles({ name: 'fictional-upper.png', mimeType: 'image/png', buffer: png });
+        await preview.getByRole('heading', { name: 'Add floor plan: Upper floor' }).waitFor();
+        await page.keyboard.press('Escape');
+        await preview.waitFor({ state: 'hidden' });
+        const choose = page.getByRole('button', { name: 'Choose floor-plan image' });
+        await page.waitForFunction(() => {
+          const button = document.getElementById('choose-plan');
+          return button && !button.disabled && document.activeElement === button;
+        }, null, { timeout: 500 });
+        assert.equal(await choose.isDisabled(), false);
+        await page.waitForTimeout(2200);
+        assert.equal(await preview.isHidden(), true);
+        assert.equal(await warning.evaluate(element => element.textContent), '');
+        assert.equal(await choose.isDisabled(), false);
+        const afterEscape = await page.evaluate(() => new Promise((resolve, reject) => {
+          const open = indexedDB.open('breaker-guru');
+          open.onsuccess = () => {
+            const db = open.result;
+            const read = db.transaction('workspaces').objectStore('workspaces').get('sample');
+            read.onsuccess = () => {
+              db.close();
+              resolve(read.result.floors.map(floor => [floor.id, floor.plan?.blob.size ?? 0]));
+            };
+            read.onerror = () => reject(read.error);
+          };
+          open.onerror = () => reject(open.error);
+        }));
+        assert.deepEqual(afterEscape, [['ground', 12 * 1024 * 1024], ['upper', 0]]);
       } finally {
         await context.close();
       }
