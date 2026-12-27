@@ -21,6 +21,7 @@ import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, max
 import { backupFilename, backupFreshness, describeRecency, localDate, parseLastBackup } from '../dist/backup-recency.js';
 import { staleTracker } from '../dist/revision-notice.js';
 import { breakerName, byBreakerPosition, query } from '../dist/query.js';
+import { roomSummaries, roomSummaryText, summarizeRoom } from '../dist/room-summary.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
 import {
   bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewClearedEvidence,
@@ -2033,4 +2034,82 @@ test('panel map pin and disambiguated room settings preserve IDs, clear pin acro
   const moved = applyPanelSettings(resized, { roomId: 'r-closet-a', slotCount: 24 });
   assert.deepEqual(moved.panelSettings, { roomId: 'r-closet-a', slotCount: 24 });
   assert.deepEqual(moved.rooms.map(r => [r.id, r.name]), [['r-closet-b', 'Closet'], ['r-closet-a', 'Closet']]);
+});
+
+test('room summaries count recorded device, circuit and unassigned links only', () => {
+  const directory = {
+    schemaVersion: 2,
+    revision: 'room-summary-r',
+    floors: [
+      { id: 'ground', name: 'Ground floor', sketch: { width: 1000, height: 750, rooms: [
+        { roomId: 'kitchen', x: 80, y: 90, width: 300, height: 220 },
+      ] } },
+      { id: 'upper', name: 'Upstairs' },
+    ],
+    rooms: [
+      { id: 'closet-b', floorId: 'ground', name: 'Closet' },
+      { id: 'kitchen', floorId: 'ground', name: 'Kitchen' },
+      { id: 'closet-a', floorId: 'ground', name: 'Closet' },
+      { id: 'empty', floorId: 'upper', name: 'Loft' },
+    ],
+    breakers: [
+      { id: 'b-outlets', panelId: 'main', positions: ['4'], name: 'Outlets', panelLabel: null, amps: 20, poles: 1 },
+      { id: 'b-lights', panelId: 'main', positions: ['2'], name: 'Lights', panelLabel: null, amps: 15, poles: 1 },
+    ],
+    panelSettings: { roomId: 'kitchen', slotCount: null },
+    points: [
+      { id: 'p-kitchen-light', floorId: 'ground', roomId: 'kitchen', name: 'Island light', kind: 'Light',
+        placement: { x: 0.2, y: 0.3 },
+        assignment: { breakerId: 'b-lights', confidence: 'verified', evidence: 'Fictional check' } },
+      { id: 'p-kitchen-open', floorId: 'ground', roomId: 'kitchen', name: 'Pantry outlet', kind: 'Outlet',
+        assignment: null },
+      { id: 'p-closet-a', floorId: 'ground', roomId: 'closet-a', name: 'Closet light', kind: 'Light',
+        assignment: { breakerId: 'b-lights', confidence: 'inferred', evidence: null } },
+      { id: 'p-closet-b', floorId: 'ground', roomId: 'closet-b', name: 'Closet outlet', kind: 'Outlet',
+        assignment: { breakerId: 'b-outlets', confidence: 'inferred', evidence: null } },
+      { id: 'p-none', floorId: 'ground', roomId: null, name: 'Hall outlet', kind: 'Outlet',
+        assignment: { breakerId: 'b-outlets', confidence: 'inferred', evidence: null } },
+    ],
+  };
+  const snapshot = structuredClone(directory);
+  validate(directory);
+
+  const kitchen = summarizeRoom(directory, 'kitchen');
+  assert.deepEqual(kitchen, {
+    roomId: 'kitchen', floorId: 'ground', deviceCount: 2, unassignedCount: 1,
+    circuits: [{ breakerId: 'b-lights', deviceCount: 1 }], panelRoom: true,
+  });
+  assert.equal(roomSummaryText(kitchen), '2 devices · 1 circuit · 1 unassigned');
+
+  // Duplicate room names stay separate records; sketch rectangles and pins do not add devices.
+  assert.deepEqual(summarizeRoom(directory, 'closet-a'), {
+    roomId: 'closet-a', floorId: 'ground', deviceCount: 1, unassignedCount: 0,
+    circuits: [{ breakerId: 'b-lights', deviceCount: 1 }], panelRoom: false,
+  });
+  assert.deepEqual(summarizeRoom(directory, 'closet-b'), {
+    roomId: 'closet-b', floorId: 'ground', deviceCount: 1, unassignedCount: 0,
+    circuits: [{ breakerId: 'b-outlets', deviceCount: 1 }], panelRoom: false,
+  });
+  assert.deepEqual(summarizeRoom(directory, 'empty'), {
+    roomId: 'empty', floorId: 'upper', deviceCount: 0, unassignedCount: 0, circuits: [], panelRoom: false,
+  });
+  assert.equal(roomSummaryText(summarizeRoom(directory, 'empty')), '0 devices · 0 circuits · 0 unassigned');
+  assert.equal(summarizeRoom(directory, 'missing'), null);
+
+  const summaries = roomSummaries(directory);
+  assert.deepEqual([...summaries.keys()].sort(), ['closet-a', 'closet-b', 'empty', 'kitchen']);
+  assert.equal(summaries.get('kitchen').panelRoom, true);
+  assert.equal([...summaries.values()].filter(item => item.panelRoom).length, 1);
+
+  // Devices with no room stay out of every room summary, even when they share a circuit.
+  assert.equal([...summaries.values()].reduce((sum, item) => sum + item.deviceCount, 0), 4);
+
+  const reversed = {
+    ...directory,
+    rooms: [...directory.rooms].reverse(),
+    points: [...directory.points].reverse(),
+    breakers: [...directory.breakers].reverse(),
+  };
+  assert.deepEqual(summarizeRoom(reversed, 'kitchen'), kitchen);
+  assert.deepEqual(directory, snapshot);
 });

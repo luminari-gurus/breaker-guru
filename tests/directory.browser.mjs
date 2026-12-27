@@ -2217,7 +2217,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           assert.equal(new Set(labels).size, labels.length, 'Unique aria-labels for ' + selector);
           return items;
         };
-        const roomEditButtons = await uniqueAria('#location-list li button:first-child');
+        const roomEditButtons = await uniqueAria('#location-list li button[aria-label^="Edit room"]');
         assert.ok(roomEditButtons.every(item => item.text === 'Edit'));
         const deviceActionButtons = await uniqueAria('#points article button.secondary');
         assert.ok(deviceActionButtons.every(item =>
@@ -2366,6 +2366,133 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(stored.points.find(p => p.id === 'p-g-closet-b').name, 'Ceiling light');
         assert.equal(stored.points.find(p => p.id === 'p-g-none').roomId, null);
         assert.deepEqual(stored.panelSettings, { roomId: 'r-g-closet-a', slotCount: null });
+      } finally {
+        await context.close();
+      }
+    }),
+
+    // 7. Mobile-width room lookup: recorded summaries, device filter, circuit
+    // select, floor map, and main-panel room focus.
+    runPhase('room circuit lookup, map, and panel-room focus', async () => {
+      const context = await observedContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+      try {
+        const page = await context.newPage();
+        await seedSnapshot(page, {
+          schemaVersion: 2,
+          revision: 'room-lookup-r',
+          floors: [
+            { id: 'ground', name: 'Ground floor' },
+            { id: 'upper', name: 'Upstairs' },
+          ],
+          rooms: [
+            { id: 'r-kitchen', floorId: 'ground', name: 'Kitchen' },
+            { id: 'r-closet-b', floorId: 'ground', name: 'Closet' },
+            { id: 'r-closet-a', floorId: 'ground', name: 'Closet' },
+            { id: 'r-loft', floorId: 'upper', name: 'Loft' },
+          ],
+          breakers: [
+            { id: 'b-lights', panelId: 'main', positions: ['2'], name: 'Lights', panelLabel: null, amps: 15, poles: 1 },
+            { id: 'b-outlets', panelId: 'main', positions: ['4'], name: 'Outlets', panelLabel: null, amps: 20, poles: 1 },
+          ],
+          panelSettings: { roomId: 'r-kitchen', slotCount: null },
+          points: [
+            { id: 'p-island', floorId: 'ground', roomId: 'r-kitchen', name: 'Island light', kind: 'Light',
+              placement: { x: 0.3, y: 0.4 },
+              assignment: { breakerId: 'b-lights', confidence: 'verified', evidence: 'Fictional check' } },
+            { id: 'p-pantry', floorId: 'ground', roomId: 'r-kitchen', name: 'Pantry outlet', kind: 'Outlet',
+              assignment: null },
+            { id: 'p-closet-a', floorId: 'ground', roomId: 'r-closet-a', name: 'Closet light', kind: 'Light',
+              assignment: { breakerId: 'b-lights', confidence: 'inferred', evidence: null } },
+            { id: 'p-closet-b', floorId: 'ground', roomId: 'r-closet-b', name: 'Closet outlet', kind: 'Outlet',
+              assignment: { breakerId: 'b-outlets', confidence: 'inferred', evidence: null } },
+            { id: 'p-loft', floorId: 'upper', roomId: 'r-loft', name: 'Loft lamp', kind: 'Light',
+              assignment: { breakerId: 'b-lights', confidence: 'inferred', evidence: null } },
+            { id: 'p-hall', floorId: 'ground', roomId: null, name: 'Hall outlet', kind: 'Outlet',
+              assignment: { breakerId: 'b-outlets', confidence: 'inferred', evidence: null } },
+          ],
+        }, 7, { ground: { bytes: [...png], type: 'image/png', width: 96, height: 60 } });
+        await page.getByText('6 of 6 devices').waitFor();
+
+        const kitchen = page.locator('#record-r-kitchen');
+        await kitchen.getByText('Kitchen', { exact: true }).waitFor();
+        await kitchen.getByText('Main panel', { exact: true }).waitFor();
+        assert.equal(
+          await kitchen.locator('.badge-panel-room').evaluate(badge => getComputedStyle(badge, '::before').content),
+          'none',
+        );
+        await kitchen.getByText('2 devices · 1 circuit · 1 unassigned', { exact: true }).waitFor();
+        await kitchen.getByRole('button', { name: 'View circuit: 2 · Lights for Kitchen on Ground floor', exact: true }).waitFor();
+        assert.equal(await page.locator('#record-r-closet-a').getByText('Main panel', { exact: true }).count(), 0);
+        await page.locator('#record-r-closet-a').getByText('1 device · 1 circuit · 0 unassigned', { exact: true }).waitFor();
+        await page.locator('#record-r-closet-b').getByText('1 device · 1 circuit · 0 unassigned', { exact: true }).waitFor();
+        await page.locator('#record-r-loft').getByText('1 device · 1 circuit · 0 unassigned', { exact: true }).waitFor();
+
+        await button('View devices: Kitchen on Ground floor', page).click();
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'filter-room');
+        assert.equal(await combobox('Filter by floor', page).inputValue(), 'ground');
+        assert.equal(await combobox('Filter by room', page).inputValue(), 'r-kitchen');
+        await page.getByText('2 of 6 devices').waitFor();
+        await page.getByRole('heading', { name: 'Island light', exact: true }).waitFor();
+        await page.getByRole('heading', { name: 'Pantry outlet', exact: true }).waitFor();
+        assert.equal(await page.getByRole('heading', { name: 'Hall outlet', exact: true }).count(), 0);
+
+        await kitchen.getByRole('button', { name: 'View circuit: 2 · Lights for Kitchen on Ground floor', exact: true }).click();
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'record-b-lights');
+        await page.locator('#record-b-lights').getByText('Selected circuit', { exact: true }).waitFor();
+
+        await button('View map: Kitchen on Ground floor', page).click();
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'map-viewport');
+        assert.equal(await combobox('View floor plan', page).inputValue(), 'ground');
+        await page.getByRole('img', { name: 'Floor plan for Ground floor' }).waitFor();
+        await page.getByText('Selected circuit: 2 · Lights · 3 linked devices').waitFor();
+
+        await button('View assigned room', page).click();
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'record-r-kitchen');
+        await kitchen.getByText('Main panel', { exact: true }).waitFor();
+
+        await button('View map: Loft on Upstairs', page).click();
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'plan-floor');
+        assert.equal(await combobox('View floor plan', page).inputValue(), 'upper');
+
+        // View devices must follow the same last-used floor/room cue as a manual floor filter.
+        const floorField = combobox('Floor', page);
+        const roomField = combobox('Room (optional)', page);
+        const chosen = field => field.evaluate(select => select.selectedOptions[0].text);
+        await button('Clear filters', page).click();
+        await button('Add device', page).click();
+        await page.getByLabel('Name', { exact: true }).fill('Sink outlet');
+        await floorField.selectOption({ label: 'Ground floor' });
+        await roomField.selectOption({ label: 'Kitchen · Ground floor' });
+        await submit(page);
+        await button('View devices: Closet (room 1) on Ground floor', page).click();
+        await button('Add device', page).click();
+        assert.deepEqual([await chosen(floorField), await chosen(roomField)], ['Ground floor', 'Kitchen · Ground floor']);
+        await button('Cancel', page).click();
+        await button('View devices: Loft on Upstairs', page).click();
+        await button('Add device', page).click();
+        assert.deepEqual([await chosen(floorField), await chosen(roomField)], ['Upstairs', 'No room']);
+        await button('Cancel', page).click();
+
+        const stored = await page.evaluate(() => new Promise((resolve, reject) => {
+          const open = indexedDB.open('breaker-guru');
+          open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction('workspaces');
+            const req = tx.objectStore('workspaces').get('sample');
+            tx.oncomplete = () => { db.close(); resolve(req.result); };
+            tx.onabort = () => reject(tx.error);
+          };
+          open.onerror = () => reject(open.error);
+        }));
+        assert.deepEqual(stored.rooms.map(room => [room.id, room.name, room.floorId]), [
+          ['r-kitchen', 'Kitchen', 'ground'],
+          ['r-closet-b', 'Closet', 'ground'],
+          ['r-closet-a', 'Closet', 'ground'],
+          ['r-loft', 'Loft', 'upper'],
+        ]);
+        assert.equal(stored.points.find(point => point.id === 'p-island').assignment.breakerId, 'b-lights');
+        assert.equal(stored.points.find(point => point.id === 'p-pantry').assignment, null);
+        assert.deepEqual(stored.panelSettings, { roomId: 'r-kitchen', slotCount: null });
       } finally {
         await context.close();
       }
