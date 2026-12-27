@@ -1854,6 +1854,126 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await context.close();
       }
     }),
+    runPhase('in-memory downloads after a database upgrade', async () => {
+      const context = await observedContext();
+      try {
+        const tab = await context.newPage();
+        await tab.goto(url);
+        const marker = () => tab.evaluate(() => localStorage.getItem('breaker-guru-last-backup'));
+        const status = tab.locator('#backup-status');
+        const directory = button('Download directory backup', tab);
+        const full = button('Download full workspace backup', tab);
+        const download = async control => {
+          await control.focus();
+          const [file] = await Promise.all([tab.waitForEvent('download'), control.press('Enter')]);
+          await tab.waitForFunction(() => !document.querySelector('#download-backup').disabled);
+          assert.ok(await control.evaluate(el => document.activeElement === el));
+          return JSON.parse(await readFile(await file.path(), 'utf8'));
+        };
+        await tab.locator('#backup-recency').getByText(/No complete backup/).waitFor();
+        await download(directory);
+        const saved = await marker();
+        assert.ok(saved);
+        await button('Add floor', tab).click();
+        await tab.getByLabel('Name', { exact: true }).fill('Fictional gallery');
+        await submit(tab);
+        await tab.locator('#backup-recency').getByText(/has changed since then/).waitFor();
+
+        // A download error after successful verification must not trigger a retry.
+        await tab.evaluate(() => {
+          document.querySelector('#download-full-backup').addEventListener('click', () => {
+            document.querySelector('#open-erase-preview').focus();
+          }, { once: true });
+          const create = URL.createObjectURL;
+          URL.createObjectURL = () => {
+            URL.createObjectURL = create;
+            throw new Error('Download unavailable');
+          };
+        });
+        await full.click();
+        await status.getByText(/Cannot export.*Download unavailable/).waitFor();
+        assert.equal(await tab.evaluate(() => document.activeElement.id), 'open-erase-preview');
+        assert.equal(await marker(), saved);
+
+        const newer = await context.newPage();
+        await newer.goto(url + '/fixture');
+        await newer.evaluate(() => new Promise((resolve, reject) => {
+          const open = indexedDB.open('breaker-guru', 8);
+          open.onsuccess = () => { open.result.close(); resolve(); };
+          open.onerror = () => reject(open.error);
+        }));
+        for (const [control, version] of [[directory, 1], [full, 5]]) {
+          const file = await download(control);
+          assert.equal(file.version, version);
+          assert.equal(file.records.floors.at(-1).name, 'Fictional gallery');
+          await status.getByText(/Freshness is unknown.*Keep this file before reloading/).waitFor();
+          await tab.locator('#backup-recency').getByText(/freshness is unknown/).waitFor();
+          assert.equal(await marker(), saved);
+        }
+      } finally {
+        await context.close();
+      }
+    }),
+
+    runPhase('backup freshness across two tabs without BroadcastChannel', async () => {
+      const context = await observedContext();
+      try {
+        await context.addInitScript(() => { delete window.BroadcastChannel; });
+        const older = await context.newPage();
+        const editor = await context.newPage();
+        const recency = tab => tab.locator('#backup-recency');
+        const marker = () => editor.evaluate(() => localStorage.getItem('breaker-guru-last-backup'));
+        const download = async (tab, name) => {
+          const [file] = await Promise.all([tab.waitForEvent('download'), button(name, tab).click()]);
+          return JSON.parse(await readFile(await file.path(), 'utf8'));
+        };
+        await older.goto(url);
+        await recency(older).getByText(/No complete backup/).waitFor();
+        await editor.goto(url);
+        await button('Add floor', editor).click();
+        await editor.getByLabel('Name', { exact: true }).fill('Fictional loft');
+        await submit(editor);
+
+        const directory = await download(older, 'Download directory backup');
+        assert.equal(directory.version, 1);
+        assert.equal(directory.partial, false);
+        assert.equal(directory.records.floors.length, 1);
+        await recency(older).getByText(/older data.*Reload/).waitFor();
+        await older.locator('#backup-status').getByText(/older data.*Reload/).waitFor();
+        assert.equal(await marker(), null);
+
+        const latest = await download(editor, 'Download full workspace backup');
+        assert.equal(latest.version, 5);
+        assert.equal(latest.records.floors.at(-1).name, 'Fictional loft');
+        await recency(editor).getByText(/No changes since then/).waitFor();
+        const saved = await marker();
+        assert.ok(JSON.parse(saved).revision);
+        const stale = await download(older, 'Download full workspace backup');
+        assert.equal(stale.records.floors.length, 1);
+        await older.locator('#backup-status').getByText(/Full backup.*older data.*Reload/).waitFor();
+        assert.equal(await marker(), saved);
+
+        await button('Reload latest data', older).click();
+        await recency(older).getByText(/No changes since then/).waitFor();
+        const current = await download(older, 'Download directory backup');
+        assert.deepEqual(current.records.floors, latest.records.floors);
+        assert.equal(await marker(), saved);
+
+        // A new complete backup in the editor triggers a storage event. The
+        // other tab must detect the mismatch even before its next download.
+        await button('Add floor', editor).click();
+        await editor.getByLabel('Name', { exact: true }).fill('Fictional studio');
+        await submit(editor);
+        await recency(editor).getByText(/has changed since then/).waitFor();
+        await download(editor, 'Download directory backup');
+        await recency(editor).getByText(/No changes since then/).waitFor();
+        await recency(older).getByText(/older data.*Reload/).waitFor();
+        assert.notEqual(await marker(), saved);
+      } finally {
+        await context.close();
+      }
+    }),
+
     // 5. Directory-only backup handoff and transactional guards (independent
     // from full workspace restore, including the same-revision metadata race).
     runPhase('directory backup and transactional restore guards', async () => {
