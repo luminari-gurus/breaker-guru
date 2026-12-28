@@ -6,6 +6,7 @@ import test from 'node:test';
 import { chromium } from 'playwright-core';
 import './circuit-selection.browser.mjs';
 import './entry-location.browser.mjs';
+import './narrow-zoom-reflow.browser.mjs';
 
 const legacy = {
   revision: 'legacy',
