@@ -2627,6 +2627,20 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(await inferredPin.locator('.pin-name').isVisible(), true);
         await page.mouse.move(1, 1);
 
+        // Press, drag, and release on the sketch surface must not keep hover suppressed afterward.
+        await page.locator('#map-viewport').focus();
+        const sketchBox = await page.locator('#saved-sketch').boundingBox();
+        await page.mouse.move(sketchBox.x + 12, sketchBox.y + 12);
+        await page.mouse.down();
+        await page.mouse.move(sketchBox.x + 32, sketchBox.y + 24, { steps: 3 });
+        assert.equal(await page.locator('#map-pins .pin-hovered').count(), 0);
+        await page.mouse.up();
+        neighborGeometry = await readNeighborGeometry();
+        await page.mouse.move(neighborGeometry.verifiedRightTap.x, neighborGeometry.verifiedRightTap.y);
+        assert.equal(await verifiedPin.evaluate(el => el.classList.contains('pin-hovered')), true);
+        assert.equal(await verifiedPin.locator('.pin-name').isVisible(), true);
+        await page.mouse.move(1, 1);
+
         // Clicking the transparent outer edge of an isolated 44px hit box (outside the 28px marker) still activates it.
         await unassignedPin.click({ position: { x: 3, y: 22 } });
         assert.equal(await unassignedPin.getAttribute('aria-pressed'), 'true');
@@ -2951,6 +2965,23 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await button('Clear map selection', page).click();
         await button('Inspect Corner sensor · Basement · No room', page).click();
         assert.equal(await edgePin.getAttribute('aria-pressed'), 'true');
+
+        // Press, drag, and release on an image plan must also restore hover names afterward.
+        await page.getByRole('checkbox', { name: 'Show device names on the map' }).uncheck();
+        await button('Clear map selection', page).click();
+        await page.locator('#map-viewport').scrollIntoViewIfNeeded();
+        const planBox = await page.locator('#saved-plan').boundingBox();
+        await page.mouse.move(planBox.x + 18, planBox.y + 18);
+        await page.mouse.down();
+        await page.mouse.move(planBox.x + 38, planBox.y + 28, { steps: 3 });
+        assert.equal(await page.locator('#map-pins .pin-hovered').count(), 0);
+        await page.mouse.up();
+        const sumpPin = button('Sump plug · Basement · No room pin · Hardwired equipment · Verified', page);
+        const sumpBox = await sumpPin.locator('.pin-marker').boundingBox();
+        await page.mouse.move(sumpBox.x + sumpBox.width / 2, sumpBox.y + sumpBox.height / 2);
+        assert.equal(await sumpPin.evaluate(el => el.classList.contains('pin-hovered')), true);
+        assert.equal(await sumpPin.locator('.pin-name').isVisible(), true);
+        await page.mouse.move(1, 1);
 
         const mZoom = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(edgeMetrics.zoomButtonShadow);
         const lum = rgb => rgb.map(v => {

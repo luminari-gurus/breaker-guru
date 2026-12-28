@@ -495,7 +495,7 @@ export function setupPins(
   stage.onpointercancel = () => { dragged = true; down = null; setHoveredPin(null); };
   // Align mouse/pen hover preview with resolvePointerPin while leaving touch untouched.
   viewport.addEventListener('pointermove', event => {
-    if (event.pointerType === 'touch' || editing || dragged || event.buttons !== 0) {
+    if (event.pointerType === 'touch' || editing || event.buttons !== 0) {
       setHoveredPin(null);
       return;
     }
