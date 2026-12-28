@@ -2,8 +2,12 @@
   "name": "breaker-guru",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "build": "tsc && node build.mjs",
+    "serve": "node serve.mjs",
     "test": "npm run build && node --test tests/model.test.mjs",
     "test:browser": "npm run build && node --test tests/directory.browser.mjs"
   },
