@@ -6,7 +6,7 @@ import {
   formatPercent, percentPosition, placementPercentFields, pointOnImage, resolvePointerPinTarget,
 } from '../dist/placement.js';
 import { circuitView, resolveSelection, toggleCircuitSelection } from '../dist/circuits.js';
-import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls, targetGroups } from '../dist/switches.js';
+import { controllerGroups, setControllingSwitches, controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls, targetGroups } from '../dist/switches.js';
 import { panelCardProjection } from '../dist/panel-card.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
 import { editSketchRoom } from '../dist/sketch-edit.js';
@@ -609,6 +609,39 @@ test('plan replacement protects unknown image and pin data while allowing pins t
   assert.equal(kept.points.find(p => p.id === pin.id).placement.futureCalibration, true);
   data.floors[0].plan = { ...plan, futureLayer: true };
   assert.throws(() => setFloorPlan(data, 'ground', plan, 'keep'), /cannot safely replace/);
+});
+
+test('device-side save replaces only incoming links and preserves switch and device metadata', () => {
+  const { directory, north, south, high, low, equipment } = switchFixture();
+  const a = setSwitchControls(directory, north.id, { role: '3-way', style: 'Dimmer', targets: [low.id, high.id] });
+  const before = setSwitchControls(a, south.id, { role: null, style: 'Toggle', targets: [equipment.id] });
+  const expected = structuredClone(before);
+  const after = setControllingSwitches(before, high.id, [south.id]);
+  assert.deepEqual(before, expected);
+  assert.notEqual(after.revision, before.revision);
+  expected.points.find(p => p.id === north.id).switchDetails.targets = [low.id];
+  expected.points.find(p => p.id === south.id).switchDetails.targets.push(high.id);
+  assert.deepEqual(after, { ...expected, revision: after.revision });
+  assert.deepEqual(controllerGroups(before, high.id).flatMap(g => g.points.map(p => p.id)), [south.id, north.id]);
+  const both = setControllingSwitches(directory, low.id, [north.id, south.id]);
+  assert.equal(controlLinks(both, low.id).controlledBy.length, 2);
+  assert.deepEqual(setControllingSwitches(both, low.id, []).points, directory.points);
+});
+
+test('invalid controller selections and unsupported edits fail without partial changes', () => {
+  const { directory, north, south, high, other } = switchFixture();
+  for (const id of [north.id, other.id, 'missing']) {
+    assert.throws(() => setControllingSwitches(directory, id, []), /Choose/);
+  }
+  for (const ids of [[north.id, north.id], [high.id], [north.id, 'missing']]) {
+    assert.throws(() => setControllingSwitches(directory, high.id, ids), /Choose/);
+  }
+  const mapped = setControllingSwitches(directory, high.id, [south.id]);
+  mapped.points.find(p => p.id === south.id).switchDetails.future = true;
+  const copy = structuredClone(mapped);
+  assert.throws(() => setControllingSwitches(mapped, high.id, [north.id]), /cannot safely edit/);
+  assert.deepEqual(mapped, copy);
+  assert.deepEqual(setControllingSwitches(mapped, high.id, [north.id, south.id]).points.at(-1), copy.points.at(-1));
 });
 
 test('a many-to-many control graph is independent of assignments, wiring role and visible control style', () => {

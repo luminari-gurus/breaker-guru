@@ -22,6 +22,21 @@ function requireSwitch(directory: Directory, id: string): Point {
 export function targetGroups(directory: Directory, id: string) {
   const origin = requireSwitch(directory, id);
   const eligible = directory.points.filter(item => canBeControlled(item.kind)).sort(stableByName);
+  return locationGroups(directory, origin, eligible);
+}
+
+function requireControlledDevice(directory: Directory, id: string) {
+  const point = directory.points.find(item => item.id === id);
+  if (!point || !canBeControlled(point.kind)) throw new Error('Choose a light, outlet, or hardwired device.');
+  return point;
+}
+
+export function controllerGroups(directory: Directory, id: string) {
+  const origin = requireControlledDevice(directory, id);
+  return locationGroups(directory, origin, directory.points.filter(item => item.kind === 'Switch').sort(stableByName));
+}
+
+function locationGroups(directory: Directory, origin: Point, eligible: Point[]) {
   const floorsById = floorLabels(directory);
   const roomsById = localRoomLabels(directory);
   const floors = [...directory.floors].sort(stableByName);
@@ -45,17 +60,41 @@ export function requireEditableControls(point: Point) {
   }
 }
 
+function withControls(point: Point, details: SwitchDetails): Point {
+  requireEditableControls(point);
+  const { switchDetails: _old, ...base } = point;
+  return details.role === null && details.style === null && details.targets.length === 0
+    ? base : { ...base, switchDetails: { role: details.role, style: details.style, targets: [...details.targets] } };
+}
+
 export function setSwitchControls(directory: Directory, id: string, details: SwitchDetails): Directory {
   const point = requireSwitch(directory, id);
-  requireEditableControls(point);
   requireDeviceList(directory);
-  const { switchDetails: _old, ...base } = point;
-  const nextPoint: Point = details.role === null && details.style === null && details.targets.length === 0
-    ? base : { ...base, switchDetails: { role: details.role, style: details.style, targets: [...details.targets] } };
+  const nextPoint = withControls(point, details);
   const next: Directory = {
     ...directory, revision: crypto.randomUUID(),
     points: directory.points.map(item => item.id === id ? nextPoint : item),
   };
+  validate(next);
+  return next;
+}
+
+/** Replace only edges ending at this device, in one directory revision. */
+export function setControllingSwitches(directory: Directory, id: string, ids: readonly string[]): Directory {
+  requireControlledDevice(directory, id);
+  requireDeviceList(directory);
+  const selected = new Set(ids);
+  if (selected.size !== ids.length) throw new Error('Choose each switch only once.');
+  const points = directory.points.map(point => {
+    if (point.kind !== 'Switch') return point;
+    const wanted = selected.delete(point.id);
+    const details = point.switchDetails ?? { role: null, style: null, targets: [] };
+    if (details.targets.includes(id) === wanted) return point;
+    const targets = wanted ? [...details.targets, id] : details.targets.filter(target => target !== id);
+    return withControls(point, { ...details, targets });
+  });
+  if (selected.size) throw new Error('Choose existing switches only.');
+  const next = { ...directory, revision: crypto.randomUUID(), points };
   validate(next);
   return next;
 }
