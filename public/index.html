@@ -128,7 +128,15 @@
             </div>
             <p id="image-map-help">Drag or scroll to pan, or use the arrow keys with the map focused. Hold Ctrl while scrolling to zoom. Inspecting a pin does not move it.</p>
             <p id="sketch-map-help" hidden>Scroll the page to see the full sketch. Inspecting a pin does not move it.</p>
-            <p>Each pin shows a device type, then its confidence. Type: O = outlet, L = light, S = switch, H = hardwired equipment, ? = other. Confidence: I = inferred, V = verified, U = unassigned.</p>
+            <div class="pin-legend">
+              <p>Each pin shows a device type and recorded confidence. Type: O = outlet, L = light, S = switch, H = hardwired equipment, ? = other.</p>
+              <ul class="pin-key" aria-label="Map pin key">
+                <li><span class="pin-key-sample pin-verified" aria-hidden="true">O✓</span> Recorded verified (solid circle, ✓)</li>
+                <li><span class="pin-key-sample pin-inferred" aria-hidden="true">O~</span> Inferred (dashed square, ~)</li>
+                <li><span class="pin-key-sample pin-unassigned" aria-hidden="true">O–</span> Unassigned (dotted hollow circle, –)</li>
+                <li><span class="pin-key-sample pin-verified pin-key-circuit" aria-hidden="true">O✓</span> On selected circuit (outer ring and dot)</li>
+              </ul>
+            </div>
             <label class="pick"><input id="show-pin-names" type="checkbox"> Show device names on the map</label>
             <div id="map-panel" class="inline" hidden>
               <p id="map-panel-summary"></p>

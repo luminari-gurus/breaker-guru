@@ -2371,6 +2371,644 @@ test('local directory browser flows pass in parallel with zero unexpected networ
       }
     }),
 
+    // Map pin confidence states, 44px interactive target vs reduced visual marker,
+    // independent keyboard focus, and live computed contrast on narrow layout.
+    runPhase('map pin confidence, target dimensions, focus, and contrast', async () => {
+      const context = await observedContext({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
+      try {
+        const page = await context.newPage();
+        await seedSnapshot(page, {
+          schemaVersion: 2, revision: 'pin-contrast-r1',
+          floors: [
+            {
+              id: 'sketch-f', name: 'Ground floor',
+              sketch: {
+                width: 1000, height: 750,
+                rooms: [
+                  { roomId: 'r-utility', x: 60, y: 80, width: 220, height: 200 },
+                  { roomId: 'r-c1', x: 290, y: 80, width: 240, height: 260 },
+                  { roomId: 'r-c2', x: 540, y: 80, width: 240, height: 260 },
+                  { roomId: 'r-hall', x: 290, y: 380, width: 420, height: 260 },
+                ],
+              },
+            },
+            { id: 'photo-f', name: 'Basement' },
+          ],
+          rooms: [
+            { id: 'r-utility', floorId: 'sketch-f', name: 'Utility' },
+            { id: 'r-c1', floorId: 'sketch-f', name: 'Closet' },
+            { id: 'r-c2', floorId: 'sketch-f', name: 'Closet' },
+            { id: 'r-hall', floorId: 'sketch-f', name: 'Hall' },
+          ],
+          breakers: [
+            { id: 'b1', panelId: 'main', positions: ['1'], name: 'Bench circuit', panelLabel: null, amps: 20, poles: 1 },
+          ],
+          panelSettings: { roomId: 'r-utility', slotCount: null, placement: { x: 0.22, y: 0.3 } },
+          points: [
+            {
+              id: 'p-verified', floorId: 'sketch-f', roomId: 'r-c1', name: 'Bench outlet', kind: 'Outlet',
+              assignment: { breakerId: 'b1', confidence: 'verified', evidence: 'Fictional check' },
+              placement: { x: 0.42, y: 0.3 },
+            },
+            {
+              id: 'p-inferred', floorId: 'sketch-f', roomId: 'r-c2', name: 'Bench outlet', kind: 'Light',
+              assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null },
+              placement: { x: 0.565, y: 0.3 },
+            },
+            {
+              id: 'p-unassigned', floorId: 'sketch-f', roomId: 'r-hall', name: 'Hall switch', kind: 'Switch',
+              assignment: null,
+              placement: { x: 0.5, y: 0.72 },
+            },
+            {
+              id: 'p-edge', floorId: 'photo-f', roomId: null, name: 'Corner sensor', kind: 'Other',
+              assignment: null,
+              placement: { x: 0, y: 0.5 },
+            },
+            {
+              id: 'p-photo', floorId: 'photo-f', roomId: null, name: 'Sump plug', kind: 'Hardwired equipment',
+              assignment: { breakerId: 'b1', confidence: 'verified', evidence: 'Fictional photo check' },
+              placement: { x: 0.5, y: 0.5 },
+            },
+          ],
+        }, 7, { 'photo-f': { bytes: [...png], type: 'image/png', width: 96, height: 60 } });
+
+        await button('Sump plug · Basement · No room pin · Hardwired equipment · Verified', page).waitFor();
+        await combobox('View floor plan', page).selectOption({ label: 'Ground floor' });
+        const panelPin = button('Main panel pin · Utility', page);
+        const verifiedPin = button('Bench outlet · Ground floor · Closet (room 1) pin · Outlet · Verified', page);
+        const inferredPin = button('Bench outlet · Ground floor · Closet (room 2) pin · Light · Inferred', page);
+        const unassignedPin = button('Hall switch · Ground floor · Hall pin · Switch · Unassigned', page);
+        await verifiedPin.waitFor();
+        await inferredPin.waitFor();
+        await unassignedPin.waitFor();
+        await panelPin.waitFor();
+        assert.equal(await panelPin.innerText(), 'Panel');
+
+        // Narrow viewport layout stays free of horizontal overflow, including the visual pin key.
+        const layoutFit = await page.evaluate(() => {
+          const legend = document.querySelector('.pin-legend');
+          return {
+            pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
+            legendOverflow: legend.scrollWidth > legend.clientWidth + 1,
+            keyItems: document.querySelectorAll('.pin-key li').length,
+          };
+        });
+        assert.equal(layoutFit.pageOverflow, false);
+        assert.equal(layoutFit.legendOverflow, false);
+        assert.equal(layoutFit.keyItems, 4);
+
+        // Preserve >= 44px interactive button targets while reducing inner visual markers,
+        // and distinguish verified, inferred, unassigned, and panel markers beyond color.
+        const readPinMetrics = locator => locator.evaluate(btn => {
+          const marker = btn.querySelector('.pin-marker');
+          const after = getComputedStyle(marker, '::after');
+          const btnRect = btn.getBoundingClientRect();
+          const markerRect = marker.getBoundingClientRect();
+          const btnStyle = getComputedStyle(btn);
+          const markerStyle = getComputedStyle(marker);
+          const name = btn.querySelector('.pin-name');
+          const nameStyle = name ? getComputedStyle(name) : null;
+          return {
+            confidence: btn.dataset.confidence ?? null,
+            disabled: btn.disabled,
+            pressed: btn.getAttribute('aria-pressed'),
+            description: btn.getAttribute('aria-description'),
+            focusVisible: btn.matches(':focus-visible'),
+            btnOpacity: parseFloat(btnStyle.opacity),
+            markerOpacity: parseFloat(markerStyle.opacity),
+            btnWidth: btnRect.width,
+            btnHeight: btnRect.height,
+            markerWidth: markerRect.width,
+            markerHeight: markerRect.height,
+            centerDx: Math.abs((btnRect.left + btnRect.width / 2) - (markerRect.left + markerRect.width / 2)),
+            centerDy: Math.abs((btnRect.top + btnRect.height / 2) - (markerRect.top + markerRect.height / 2)),
+            btnBg: btnStyle.backgroundColor,
+            btnOutlineStyle: btnStyle.outlineStyle,
+            btnOutlineWidth: parseFloat(btnStyle.outlineWidth),
+            btnOutlineColor: btnStyle.outlineColor,
+            btnBoxShadow: btnStyle.boxShadow,
+            markerText: marker.textContent.trim(),
+            markerBg: markerStyle.backgroundColor,
+            markerColor: markerStyle.color,
+            markerBorderStyle: markerStyle.borderTopStyle,
+            markerBorderWidth: parseFloat(markerStyle.borderTopWidth),
+            markerBorderColor: markerStyle.borderTopColor,
+            markerBorderRadius: parseFloat(markerStyle.borderTopLeftRadius),
+            markerOutlineStyle: markerStyle.outlineStyle,
+            markerOutlineWidth: parseFloat(markerStyle.outlineWidth),
+            markerBoxShadow: markerStyle.boxShadow,
+            circuitDotContent: after.content,
+            circuitDotWidth: parseFloat(after.width) || 0,
+            nameBg: nameStyle?.backgroundColor ?? null,
+            nameColor: nameStyle?.color ?? null,
+          };
+        });
+
+        const [mPanel, mVerified, mInferred, mUnassigned] = await Promise.all([
+          readPinMetrics(panelPin),
+          readPinMetrics(verifiedPin),
+          readPinMetrics(inferredPin),
+          readPinMetrics(unassignedPin),
+        ]);
+
+        for (const m of [mVerified, mInferred, mUnassigned]) {
+          assert.ok(m.btnWidth >= 44 && m.btnHeight >= 44, 'Device pin target >= 44px');
+          assert.ok(m.markerWidth <= 32 && m.markerHeight <= 32, 'Device visual marker reduced below 44px');
+          assert.ok(m.centerDx <= 1 && m.centerDy <= 1, 'Visual marker centered in interactive button');
+          assert.equal(m.btnBg, 'rgba(0, 0, 0, 0)', 'Outer hit button stays transparent');
+        }
+        assert.ok(mPanel.btnWidth >= 56 && mPanel.btnHeight >= 44, 'Panel pin target >= 56x44px');
+        assert.ok(mPanel.markerHeight < 44 && mPanel.markerWidth > mPanel.markerHeight * 1.5, 'Panel visual marker is a compact wide rectangle');
+        assert.ok(mPanel.centerDx <= 1 && mPanel.centerDy <= 1, 'Panel visual marker centered in interactive button');
+
+        // Distinct non-color cues across all three device confidence states.
+        assert.equal(mVerified.confidence, 'verified');
+        assert.equal(mInferred.confidence, 'inferred');
+        assert.equal(mUnassigned.confidence, 'unassigned');
+        assert.deepEqual(
+          [mVerified.markerBorderStyle, mInferred.markerBorderStyle, mUnassigned.markerBorderStyle],
+          ['solid', 'dashed', 'dotted'],
+        );
+        assert.deepEqual(
+          [mVerified.markerText, mInferred.markerText, mUnassigned.markerText, mPanel.markerText],
+          ['O✓', 'L~', 'S–', 'Panel'],
+        );
+        assert.ok(mVerified.markerBorderRadius >= 14 && mUnassigned.markerBorderRadius >= 14, 'Verified and unassigned markers are circular');
+        assert.ok(mInferred.markerBorderRadius < 10, 'Inferred marker uses a distinct rounded-square shape');
+        assert.equal(new Set([mVerified.markerBg, mInferred.markerBg, mUnassigned.markerBg, mPanel.markerBg]).size, 4);
+
+        // Neighboring markers: transparent 44px hit overlays must never steal hover previews
+        // or taps/clicks inside a neighbor's visibly distinct 28px device marker or panel marker.
+        const readNeighborGeometry = async () => {
+          await page.locator('#map-viewport').scrollIntoViewIfNeeded();
+          return page.evaluate(() => {
+            const panel = document.querySelector('#map-pins .panel-pin');
+            const verified = document.querySelector('#map-pins .pin-verified');
+            const inferred = document.querySelector('#map-pins .pin-inferred');
+            const pr = panel.querySelector('.pin-marker').getBoundingClientRect();
+            const vr = verified.querySelector('.pin-marker').getBoundingClientRect();
+            const ir = inferred.querySelector('.pin-marker').getBoundingClientRect();
+            const vb = verified.getBoundingClientRect();
+            const ib = inferred.getBoundingClientRect();
+            const vcx = vr.left + vr.width / 2;
+            const vcy = vr.top + vr.height / 2;
+            const icx = ir.left + ir.width / 2;
+            const icy = ir.top + ir.height / 2;
+            return {
+              deviceCenterGap: icx - vcx,
+              // Verify later button's transparent 44px box actually overlaps earlier visible marker.
+              inferredOverlayCoversVerifiedRight: ib.left < vr.right && ir.left > vr.right,
+              verifiedOverlayCoversPanelRight: vb.left < pr.right && vr.left > pr.right,
+              verifiedRightTap: { x: vcx + 11, y: vcy },
+              inferredLeftTap: { x: icx - 11, y: icy },
+              panelRightTap: { x: pr.right - 2, y: pr.top + pr.height / 2 },
+            };
+          });
+        };
+        let neighborGeometry = await readNeighborGeometry();
+        assert.ok(neighborGeometry.deviceCenterGap >= 28 && neighborGeometry.deviceCenterGap <= 36,
+          'Neighboring devices placed ~32px apart, got ' + neighborGeometry.deviceCenterGap);
+        assert.equal(neighborGeometry.inferredOverlayCoversVerifiedRight, true,
+          'Test fixture exercises transparent overlay covering neighbor visible marker');
+        assert.equal(neighborGeometry.verifiedOverlayCoversPanelRight, true,
+          'Test fixture exercises device transparent overlay covering panel visible marker');
+
+        // Mouse hover 11px right of verified center (inside visible verified marker, under inferred's
+        // transparent 44px box) must preview verified's name/enlargement and match the pin clicked there.
+        await page.mouse.move(neighborGeometry.verifiedRightTap.x, neighborGeometry.verifiedRightTap.y);
+        assert.equal(await verifiedPin.evaluate(el => el.classList.contains('pin-hovered')), true);
+        assert.equal(await inferredPin.evaluate(el => el.classList.contains('pin-hovered')), false);
+        assert.equal(await verifiedPin.locator('.pin-name').isVisible(), true);
+        assert.equal(await inferredPin.locator('.pin-name').isVisible(), false);
+        const hoveredName = await verifiedPin.locator('.pin-name').textContent();
+        await page.mouse.click(neighborGeometry.verifiedRightTap.x, neighborGeometry.verifiedRightTap.y);
+        assert.equal(await verifiedPin.getAttribute('aria-pressed'), 'true');
+        assert.equal(await inferredPin.getAttribute('aria-pressed'), 'false');
+        assert.ok((await page.locator('#map-selection').textContent()).includes('Selected: ' + hoveredName));
+        // Rerender on click clears stale hover; hovering panel's right edge under verified's 44px box
+        // previews panel (not verified), and leaving the map viewport clears hover cleanly.
+        assert.equal(await page.locator('#map-pins .pin-hovered').count(), 0);
+        await button('Clear map selection', page).click();
+        neighborGeometry = await readNeighborGeometry();
+        await page.mouse.move(neighborGeometry.panelRightTap.x, neighborGeometry.panelRightTap.y);
+        assert.equal(await panelPin.evaluate(el => el.classList.contains('pin-hovered')), true);
+        assert.equal(await verifiedPin.evaluate(el => el.classList.contains('pin-hovered')), false);
+        assert.equal(await verifiedPin.locator('.pin-name').isVisible(), false);
+        await page.mouse.move(1, 1);
+        assert.equal(await page.locator('#map-pins .pin-hovered').count(), 0);
+
+        // Tap 11px right of verified center (inside visible verified marker, under inferred's transparent 44px box).
+        await page.touchscreen.tap(neighborGeometry.verifiedRightTap.x, neighborGeometry.verifiedRightTap.y);
+        assert.equal(await verifiedPin.getAttribute('aria-pressed'), 'true');
+        assert.equal(await inferredPin.getAttribute('aria-pressed'), 'false');
+        assert.equal(await page.locator('#map-pins .pin-hovered').count(), 0);
+
+        // Click 11px left of inferred center (inside visible inferred marker).
+        await page.mouse.click(neighborGeometry.inferredLeftTap.x, neighborGeometry.inferredLeftTap.y);
+        assert.equal(await inferredPin.getAttribute('aria-pressed'), 'true');
+        assert.equal(await verifiedPin.getAttribute('aria-pressed'), 'false');
+
+        // Tap inside the visible right edge of the panel marker (under verified's transparent 44px box).
+        await page.touchscreen.tap(neighborGeometry.panelRightTap.x, neighborGeometry.panelRightTap.y);
+        await page.locator('#map-status').getByText('Main panel · Utility.', { exact: true }).waitFor();
+
+        // Hovering verified then moving keyboard focus to inferred clears stale mouse hover while showing focused name.
+        await button('Clear map selection', page).click();
+        neighborGeometry = await readNeighborGeometry();
+        await page.mouse.move(neighborGeometry.verifiedRightTap.x, neighborGeometry.verifiedRightTap.y);
+        assert.equal(await verifiedPin.evaluate(el => el.classList.contains('pin-hovered')), true);
+        await page.locator('#map-viewport').focus();
+        for (let step = 0; step < 12; step++) {
+          await page.keyboard.press('Tab');
+          if (await inferredPin.evaluate(el => document.activeElement === el)) break;
+        }
+        assert.equal(await verifiedPin.evaluate(el => el.classList.contains('pin-hovered')), false);
+        assert.equal(await inferredPin.locator('.pin-name').isVisible(), true);
+        await page.mouse.move(1, 1);
+
+        // Press, drag, and release on the sketch surface must not keep hover suppressed afterward.
+        await page.locator('#map-viewport').focus();
+        const sketchBox = await page.locator('#saved-sketch').boundingBox();
+        await page.mouse.move(sketchBox.x + 12, sketchBox.y + 12);
+        await page.mouse.down();
+        await page.mouse.move(sketchBox.x + 32, sketchBox.y + 24, { steps: 3 });
+        assert.equal(await page.locator('#map-pins .pin-hovered').count(), 0);
+        await page.mouse.up();
+        neighborGeometry = await readNeighborGeometry();
+        await page.mouse.move(neighborGeometry.verifiedRightTap.x, neighborGeometry.verifiedRightTap.y);
+        assert.equal(await verifiedPin.evaluate(el => el.classList.contains('pin-hovered')), true);
+        assert.equal(await verifiedPin.locator('.pin-name').isVisible(), true);
+        await page.mouse.move(1, 1);
+
+        // Clicking the transparent outer edge of an isolated 44px hit box (outside the 28px marker) still activates it.
+        await unassignedPin.click({ position: { x: 3, y: 22 } });
+        assert.equal(await unassignedPin.getAttribute('aria-pressed'), 'true');
+        await button('Clear map selection', page).click();
+
+        // Tab through map pins with real keyboard navigation and verify independent visible keyboard focus
+        // on panel pin, unselected pin, selected-only pin, on-circuit pin, and selected+circuit pin.
+        const tabTo = async target => {
+          await page.locator('#map-viewport').focus();
+          for (let step = 0; step < 12; step++) {
+            await page.keyboard.press('Tab');
+            if (await target.evaluate(el => document.activeElement === el)) return;
+          }
+          throw new Error('Could not reach target pin via Tab');
+        };
+
+        await tabTo(panelPin);
+        const focusedPanel = await readPinMetrics(panelPin);
+        assert.equal(focusedPanel.focusVisible, true);
+        assert.equal(focusedPanel.btnOutlineStyle, 'solid');
+        assert.ok(focusedPanel.btnOutlineWidth >= 3);
+        assert.equal(focusedPanel.btnOutlineColor, 'rgb(11, 61, 145)');
+        assert.ok(focusedPanel.btnBoxShadow.includes('rgb(255, 255, 255)'));
+        // Keyboard activation on panel retains the focused panel pin.
+        await page.keyboard.press('Enter');
+        await page.locator('#map-status').getByText('Main panel · Utility.', { exact: true }).waitFor();
+
+        await tabTo(unassignedPin);
+        const focusedUnselected = await readPinMetrics(unassignedPin);
+        assert.equal(focusedUnselected.focusVisible, true);
+        assert.equal(focusedUnselected.btnOutlineStyle, 'solid');
+        assert.ok(focusedUnselected.btnOutlineWidth >= 3);
+        assert.equal(focusedUnselected.btnOutlineColor, 'rgb(11, 61, 145)');
+
+        // Select unassigned pin via keyboard: retains confidence cues AND independent focus ring.
+        await page.keyboard.press('Enter');
+        const selectedUnassigned = await readPinMetrics(unassignedPin);
+        assert.equal(selectedUnassigned.pressed, 'true');
+        assert.equal(selectedUnassigned.focusVisible, true);
+        assert.equal(selectedUnassigned.markerBorderStyle, 'dotted');
+        assert.equal(selectedUnassigned.markerBg, 'rgb(255, 255, 255)');
+        assert.ok(selectedUnassigned.markerBoxShadow.includes('rgb(140, 45, 12)'));
+        assert.equal(selectedUnassigned.btnOutlineStyle, focusedUnselected.btnOutlineStyle);
+        assert.equal(selectedUnassigned.btnOutlineWidth, focusedUnselected.btnOutlineWidth);
+        assert.equal(selectedUnassigned.btnOutlineColor, focusedUnselected.btnOutlineColor);
+
+        // Select verified pin on shared circuit b1 via keyboard: verified cues, selected ring,
+        // circuit ring + dot, AND independent keyboard focus ring all stay visible simultaneously.
+        await tabTo(verifiedPin);
+        await page.keyboard.press('Enter');
+        const selectedCircuitVerified = await readPinMetrics(verifiedPin);
+        assert.equal(selectedCircuitVerified.pressed, 'true');
+        assert.equal(selectedCircuitVerified.description, 'On selected circuit');
+        assert.equal(selectedCircuitVerified.focusVisible, true);
+        assert.equal(selectedCircuitVerified.markerBg, 'rgb(20, 87, 47)');
+        assert.equal(selectedCircuitVerified.markerBorderStyle, 'solid');
+        assert.equal(selectedCircuitVerified.markerText, 'O✓');
+        assert.ok(selectedCircuitVerified.markerBoxShadow.includes('rgb(140, 45, 12)'), 'Selected ring present');
+        assert.ok(selectedCircuitVerified.markerBoxShadow.includes('rgb(11, 82, 107)'), 'Circuit ring present');
+        assert.ok(selectedCircuitVerified.circuitDotContent !== 'none' && selectedCircuitVerified.circuitDotWidth >= 8, 'Non-color circuit dot rendered');
+        assert.equal(selectedCircuitVerified.btnOutlineStyle, 'solid');
+        assert.ok(selectedCircuitVerified.btnOutlineWidth >= 3);
+        assert.equal(selectedCircuitVerified.btnOutlineColor, 'rgb(11, 61, 145)');
+
+        // Inferred pin on the same selected circuit retains dashed/square cues plus circuit ring & focus,
+        // and keyboard activation selects inferred without jumping to its neighbor.
+        await tabTo(inferredPin);
+        const focusedCircuitInferred = await readPinMetrics(inferredPin);
+        assert.equal(focusedCircuitInferred.pressed, 'false');
+        assert.equal(focusedCircuitInferred.description, 'On selected circuit');
+        assert.equal(focusedCircuitInferred.focusVisible, true);
+        assert.equal(focusedCircuitInferred.markerBorderStyle, 'dashed');
+        assert.equal(focusedCircuitInferred.markerBg, 'rgb(255, 243, 217)');
+        assert.ok(focusedCircuitInferred.markerBoxShadow.includes('rgb(11, 82, 107)'));
+        assert.ok(focusedCircuitInferred.circuitDotContent !== 'none' && focusedCircuitInferred.circuitDotWidth >= 8);
+        assert.equal(focusedCircuitInferred.btnOutlineStyle, 'solid');
+        assert.equal(focusedCircuitInferred.btnOutlineColor, 'rgb(11, 61, 145)');
+
+        // Forced-colors mode: selection stays visible via marker outline/border independent of keyboard focus.
+        await page.emulateMedia({ forcedColors: 'active' });
+        const [fcSelected, fcUnassigned, fcFocusedInferred] = await Promise.all([
+          readPinMetrics(verifiedPin),
+          readPinMetrics(unassignedPin),
+          readPinMetrics(inferredPin),
+        ]);
+        assert.ok(fcSelected.markerOutlineStyle !== 'none' && fcSelected.markerOutlineWidth >= 3,
+          'Selected marker keeps visible outline in forced-colors mode');
+        assert.ok(fcSelected.markerBorderWidth >= 3, 'Selected marker strengthens border in forced-colors mode');
+        assert.equal(fcUnassigned.markerOutlineStyle, 'none', 'Unselected non-circuit marker has no selection outline');
+        assert.equal(fcFocusedInferred.btnOutlineStyle, 'solid', 'Keyboard focus remains visible on outer button in forced-colors mode');
+        assert.ok(fcFocusedInferred.btnOutlineWidth >= 3);
+        assert.ok(fcFocusedInferred.markerOutlineStyle !== 'none', 'On-circuit marker keeps dashed outline in forced-colors mode');
+        await page.emulateMedia({ forcedColors: 'none' });
+
+        // 200% default browser font size: markers scale with text without overflowing or colliding with circuit dot.
+        await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; });
+        const enlargedCheck = await page.evaluate(() => {
+          const markers = [...document.querySelectorAll('#map-pins .pin-marker, .pin-key-sample')].map(el => {
+            const rect = el.getBoundingClientRect();
+            const cs = getComputedStyle(el);
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const textRect = range.getBoundingClientRect();
+            const innerLeft = rect.left + parseFloat(cs.borderLeftWidth);
+            const innerRight = rect.right - parseFloat(cs.borderRightWidth);
+            const innerTop = rect.top + parseFloat(cs.borderTopWidth);
+            const innerBottom = rect.bottom - parseFloat(cs.borderBottomWidth);
+            return {
+              text: el.textContent.trim(),
+              overflowX: textRect.left < innerLeft - 0.5 || textRect.right > innerRight + 0.5,
+              overflowY: textRect.top < innerTop - 0.5 || textRect.bottom > innerBottom + 0.5,
+              width: rect.width,
+              height: rect.height,
+              textWidth: textRect.width,
+            };
+          });
+          const pins = [...document.querySelectorAll('#map-pins button.map-pin')].map(btn => {
+            const br = btn.getBoundingClientRect();
+            const mr = btn.querySelector('.pin-marker').getBoundingClientRect();
+            return {
+              btnWidth: br.width, btnHeight: br.height,
+              markerSmaller: mr.width < br.width && mr.height < br.height,
+            };
+          });
+          // Verify rendered text glyph box inside circuit marker does not collide with the ::after circuit dot.
+          const circuitMarker = document.querySelector('#map-pins .pin-verified.circuit-pin .pin-marker');
+          const mRect = circuitMarker.getBoundingClientRect();
+          const after = getComputedStyle(circuitMarker, '::after');
+          const dotW = parseFloat(after.width);
+          const dotH = parseFloat(after.height);
+          const dotTop = mRect.top + parseFloat(after.top);
+          const dotLeft = mRect.right - parseFloat(after.right) - dotW;
+          const range = document.createRange();
+          range.selectNodeContents(circuitMarker);
+          const textRect = range.getBoundingClientRect();
+          const overlapsDot = !(
+            textRect.right <= dotLeft ||
+            textRect.left >= dotLeft + dotW ||
+            textRect.bottom <= dotTop ||
+            textRect.top >= dotTop + dotH
+          );
+          return { markers, pins, overlapsDot };
+        });
+        for (const item of enlargedCheck.markers) {
+          assert.equal(item.overflowX, false, 'No horizontal text overflow at 200% font size for ' + item.text);
+          assert.equal(item.overflowY, false, 'No vertical text overflow at 200% font size for ' + item.text);
+        }
+        for (const p of enlargedCheck.pins) {
+          assert.ok(p.btnWidth >= 44 && p.btnHeight >= 44);
+          assert.equal(p.markerSmaller, true);
+        }
+        assert.equal(enlargedCheck.overlapsDot, false, 'Circuit marker text stays clear of circuit dot at 200% font size');
+        await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+
+        // Measure actual WCAG 2.1 contrast ratios on ENABLED markers (opacity === 1), rings, and map controls.
+        await page.getByRole('checkbox', { name: 'Show device names on the map' }).check();
+        const enabledContrast = await page.evaluate(focusOutlineColor => {
+          const parseRgba = value => {
+            const m = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/.exec(value);
+            if (!m) throw new Error('Unparsed color: ' + value);
+            return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+          };
+          const composite = (fg, bg) => {
+            const a = fg[3];
+            return [
+              fg[0] * a + bg[0] * (1 - a),
+              fg[1] * a + bg[1] * (1 - a),
+              fg[2] * a + bg[2] * (1 - a),
+              1,
+            ];
+          };
+          const luminance = rgb => {
+            const [r, g, b] = rgb.slice(0, 3).map(v => {
+              const c = v / 255;
+              return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          };
+          const contrast = (c1, c2) => {
+            const [l1, l2] = [luminance(c1), luminance(c2)].sort((a, b) => b - a);
+            return Number(((l1 + 0.05) / (l2 + 0.05)).toFixed(2));
+          };
+          const shadowColors = shadow => [...shadow.matchAll(/rgba?\([^)]+\)/g)].map(m => parseRgba(m[0]));
+
+          const pinNodes = [...document.querySelectorAll('#map-pins button.map-pin')];
+          const allEnabledOpaque = pinNodes.every(btn =>
+            !btn.disabled &&
+            parseFloat(getComputedStyle(btn).opacity) === 1 &&
+            parseFloat(getComputedStyle(btn.querySelector('.pin-marker')).opacity) === 1);
+
+          const white = [255, 255, 255, 1];
+          const darkPhoto = [16, 24, 32, 1];
+          const sketchBg = parseRgba(getComputedStyle(document.querySelector('#saved-sketch')).backgroundColor);
+          const roomBg = composite(parseRgba(getComputedStyle(document.querySelector('.sketch-room')).backgroundColor), sketchBg);
+          const viewportBg = parseRgba(getComputedStyle(document.querySelector('#map-viewport')).backgroundColor);
+
+          const verifiedMarker = getComputedStyle(document.querySelector('#map-pins .pin-verified .pin-marker'));
+          const inferredMarker = getComputedStyle(document.querySelector('#map-pins .pin-inferred .pin-marker'));
+          const unassignedMarker = getComputedStyle(document.querySelector('#map-pins .pin-unassigned .pin-marker'));
+          const panelMarker = getComputedStyle(document.querySelector('#map-pins .panel-pin .pin-marker'));
+          const selectedName = getComputedStyle(document.querySelector('.map-pin[aria-pressed="true"] .pin-name'));
+          const defaultName = getComputedStyle(document.querySelector('.map-pin[aria-pressed="false"] .pin-name'));
+
+          const verifiedShadows = shadowColors(verifiedMarker.boxShadow);
+          const selectedRing = verifiedShadows.find(c => c[0] > 100 && c[1] < 80);
+          const circuitRing = verifiedShadows.find(c => c[0] < 30 && c[2] > 90);
+          const whiteHalo = verifiedShadows.find(c => c[0] === 255 && c[1] === 255 && c[2] === 255);
+
+          const viewportBorder = parseRgba(getComputedStyle(document.querySelector('#map-viewport')).borderTopColor);
+          const sketchOutline = parseRgba(getComputedStyle(document.querySelector('#saved-sketch')).outlineColor);
+          const selectBorder = parseRgba(getComputedStyle(document.querySelector('#plan-floor')).borderTopColor);
+
+          return {
+            allEnabledOpaque,
+            text: {
+              verified: contrast(parseRgba(verifiedMarker.color), parseRgba(verifiedMarker.backgroundColor)),
+              inferred: contrast(parseRgba(inferredMarker.color), parseRgba(inferredMarker.backgroundColor)),
+              unassigned: contrast(parseRgba(unassignedMarker.color), parseRgba(unassignedMarker.backgroundColor)),
+              panel: contrast(parseRgba(panelMarker.color), parseRgba(panelMarker.backgroundColor)),
+              selectedName: contrast(parseRgba(selectedName.color), parseRgba(selectedName.backgroundColor)),
+              defaultName: contrast(parseRgba(defaultName.color), parseRgba(defaultName.backgroundColor)),
+            },
+            nonText: {
+              verifiedBorderVsRoom: contrast(parseRgba(verifiedMarker.borderTopColor), roomBg),
+              inferredBorderVsFill: contrast(parseRgba(inferredMarker.borderTopColor), parseRgba(inferredMarker.backgroundColor)),
+              inferredBorderVsRoom: contrast(parseRgba(inferredMarker.borderTopColor), roomBg),
+              unassignedBorderVsFill: contrast(parseRgba(unassignedMarker.borderTopColor), parseRgba(unassignedMarker.backgroundColor)),
+              unassignedBorderVsRoom: contrast(parseRgba(unassignedMarker.borderTopColor), roomBg),
+              panelBorderVsFill: contrast(parseRgba(panelMarker.borderTopColor), parseRgba(panelMarker.backgroundColor)),
+              panelBorderVsRoom: contrast(parseRgba(panelMarker.borderTopColor), roomBg),
+              selectedRingVsRoom: contrast(selectedRing, roomBg),
+              selectedRingVsWhiteHalo: contrast(selectedRing, whiteHalo),
+              circuitRingVsRoom: contrast(circuitRing, roomBg),
+              circuitRingVsWhiteHalo: contrast(circuitRing, whiteHalo),
+              whiteHaloVsDarkPhoto: contrast(whiteHalo, darkPhoto),
+              focusRingVsRoom: contrast(parseRgba(focusOutlineColor), roomBg),
+              focusRingVsWhiteHalo: contrast(parseRgba(focusOutlineColor), white),
+              viewportBorderVsWhite: contrast(viewportBorder, white),
+              viewportBorderVsViewport: contrast(viewportBorder, viewportBg),
+              sketchOutlineVsSketch: contrast(sketchOutline, sketchBg),
+              selectBorderVsWhite: contrast(selectBorder, white),
+            },
+          };
+        }, focusedCircuitInferred.btnOutlineColor);
+
+        assert.equal(enabledContrast.allEnabledOpaque, true, 'All measured map pins are enabled at full opacity');
+        for (const [label, ratio] of Object.entries(enabledContrast.text)) {
+          assert.ok(ratio >= 4.5, 'Enabled text contrast ' + label + ' expected >= 4.5, got ' + ratio);
+        }
+        for (const [label, ratio] of Object.entries(enabledContrast.nonText)) {
+          assert.ok(ratio >= 3.0, 'Enabled non-text contrast ' + label + ' expected >= 3.0, got ' + ratio);
+        }
+
+        // Separately measure enabled placement editor controls and draft pin contrast.
+        await button('Move pin: Bench outlet · Ground floor · Closet (room 1)', page).click();
+        const editorContrast = await page.evaluate(() => {
+          const parseRgba = value => {
+            const m = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/.exec(value);
+            return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+          };
+          const lum = rgb => rgb.slice(0, 3).map(v => {
+            const c = v / 255;
+            return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+          const contrast = (a, b) => {
+            const [l1, l2] = [lum(a), lum(b)].sort((x, y) => y - x);
+            return Number(((l1 + 0.05) / (l2 + 0.05)).toFixed(2));
+          };
+          const editor = document.querySelector('#placement-editor');
+          const input = document.querySelector('#pin-x');
+          const cancel = document.querySelector('#cancel-location');
+          const draft = document.querySelector('#map-draft-pin');
+          const white = [255, 255, 255, 1];
+          const editorBg = parseRgba(getComputedStyle(editor).backgroundColor);
+          const cancelShadow = parseRgba(getComputedStyle(cancel).boxShadow.match(/rgba?\([^)]+\)/)[0]);
+          return {
+            controlsEnabledOpaque: !input.disabled && !cancel.disabled &&
+              parseFloat(getComputedStyle(input).opacity) === 1 &&
+              parseFloat(getComputedStyle(cancel).opacity) === 1 &&
+              parseFloat(getComputedStyle(draft).opacity) === 1,
+            editorBorderVsEditor: contrast(parseRgba(getComputedStyle(editor).borderTopColor), editorBg),
+            inputBorderVsWhite: contrast(parseRgba(getComputedStyle(input).borderTopColor), white),
+            cancelButtonBorderVsEditor: contrast(cancelShadow, editorBg),
+            draftBorderVsFill: contrast(parseRgba(getComputedStyle(draft).borderTopColor), parseRgba(getComputedStyle(draft).backgroundColor)),
+          };
+        });
+        assert.equal(editorContrast.controlsEnabledOpaque, true);
+        for (const [label, ratio] of Object.entries(editorContrast)) {
+          if (label === 'controlsEnabledOpaque') continue;
+          assert.ok(ratio >= 3.0, 'Editor non-text contrast ' + label + ' expected >= 3.0, got ' + ratio);
+        }
+
+        // Cancel placement edit, check image-floor zoom controls and fictional edge pin reachability
+        // via tap, keyboard, and accessible list, then verify stored records are untouched.
+        await button('Cancel pin edit', page).click();
+        await combobox('View floor plan', page).selectOption({ label: 'Basement' });
+        const edgePin = button('Corner sensor · Basement · No room pin · Other · Unassigned', page);
+        await edgePin.waitFor();
+        const edgeMetrics = await edgePin.evaluate(btn => {
+          const vp = document.querySelector('#map-viewport');
+          const vr = vp.getBoundingClientRect();
+          const br = btn.getBoundingClientRect();
+          const clippedWidth = Math.max(0, Math.min(br.right, vr.right - vp.clientLeft) - Math.max(br.left, vr.left + vp.clientLeft));
+          const clippedHeight = Math.max(0, Math.min(br.bottom, vr.bottom - vp.clientTop) - Math.max(br.top, vr.top + vp.clientTop));
+          return {
+            nominalWidth: br.width, nominalHeight: br.height,
+            clippedWidth, clippedHeight,
+            zoomButtonShadow: getComputedStyle(document.querySelector('#zoom-in')).boxShadow,
+          };
+        });
+        assert.ok(edgeMetrics.nominalWidth >= 44 && edgeMetrics.nominalHeight >= 44);
+        assert.ok(edgeMetrics.clippedWidth >= 44 && edgeMetrics.clippedHeight >= 44,
+          'Edge pin at x=0 fits inside viewport padding unclipped at 100%');
+        // Edge pin is reachable via actual tap, keyboard Tab+Enter, and device list Inspect button.
+        await edgePin.tap();
+        assert.equal(await edgePin.getAttribute('aria-pressed'), 'true');
+        await button('Clear map selection', page).click();
+        await tabTo(edgePin);
+        assert.equal(await edgePin.evaluate(el => el.matches(':focus-visible')), true);
+        await page.keyboard.press('Enter');
+        assert.equal(await edgePin.getAttribute('aria-pressed'), 'true');
+        await button('Clear map selection', page).click();
+        await button('Inspect Corner sensor · Basement · No room', page).click();
+        assert.equal(await edgePin.getAttribute('aria-pressed'), 'true');
+
+        // Press, drag, and release on an image plan must also restore hover names afterward.
+        await page.getByRole('checkbox', { name: 'Show device names on the map' }).uncheck();
+        await button('Clear map selection', page).click();
+        await page.locator('#map-viewport').scrollIntoViewIfNeeded();
+        const planBox = await page.locator('#saved-plan').boundingBox();
+        await page.mouse.move(planBox.x + 18, planBox.y + 18);
+        await page.mouse.down();
+        await page.mouse.move(planBox.x + 38, planBox.y + 28, { steps: 3 });
+        assert.equal(await page.locator('#map-pins .pin-hovered').count(), 0);
+        await page.mouse.up();
+        const sumpPin = button('Sump plug · Basement · No room pin · Hardwired equipment · Verified', page);
+        const sumpBox = await sumpPin.locator('.pin-marker').boundingBox();
+        await page.mouse.move(sumpBox.x + sumpBox.width / 2, sumpBox.y + sumpBox.height / 2);
+        assert.equal(await sumpPin.evaluate(el => el.classList.contains('pin-hovered')), true);
+        assert.equal(await sumpPin.locator('.pin-name').isVisible(), true);
+        await page.mouse.move(1, 1);
+
+        const mZoom = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(edgeMetrics.zoomButtonShadow);
+        const lum = rgb => rgb.map(v => {
+          const c = v / 255;
+          return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        }).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+        const zoomContrast = Number(((lum([255, 255, 255]) + 0.05) / (lum([Number(mZoom[1]), Number(mZoom[2]), Number(mZoom[3])]) + 0.05)).toFixed(2));
+        assert.ok(zoomContrast >= 3.0, 'Zoom button border contrast expected >= 3.0, got ' + zoomContrast);
+
+        const stored = await page.evaluate(() => new Promise((resolve, reject) => {
+          const open = indexedDB.open('breaker-guru');
+          open.onsuccess = () => {
+            const db = open.result;
+            const req = db.transaction('workspaces').objectStore('workspaces').get('sample');
+            req.onsuccess = () => { db.close(); resolve(req.result); };
+            req.onerror = () => reject(req.error);
+          };
+          open.onerror = () => reject(open.error);
+        }));
+        assert.equal(stored.revision, 'pin-contrast-r1');
+        assert.deepEqual(stored.points.find(p => p.id === 'p-verified').placement, { x: 0.42, y: 0.3 });
+        assert.equal(stored.points.find(p => p.id === 'p-unassigned').assignment, null);
+      } finally {
+        await context.close();
+      }
+    }),
+
     // 7. Mobile-width room lookup: recorded summaries, device filter, circuit
     // select, floor map, and main-panel room focus.
     runPhase('room circuit lookup, map, and panel-room focus', async () => {

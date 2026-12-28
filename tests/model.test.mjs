@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyEdit, clearPlacement, emptyDirectory, migrateLegacy, removeFloorPlan, setBlankSketch, setFloorPlan, setPlacement, validate } from '../dist/model.js';
 import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dist/plan-format.js';
-import { percentPosition, pointOnImage } from '../dist/placement.js';
+import { percentPosition, pointOnImage, resolvePointerPinTarget } from '../dist/placement.js';
 import { circuitView, resolveSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls, targetGroups } from '../dist/switches.js';
 import { panelCardProjection } from '../dist/panel-card.js';
@@ -2112,4 +2112,45 @@ test('room summaries count recorded device, circuit and unassigned links only', 
   };
   assert.deepEqual(summarizeRoom(reversed, 'kitchen'), kitchen);
   assert.deepEqual(directory, snapshot);
+});
+
+test('pointer pin target resolution aligns hover and click across neighboring, overlapping, and panel markers', () => {
+  const circlePin = (target, cx, cy, pressed = false) => ({
+    target,
+    marker: { left: cx - 14, top: cy - 14, width: 28, height: 28 },
+    hit: { left: cx - 22, top: cy - 22, width: 44, height: 44 },
+    circular: true,
+    pressed,
+  });
+  const rectPin = (target, cx, cy, width, height, hitWidth = Math.max(44, width + 8), pressed = false) => ({
+    target,
+    marker: { left: cx - width / 2, top: cy - height / 2, width, height },
+    hit: { left: cx - hitWidth / 2, top: cy - 22, width: hitWidth, height: 44 },
+    circular: false,
+    pressed,
+  });
+
+  // 32px neighbor pair: B's invisible 44px box covers +10..+14px of A's visible 28px circle.
+  const pair32 = [circlePin('A', 100, 100), rectPin('B', 132, 100, 28, 28, 44)];
+  assert.equal(resolvePointerPinTarget(pair32, 111, 100), 'A');
+  assert.equal(resolvePointerPinTarget(pair32, 115, 100), 'A');
+  assert.equal(resolvePointerPinTarget(pair32, 117, 100), 'B');
+  assert.equal(resolvePointerPinTarget(pair32, 121, 100), 'B');
+  assert.equal(resolvePointerPinTarget(pair32, 81, 100), 'A');
+  assert.equal(resolvePointerPinTarget(pair32, 50, 100), null);
+
+  // 24px overlapping visible markers: nearest center wins; exact midpoint tie prefers pressed, else topmost.
+  const pair24 = [circlePin('A', 100, 100), circlePin('B', 124, 100)];
+  assert.equal(resolvePointerPinTarget(pair24, 111, 100), 'A');
+  assert.equal(resolvePointerPinTarget(pair24, 113, 100), 'B');
+  assert.equal(resolvePointerPinTarget(pair24, 112, 100), 'B');
+  const pair24PressedA = [circlePin('A', 100, 100, true), circlePin('B', 124, 100, false)];
+  assert.equal(resolvePointerPinTarget(pair24PressedA, 112, 100), 'A');
+
+  // Panel (49x26) + adjacent device pair: device's transparent 44px hit box overlaps panel's right edge.
+  const panelPair = [rectPin('Panel', 100, 100, 49, 26, 56), circlePin('Dev', 142, 100)];
+  assert.equal(resolvePointerPinTarget(panelPair, 123, 100), 'Panel');
+  assert.equal(resolvePointerPinTarget(panelPair, 125.5, 100), 'Panel');
+  assert.equal(resolvePointerPinTarget(panelPair, 127.5, 100), 'Dev');
+  assert.equal(resolvePointerPinTarget(panelPair, 132, 100), 'Dev');
 });
