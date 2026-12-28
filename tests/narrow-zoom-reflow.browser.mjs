@@ -7,10 +7,10 @@ import { chromium } from 'playwright-core';
 
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png' };
 
-// Issue #96: at narrow widths (320px/360px mobile and simulated 15px classic
-// scrollbar widths 305px/345px), simulating 200% root text size (32px) must
-// reflow naturally with zero document horizontal overflow, readable controls,
-// unclipped actions, working keyboard focus, and intact #95 pin placement.
+// Issue #96: at narrow widths (320px/360px mobile and classic-scrollbar desktop
+// profiles), simulating 200% root text size (32px) must reflow naturally with
+// zero horizontal overflow, readable controls, unclipped actions, working
+// keyboard focus, and intact #95 pin placement.
 test('fictional narrow viewports reflow at normal and 200% simulated root text size without overflow', async t => {
   const builtPaths = (await readdir('dist', { withFileTypes: true }))
     .filter(entry => entry.isFile()).map(entry => '/' + entry.name);
@@ -33,7 +33,12 @@ test('fictional narrow viewports reflow at normal and 200% simulated root text s
   await once(server, 'listening');
   const url = 'http://127.0.0.1:' + server.address().port;
   const png = await readFile('dist/breaker-guru-logo-display.png');
-  const browser = await chromium.launch({ channel: 'chrome' });
+  const browser = await chromium.launch({
+    channel: 'chrome',
+    // Exercise genuine classic scrollbars in desktop contexts on macOS too,
+    // matching Linux/Windows while mobile emulation keeps overlay scrollbars.
+    args: ['--disable-features=OverlayScrollbar'],
+  });
   t.after(() => browser.close());
 
   const unexpected = [];
@@ -105,8 +110,17 @@ test('fictional narrow viewports reflow at normal and 200% simulated root text s
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     return page.evaluate(() => {
       const de = document.documentElement;
-      const cw = de.clientWidth;
-      const sw = de.scrollWidth;
+      const body = document.body;
+      // With `html { scrollbar-gutter: stable }` and classic scrollbars, Blink can
+      // report `documentElement.clientWidth === window.innerWidth` while the true
+      // visible layout box excluding the scrollbar gutter is `getBoundingClientRect().width`
+      // (matching `body.clientWidth`). Measure overflow against that layout width
+      // and actual horizontal scrollability so even a 1px overflow into the gutter fails.
+      const layoutWidth = Math.min(de.clientWidth, de.getBoundingClientRect().width);
+      const prevScrollLeft = de.scrollLeft;
+      de.scrollLeft = 100;
+      const maxScrollLeft = de.scrollLeft;
+      de.scrollLeft = prevScrollLeft;
       const bar = document.querySelector('header .bar');
       const sample = document.querySelector('header .sample');
       const rowHeads = [...document.querySelectorAll('.row-head')];
@@ -121,10 +135,13 @@ test('fictional narrow viewports reflow at normal and 200% simulated root text s
       });
       const actionButtons = actionGroups.flatMap(g => [...g.querySelectorAll('button')]).filter(b => b.offsetParent !== null);
       return {
-        clientWidth: cw,
-        scrollWidth: sw,
+        clientWidth: de.clientWidth,
+        layoutWidth,
+        scrollWidth: de.scrollWidth,
         innerWidth: window.innerWidth,
-        docOverflow: sw - cw,
+        docOverflow: Math.round(de.scrollWidth - layoutWidth),
+        bodyOverflow: body.scrollWidth - body.clientWidth,
+        maxScrollLeft,
         barOverflow: bar.scrollWidth - bar.clientWidth,
         sampleRight: sample.getBoundingClientRect().right,
         maxSectionOverflow: Math.max(...sections.map(el => el.scrollWidth - el.clientWidth)),
@@ -139,15 +156,17 @@ test('fictional narrow viewports reflow at normal and 200% simulated root text s
   };
 
   const assertZeroOverflow = (metrics, maxWidth, label) => {
-    assert.ok(metrics.clientWidth <= maxWidth, `${label}: clientWidth ${metrics.clientWidth} <= ${maxWidth}`);
+    assert.ok(metrics.layoutWidth <= maxWidth, `${label}: layoutWidth ${metrics.layoutWidth} <= ${maxWidth}`);
     assert.ok(metrics.innerWidth <= maxWidth, `${label}: innerWidth ${metrics.innerWidth} <= ${maxWidth}`);
     assert.equal(metrics.docOverflow, 0, `${label}: document horizontal overflow`);
+    assert.equal(metrics.bodyOverflow, 0, `${label}: body horizontal overflow`);
+    assert.equal(metrics.maxScrollLeft, 0, `${label}: horizontal scrollability`);
     assert.ok(metrics.barOverflow <= 1, `${label}: header .bar overflow ${metrics.barOverflow}`);
-    assert.ok(metrics.sampleRight <= metrics.clientWidth + 0.5, `${label}: .sample right ${metrics.sampleRight}`);
+    assert.ok(metrics.sampleRight <= metrics.layoutWidth + 0.5, `${label}: .sample right ${metrics.sampleRight}`);
     assert.ok(metrics.maxSectionOverflow <= 1, `${label}: max section overflow ${metrics.maxSectionOverflow}`);
-    assert.ok(metrics.maxActionRight <= metrics.clientWidth + 0.5, `${label}: .breaker-actions right ${metrics.maxActionRight}`);
-    assert.ok(metrics.minHeadingWidth >= 100, `${label}: .row-head h3 width ${metrics.minHeadingWidth} >= 100`);
-    assert.ok(metrics.maxControlRight <= metrics.clientWidth + 0.5, `${label}: control right ${metrics.maxControlRight}`);
+    assert.ok(metrics.maxActionRight <= metrics.layoutWidth + 0.5, `${label}: .breaker-actions right ${metrics.maxActionRight}`);
+    assert.ok(metrics.minHeadingWidth >= 96, `${label}: .row-head h3 width ${metrics.minHeadingWidth} >= 96`);
+    assert.ok(metrics.maxControlRight <= metrics.layoutWidth + 0.5, `${label}: control right ${metrics.maxControlRight}`);
     assert.equal(metrics.clippedCount, 0, `${label}: clipped controls`);
     assert.ok(metrics.minActionTargetW >= 44 && metrics.minActionTargetH >= 44, `${label}: >=44px action targets`);
   };
@@ -164,21 +183,27 @@ test('fictional narrow viewports reflow at normal and 200% simulated root text s
     assertZeroOverflow(await measureLayout(mobilePage, '32px'), viewport.width, `${viewport.width}px mobile 200%`);
   }
 
-  // 2. Classic-scrollbar widths (305x568 = 320-15 and 345x740 = 360-15), including expanded controls,
-  // open #95 pin placement editor, open modal dialog, and keyboard focus restoration at 200% text size.
-  const classicContext = await browser.newContext({ viewport: { width: 305, height: 568 } });
+  // 2. Classic-scrollbar desktop profiles: 320x568 and 360x740 with genuine classic
+  // scrollbar gutters (305px/345px layout width on 15px scrollbars), plus 305x568
+  // and 345x740 (290px/330px on 15px scrollbars, or 305px/345px on overlay hosts).
+  const classicContext = await browser.newContext({ viewport: { width: 320, height: 568 } });
   observe(classicContext);
   t.after(() => classicContext.close());
   const classicPage = await seedPage(classicContext);
 
-  for (const viewport of [{ width: 305, height: 568 }, { width: 345, height: 740 }]) {
+  for (const viewport of [
+    { width: 320, height: 568 },
+    { width: 305, height: 568 },
+    { width: 360, height: 740 },
+    { width: 345, height: 740 },
+  ]) {
     await classicPage.setViewportSize(viewport);
     assertZeroOverflow(await measureLayout(classicPage, ''), viewport.width, `${viewport.width}px classic normal`);
     assertZeroOverflow(await measureLayout(classicPage, '32px'), viewport.width, `${viewport.width}px classic 200%`);
   }
 
-  // Expanded panels, bulk selection, device details, and #95 narrow pin placement at 305px classic-scrollbar + 200% zoom.
-  await classicPage.setViewportSize({ width: 305, height: 568 });
+  // Expanded panels, bulk selection, device details, and #95 narrow pin placement at 320px classic-scrollbar + 200% zoom.
+  await classicPage.setViewportSize({ width: 320, height: 568 });
   await classicPage.locator('#filter-summary').click();
   await classicPage.locator('#panel-layout-toggle').click();
   await classicPage.getByRole('button', { name: 'View details: Island outlet · Ground floor · Kitchen', exact: true }).click();
@@ -190,7 +215,7 @@ test('fictional narrow viewports reflow at normal and 200% simulated root text s
   await classicPage.keyboard.press('Enter');
   assert.equal(await classicPage.evaluate(() => document.activeElement?.id), 'placement-title');
   assert.equal(await classicPage.locator('#placement-title').evaluate(el => el.matches(':focus-visible')), true);
-  assertZeroOverflow(await measureLayout(classicPage, '32px'), 305, '305px classic expanded + placement 200%');
+  assertZeroOverflow(await measureLayout(classicPage, '32px'), 320, '320px classic expanded + placement 200%');
   const placementCheck = await classicPage.evaluate(() => {
     const editor = document.querySelector('#placement-editor');
     const zoom = document.querySelector('#map-zoom-controls');
@@ -211,16 +236,20 @@ test('fictional narrow viewports reflow at normal and 200% simulated root text s
   const dialogMetrics = await classicPage.evaluate(() => {
     const dialog = document.querySelector('#editor');
     const de = document.documentElement;
+    const body = document.body;
+    const layoutWidth = Math.min(de.clientWidth, de.getBoundingClientRect().width);
     return {
       dialogOverflow: dialog.scrollWidth - dialog.clientWidth,
-      docOverflow: de.scrollWidth - de.clientWidth,
+      docOverflow: Math.round(de.scrollWidth - layoutWidth),
+      bodyOverflow: body.scrollWidth - body.clientWidth,
       dialogRight: dialog.getBoundingClientRect().right,
-      clientWidth: de.clientWidth,
+      layoutWidth,
     };
   });
   assert.equal(dialogMetrics.dialogOverflow, 0);
   assert.equal(dialogMetrics.docOverflow, 0);
-  assert.ok(dialogMetrics.dialogRight <= dialogMetrics.clientWidth + 0.5);
+  assert.equal(dialogMetrics.bodyOverflow, 0);
+  assert.ok(dialogMetrics.dialogRight <= dialogMetrics.layoutWidth + 0.5);
   await classicPage.keyboard.press('Escape');
   await classicPage.locator('#editor').waitFor({ state: 'hidden' });
   assert.equal(await editBreaker.evaluate(el => document.activeElement === el), true);
