@@ -1071,7 +1071,7 @@ editTypes.forEach((type, index) => { editButtons[index]!.onclick = () => edit(ty
 cancel.onclick = () => editor.close();
 editor.oncancel = event => { if (submit.disabled) event.preventDefault(); };
 search.oninput = renderFilteredViews;
-for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filterConfidence, sort]) {
+for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filterConfidence]) {
   target.onchange = () => {
     if (target === filterFloor) {
       populateFilterRooms();
@@ -1081,6 +1081,12 @@ for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filter
     renderFilteredViews();
   };
 }
+// The map orders its own list and only needs to know which devices match, so
+// reordering the directory leaves it alone unless a Show on map pin must go.
+sort.onchange = () => {
+  if (spotlightPin) renderFilteredViews();
+  else renderPoints();
+};
 // The button hides once nothing is filtered, so focus moves to the search field.
 clearFilters.onclick = () => { resetFilters(); renderFilteredViews(); search.focus(); };
 
