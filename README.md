@@ -24,14 +24,15 @@ untouched and try the new build in a separate origin or browser profile.
 
 Use a separate origin or browser profile for private previews so they
 do not upgrade or share another workspace. The commands below use port
-4173; choose an unused port if that origin already has a workspace.
+4173; choose an unused port (`npm run serve -- 4174`) if that origin
+already has a workspace.
 
-With Node.js 24+ and Python 3 (used only to serve the built files):
+With Node.js 24+ (the version CI uses, declared in `package.json` `engines`):
 
 ```sh
 npm ci
 npm run build
-python3 -m http.server 4173 --bind 127.0.0.1 --directory dist
+npm run serve
 ```
 
 Visit **http://127.0.0.1:4173**. Add a sample floor, room, breaker, and
@@ -275,7 +276,7 @@ do not need to run `npm run build` separately:
 
 - `npm test`: run `npm run build` (compile TypeScript, then copy the page,
   styles, and logo into `dist/`), then run the model tests against `dist/` with
-  Node's test runner. It does not need Chrome or Python.
+  Node's test runner. It does not need Chrome.
 - `npm run test:browser`: build and run the browser tests with installed
   Google Chrome and an ephemeral loopback server. It verifies touch-width
   entry, file transfer to a clean desktop context, printing, storage failure,
