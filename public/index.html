@@ -120,12 +120,6 @@
           <p id="map-filter-note" role="status"></p>
           <p id="plan-blank">No floor-plan image. You can still use the device directory above.</p>
           <div class="map-explore" id="map-explore" hidden>
-            <div class="inline" id="map-zoom-controls" aria-label="Floor-plan navigation">
-              <button type="button" id="zoom-out" class="secondary">Zoom out</button>
-              <button type="button" id="zoom-in" class="secondary">Zoom in</button>
-              <button type="button" id="zoom-reset" class="secondary">Reset view</button>
-              <span id="zoom-level" role="status">100%</span>
-            </div>
             <p id="image-map-help">Drag or scroll to pan, or use the arrow keys with the map focused. Hold Ctrl while scrolling to zoom. Inspecting a pin does not move it.</p>
             <p id="sketch-map-help" hidden>Scroll the page to see the full sketch. Inspecting a pin does not move it.</p>
             <div class="pin-legend">
@@ -144,21 +138,27 @@
             </div>
             <form id="placement-editor" aria-labelledby="placement-title" hidden>
               <fieldset id="placement-editor-fields">
-                <legend id="placement-title">Edit pin location</legend>
-                <p>Tap the plan to preview a location, or enter the position as percentages from the left and top. Nothing moves until you save.</p>
-                <div class="inline">
-                  <label>From left (%) <input id="pin-x" type="number" min="0" max="100" step="any" required></label>
-                  <label>From top (%) <input id="pin-y" type="number" min="0" max="100" step="any" required></label>
+                <legend id="placement-title" tabindex="-1">Edit pin location</legend>
+                <p class="placement-help">Tap the plan to preview a location, or enter percentages from the left and top. Nothing moves until you save.</p>
+                <div class="placement-coords">
+                  <label>From left (%) <input id="pin-x" type="number" inputmode="decimal" min="0" max="100" step="any" required></label>
+                  <label>From top (%) <input id="pin-y" type="number" inputmode="decimal" min="0" max="100" step="any" required></label>
                 </div>
               </fieldset>
               <p id="placement-remove-note" hidden>Clearing this pin removes only its location on the map. The device record, breaker assignment, and switch links stay in place.</p>
               <p id="placement-error" role="alert"></p>
-              <div class="inline">
+              <div class="inline placement-actions">
                 <button type="submit" id="save-location">Save pin location</button>
                 <button type="button" id="clear-location" class="secondary" hidden>Clear pin…</button>
                 <button type="button" id="cancel-location" class="secondary">Cancel pin edit</button>
               </div>
             </form>
+            <div class="inline" id="map-zoom-controls" aria-label="Floor-plan navigation">
+              <button type="button" id="zoom-out" class="secondary">Zoom out</button>
+              <button type="button" id="zoom-in" class="secondary">Zoom in</button>
+              <button type="button" id="zoom-reset" class="secondary">Reset view</button>
+              <span id="zoom-level" role="status">100%</span>
+            </div>
             <div id="map-viewport" role="region" tabindex="0" aria-label="Scrollable floor-plan map"
               aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight">
               <div id="map-stage">

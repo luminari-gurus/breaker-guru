@@ -20,6 +20,16 @@ export function percentPosition(horizontal: number, vertical: number): Placement
   return validPlacement(position) ? position : null;
 }
 
+export function formatPercent(fraction: number, digits: number): string {
+  const value = Number((fraction * 100).toFixed(digits));
+  return String(Object.is(value, -0) ? 0 : value);
+}
+
+export function placementPercentFields(point: Placement | undefined, digits: number): { x: string; y: string } {
+  if (!point || !validPlacement(point)) return { x: '', y: '' };
+  return { x: formatPercent(point.x, digits), y: formatPercent(point.y, digits) };
+}
+
 export type PinHitCandidate<T> = {
   target: T;
   marker: ImageRect;
