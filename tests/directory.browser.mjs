@@ -129,6 +129,56 @@ test('local directory browser flows pass in parallel with zero unexpected networ
 
   // Run independent browser scenarios concurrently in isolated contexts.
   const outcomes = await Promise.allSettled([
+    runPhase('manage recorded controllers from a light', async () => {
+      const context = await observedContext({ viewport: { width: 360, height: 740 } });
+      try {
+        const page = await context.newPage();
+        const base = { floorId: 'f', roomId: null, assignment: null };
+        await seedSnapshot(page, {
+          schemaVersion: 2, revision: 'controllers', floors: [{ id: 'f', name: 'Main' }],
+          rooms: [{ id: 'r', floorId: 'f', name: 'Loft' }], breakers: [],
+          points: [
+            { ...base, id: 'lamp', name: 'Lamp', kind: 'Light' },
+            { ...base, id: 'a', name: 'Entry', kind: 'Switch',
+              switchDetails: { role: null, style: null, targets: ['lamp'] } },
+            { ...base, id: 'b', roomId: 'r', name: 'Landing', kind: 'Switch' },
+          ],
+        });
+        const stale = await context.newPage();
+        await stale.goto(url);
+        const manage = 'Manage controlling switches';
+        const save = 'Save controlling switches';
+        const focusReturned = tab => tab.waitForSelector('#manage-switch-controls:focus');
+        for (const tab of [stale, page]) {
+          await button('View details: Lamp · Main · No room', tab).click();
+          await button(manage, tab).click();
+          const list = tab.locator('#switch-target-list');
+          assert.deepEqual(await list.locator('legend').allTextContents(), ['Main · No room', 'Main · Loft']);
+          const entry = list.getByRole('checkbox', { name: /Entry/ });
+          assert.equal(await entry.isChecked(), true);
+          assert.equal(await list.getByRole('checkbox', { name: /Landing/ }).isChecked(), false);
+          await entry.uncheck();
+        }
+        await page.getByRole('searchbox', { name: /Search switches/ }).fill('loft');
+        await page.locator('#switch-target-list').getByRole('checkbox', { name: /Landing/ }).check();
+        await page.locator('#switch-target-search').fill('Entry');
+        await page.locator('#switch-target-count').getByText(/1 hidden by search/).waitFor();
+        await button(save, page).click();
+        await focusReturned(page);
+        await page.locator('#record-b').getByText('Recorded controls: 1 — Lamp · Main · No room').waitFor();
+        await button(save, stale).click();
+        await stale.locator('#switch-error').getByText(/Not saved.*another tab/).waitFor();
+        assert.equal(await button(save, stale).isDisabled(), true);
+        await button('Cancel', stale.locator('#switch-editor')).click();
+        await focusReturned(stale);
+        await page.reload();
+        await button('View details: Lamp · Main · No room', page).click();
+        await button('View controlling switch: Landing · Main · Loft', page).waitFor();
+        assert.equal(await page.getByRole('button', { name: /View controlling switch: Entry/ }).count(), 0);
+      } finally {
+        await context.close();
+      }
+    }),
     runPhase('keyboard focus after record edits', async () => {
       const context = await observedContext();
       try {

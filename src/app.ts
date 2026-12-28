@@ -413,6 +413,11 @@ function renderDetails() {
     manage.id = 'manage-switch-controls';
     actions.append(manage, button('Delete selected switch', 'secondary', () => reviewSwitchDelete(point.id)));
   } else {
+    if (canBeControlled(point.kind)) {
+      const manage = button('Manage controlling switches', 'secondary', () => openSwitchEditor(point.id));
+      manage.id = 'manage-switch-controls';
+      actions.append(manage);
+    }
     actions.append(button('Delete selected device', 'secondary', () => reviewDeviceDelete(point.id)));
   }
   if (point.placement) actions.append(button('Show selected device on map', 'secondary', () => showOnMap(point.id)));
@@ -646,6 +651,13 @@ function renderPoints() {
     circuit.append(confidenceBadge(confidenceOf(item)));
     if (b) circuit.append(link(b.id, breakerName(b), 'breaker'));
     card.append(circuit);
+    if (item.kind === 'Switch') {
+      const targets = item.switchDetails?.targets ?? [];
+      const names = targets.slice(0, 2).map(id => labels.get(id)?.label).join(', ');
+      card.append(text('p', 'Recorded controls: ' + (targets.length
+        ? targets.length + ' — ' + names + (targets.length > 2 ? ' and ' + (targets.length - 2) + ' more' : '')
+        : 'None recorded.')));
+    }
     if (item.assignment?.evidence) card.append(text('p', 'Evidence: ' + item.assignment.evidence));
     if (confidenceOf(item) === 'inferred') {
       const verify = button('Mark verified…', 'secondary', () => {
