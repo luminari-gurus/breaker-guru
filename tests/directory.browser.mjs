@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
+import './circuit-selection.browser.mjs';
 
 const legacy = {
   revision: 'legacy',

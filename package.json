@@ -5,7 +5,7 @@
   "scripts": {
     "build": "tsc && node build.mjs",
     "test": "npm run build && node --test tests/model.test.mjs",
-    "test:browser": "npm run build && node --test tests/directory.browser.mjs tests/circuit-selection.browser.mjs"
+    "test:browser": "npm run build && node --test tests/directory.browser.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.65.2",
