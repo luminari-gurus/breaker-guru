@@ -111,6 +111,8 @@ let editing: { type: Edit['type']; id?: string; fromMap: boolean };
 // The layout slot a new breaker is being added from, so focus can return to it.
 let addingAtSlot: number | null = null;
 // Where the last new device was saved. Kept in memory only, so a reload forgets it.
+// A restored or erased workspace forgets it too: the replacement can reuse an ID
+// for a different record, and the room walk should start from the new records.
 let lastLocation: { floorId: string; roomId: string } | null = null;
 
 function text(tag: string, value: string) {
@@ -1182,6 +1184,8 @@ const syncBackup = setupBackup(() => directory, next => {
   selected.clear();
   activeRecord = null;
   spotlightPin = null;
+  // Only a successful restore or erase reaches here; cancels keep the room walk.
+  lastLocation = null;
   resetFilters();
   status.textContent = '';
   render();
