@@ -441,6 +441,16 @@ function renderFilteredViews() {
   syncPins();
 }
 
+function renderSortedViews() {
+  // Sort reorders the directory without changing which devices match. Map pins
+  // and the map list are membership-based and independently label-sorted, so
+  // they stay unless a filtered-out Show on map spotlight must be removed.
+  const hadSpotlight = spotlightPin !== null;
+  spotlightPin = null;
+  renderPoints();
+  if (hadSpotlight) syncPins();
+}
+
 function viewRoomDevices(roomId: string, floorId: string) {
   search.value = '';
   filterKind.value = '';
@@ -1071,7 +1081,7 @@ editTypes.forEach((type, index) => { editButtons[index]!.onclick = () => edit(ty
 cancel.onclick = () => editor.close();
 editor.oncancel = event => { if (submit.disabled) event.preventDefault(); };
 search.oninput = renderFilteredViews;
-for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filterConfidence, sort]) {
+for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filterConfidence]) {
   target.onchange = () => {
     if (target === filterFloor) {
       populateFilterRooms();
@@ -1081,6 +1091,7 @@ for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filter
     renderFilteredViews();
   };
 }
+sort.onchange = renderSortedViews;
 // The button hides once nothing is filtered, so focus moves to the search field.
 clearFilters.onclick = () => { resetFilters(); renderFilteredViews(); search.focus(); };
 

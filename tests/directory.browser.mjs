@@ -3280,6 +3280,88 @@ test('local directory browser flows pass in parallel with zero unexpected networ
       }
     }),
 
+    // Directory sort reorders cards without rebuilding map pins, unless a
+    // filtered-out Show on map spotlight must be removed.
+    runPhase('directory sort keeps map pins unless a spotlight is active', async () => {
+      const context = await observedContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        const page = await context.newPage();
+        await seedSnapshot(page, {
+          schemaVersion: 2, revision: 'sort-pins-r1',
+          floors: [{
+            id: 'ground', name: 'Ground floor',
+            sketch: { width: 1000, height: 750, rooms: [
+              { roomId: 'kitchen', x: 60, y: 80, width: 280, height: 240 },
+              { roomId: 'study', x: 380, y: 80, width: 280, height: 240 },
+            ] },
+          }],
+          rooms: [
+            { id: 'kitchen', floorId: 'ground', name: 'Kitchen' },
+            { id: 'study', floorId: 'ground', name: 'Study' },
+          ],
+          breakers: [
+            { id: 'b1', panelId: 'main', positions: ['1'], name: 'Kitchen', panelLabel: null, amps: 15, poles: 1 },
+            { id: 'b2', panelId: 'main', positions: ['2'], name: 'Study', panelLabel: null, amps: 15, poles: 1 },
+          ],
+          points: [
+            { id: 'outlet', floorId: 'ground', roomId: 'kitchen', name: 'Kettle outlet', kind: 'Outlet',
+              placement: { x: 0.2, y: 0.3 },
+              assignment: { breakerId: 'b1', confidence: 'verified', evidence: null } },
+            { id: 'lamp', floorId: 'ground', roomId: 'study', name: 'Desk lamp', kind: 'Light',
+              placement: { x: 0.55, y: 0.35 },
+              assignment: { breakerId: 'b2', confidence: 'inferred', evidence: null } },
+            { id: 'switch', floorId: 'ground', roomId: 'kitchen', name: 'Hall switch', kind: 'Switch',
+              placement: { x: 0.25, y: 0.55 }, assignment: null,
+              switchDetails: { role: null, style: null, targets: [] } },
+          ],
+        });
+        await page.locator('#filter-summary').click();
+        const pinIds = () => page.locator('#map-pins .map-pin[data-kind="marker"]').evaluateAll(nodes =>
+          nodes.map(node => node.dataset.point));
+        const markPins = () => page.evaluate(() => {
+          window.__sortPins = [...document.querySelectorAll('#map-pins .map-pin[data-kind="marker"]')];
+          window.__sortList = [...document.querySelectorAll('#map-device-lists li')];
+        });
+        const pinsUnchanged = () => page.evaluate(() => {
+          const pins = [...document.querySelectorAll('#map-pins .map-pin[data-kind="marker"]')];
+          const list = [...document.querySelectorAll('#map-device-lists li')];
+          return pins.length === window.__sortPins.length && pins.every((node, i) => node === window.__sortPins[i]) &&
+            list.length === window.__sortList.length && list.every((node, i) => node === window.__sortList[i]);
+        });
+        const directoryOrder = () => page.locator('#points article').evaluateAll(nodes => nodes.map(node => node.id));
+        await button('Desk lamp · Ground floor · Study pin · Light · Inferred', page).waitFor();
+        const beforeOrder = await directoryOrder();
+        await page.getByRole('checkbox', { name: 'Select Kettle outlet · Ground floor · Kitchen for bulk assignment' }).check();
+        await markPins();
+        const beforePins = await pinIds();
+        await combobox('Sort devices by', page).focus();
+        await combobox('Sort devices by', page).selectOption('room');
+        await page.waitForFunction(prev =>
+          [...document.querySelectorAll('#points article')].map(node => node.id).join() !== prev.join(), beforeOrder);
+        assert.notDeepEqual(await directoryOrder(), beforeOrder);
+        assert.deepEqual(await pinIds(), beforePins);
+        assert.equal(await pinsUnchanged(), true);
+        assert.equal(await page.getByRole('checkbox', { name: 'Select Kettle outlet · Ground floor · Kitchen for bulk assignment' }).isChecked(), true);
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'sort');
+        assert.equal(await page.locator('#device-count').textContent(), '3 of 3 devices');
+
+        await combobox('Filter by type', page).selectOption('Light');
+        await page.getByText('1 of 3 devices', { exact: true }).waitFor();
+        await button('Select circuit: 1 · Kitchen', page).click();
+        await button('Kettle outlet · Ground floor · Kitchen · Verified', page).click();
+        await button('Show selected device on map', page).click();
+        await button('Kettle outlet · Ground floor · Kitchen pin · Outlet · Verified', page).waitFor();
+        await page.getByText(/visible for context even though it does not match the filters/).waitFor();
+        await combobox('Sort devices by', page).selectOption('kind');
+        await page.getByText('1 of 3 devices', { exact: true }).waitFor();
+        assert.equal(await button('Kettle outlet · Ground floor · Kitchen pin · Outlet · Verified', page).count(), 0);
+        assert.equal(await page.getByText(/visible for context even though it does not match the filters/).count(), 0);
+        assert.equal(await button('Desk lamp · Ground floor · Study pin · Light · Inferred', page).count(), 1);
+      } finally {
+        await context.close();
+      }
+    }),
+
     // 8. Narrow-screen pin placement: no unexpected numeric autofocus, keyboard flow,
     // 44px targets, zero overflow, zoom-while-placing, and zoomed edge-pin check.
     runPhase('narrow-screen pin placement without numeric autofocus', async () => {

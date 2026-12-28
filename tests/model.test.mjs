@@ -206,6 +206,13 @@ test('search and filters combine and sort known values before unknown with deter
   assert.deepEqual(view({ sort: 'room' }), ['Z fixture', 'A loose', 'B plug']);
   assert.deepEqual(view({ sort: 'confidence' }), ['B plug', 'Z fixture', 'A loose']);
   assert.deepEqual(view({ sort: 'kind' }), ['B plug', 'A loose', 'Z fixture']);
+  const membership = sort => query(d, {
+    text: '', floor: '', room: '', kind: '', confidence: '', circuit: '', sort,
+  }).map(p => p.id).sort();
+  assert.deepEqual(membership('room'), membership('name'));
+  assert.deepEqual(membership('slot'), membership('name'));
+  assert.deepEqual(membership('kind'), membership('name'));
+  assert.deepEqual(membership('confidence'), membership('name'));
 });
 
 test('malformed current snapshots with illegal refs, duplicates or kinds are refused', () => {
