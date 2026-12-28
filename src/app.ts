@@ -1,3 +1,4 @@
+import { updateLiveText } from './live-text.js';
 import {
   deviceLabels, floorChoices, floorLabels, localRoomLabels, locationLabel,
   roomActionLabels, roomChoices, stableByName, unassignedRoomLabel,
@@ -106,7 +107,7 @@ let activeRecord: Selection = null;
 let spotlightPin: string | null = null;
 // Verifying removes the button that opened the dialog, so focus returns to its container.
 let verifiedFocus: 'card' | 'detail' = 'card';
-let editing: { type: Edit['type']; id?: string };
+let editing: { type: Edit['type']; id?: string; fromMap: boolean };
 // The layout slot a new breaker is being added from, so focus can return to it.
 let addingAtSlot: number | null = null;
 // Where the last new device was saved. Kept in memory only, so a reload forgets it.
@@ -184,7 +185,7 @@ function evidenceLossName(loss: { breaker: Breaker | null }) {
 }
 
 function edit(type: Edit['type'], id?: string, initialFloor?: string) {
-  editing = { type, id };
+  editing = { type, id, fromMap: initialFloor !== undefined };
   addingAtSlot = null;
   form.reset();
   error.textContent = editorStatus.textContent = '';
@@ -610,7 +611,7 @@ function renderPoints() {
   const rows = query(directory, activeFilters());
   const labels = deviceLabels(directory);
   const { point: active } = resolveSelection(directory, activeRecord);
-  element('#device-count').textContent = rows.length + ' of ' + directory.points.length + ' devices';
+  updateLiveText(element('#device-count'), rows.length + ' of ' + directory.points.length + ' devices');
   const filterCount = activeFilterCount();
   filterSummary.textContent = 'Filters and sorting' + (filterCount ? ' · ' + filterCount + ' active' : '');
   clearFilters.hidden = !filterCount && !search.value.trim();
@@ -683,10 +684,10 @@ function syncStickyHeights() {
 function syncSelection(visibleIds: readonly string[]) {
   const visible = new Set(visibleIds);
   const hidden = [...selected].filter(id => !visible.has(id)).length;
-  element('#selection-count').textContent = selected.size
+  updateLiveText(element('#selection-count'), selected.size
     ? selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by filters' : '') +
       (directory.breakers.length ? '' : ' · Add a breaker before assigning them')
-    : 'No devices selected';
+    : 'No devices selected');
   bulkActions.classList.toggle('active', selected.size > 0);
   bulkActions.hidden = !directory.points.length;
   syncStickyHeights();
@@ -1069,6 +1070,22 @@ for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filter
 // The button hides once nothing is filtered, so focus moves to the search field.
 clearFilters.onclick = () => { resetFilters(); renderFilteredViews(); search.focus(); };
 
+const recordLists = { floor: 'floors', room: 'rooms', breaker: 'breakers', point: 'points' } as const;
+
+function focusSavedRecord({ type, id, fromMap }: typeof editing) {
+  if (addingAtSlot !== null && focusPanelSlot(layoutView, addingAtSlot)) return;
+  // applyEdit appends new records. Use their IDs, independent of display order or duplicate names.
+  const savedId = id ?? directory[recordLists[type]].at(-1)?.id;
+  if (fromMap) {
+    const action = Array.from(document.querySelectorAll<HTMLButtonElement>('#map-directory [data-edit-record]'))
+      .find(button => button.dataset.editRecord === savedId);
+    // A floor move or active filter can remove the row. Stay in the same map.
+    (action ?? element('#map-add-device')).focus();
+    return;
+  }
+  if (!savedId || !focusRecord(savedId)) element('#add-' + type).focus();
+}
+
 form.onsubmit = async event => {
   event.preventDefault();
   if (submit.disabled) return;
@@ -1105,17 +1122,17 @@ form.onsubmit = async event => {
   if (type === 'point' && !id) lastLocation = { floorId: floor.value, roomId: room.value };
   const savedFloorId = floor.value;
   const savedRoomId = room.value || null;
-  if (!addAnother) editor.close();
+  // Replace old openers while the dialog is still modal.
   render();
-  status.textContent = 'Saved in this browser.';
   if (addAnother) {
-    edit('point');
+    edit('point', undefined, editing.fromMap ? savedFloorId : undefined);
     editorStatus.textContent = 'Saved ' + name.trim() + ' · ' + locationLabel(directory, savedFloorId, savedRoomId) + '. Add the next device.';
     nameInput.focus();
     return;
   }
-  if (addingAtSlot !== null) focusPanelSlot(layoutView, addingAtSlot);
-  if (id && !focusRecord(id)) element('#add-' + type).focus();
+  editor.close();
+  focusSavedRecord(editing);
+  status.textContent = 'Saved in this browser.';
 };
 
 const enablePanelPrint = setupPanelPrint(() => directory);

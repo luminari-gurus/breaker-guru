@@ -1,3 +1,4 @@
+import { updateLiveText } from './live-text.js';
 import { deviceLabels, floorLabels, localRoomLabels, unassignedRoomLabel } from './labels.js';
 import { clearPlacement, floorSurface, setPlacement, type DeviceKind, type Directory, type Point } from './model.js';
 import { setPanelPlacement } from './panel-config.js';
@@ -84,7 +85,7 @@ export function setupPins(
         (origin.y - padding.y) * scale / old + padding.y - anchor.y);
     }
     else viewport.scrollTo(0, 0);
-    get('zoom-level').textContent = Math.round(scale * 100) + '%';
+    updateLiveText(get('zoom-level'), Math.round(scale * 100) + '%');
     zoomIn.disabled = level === levels.length - 1;
     zoomOut.disabled = level === 0;
     setHoveredPin(null);
@@ -291,17 +292,17 @@ export function setupPins(
     const selectedInfo = selectedPoint ? labels.get(selectedPoint.id) : undefined;
     const otherFloor = selectedPoint ? floorsById.get(selectedPoint.floorId) : undefined;
     const floorHasPlan = directory.floors.some(record => record.id === floor.value && floorSurface(record));
-    selection.textContent = selectedPoint
+    updateLiveText(selection, selectedPoint
       ? 'Selected: ' + (selectedInfo?.shortName ?? selectedPoint.name) + ' · ' +
         (selectedInfo?.room ?? unassignedRoomLabel) + ' · ' + selectedPoint.kind + ' · ' +
         stateText[confidenceOf(selectedPoint)] +
         (onCurrentFloor ? (selectedPoint.placement ? ' · Placed' : ' · Not on plan') :
           ' · On ' + (otherFloor ?? 'another floor'))
-      : 'No device selected.';
-    get('map-circuit').textContent = breaker
+      : 'No device selected.');
+    updateLiveText(get('map-circuit'), breaker
       ? 'Selected circuit: ' + breakerName(breaker) + ' · ' + coverage.linked.length +
         (coverage.linked.length === 1 ? ' linked device' : ' linked devices')
-      : selectedPoint ? 'This device is unassigned. No circuit selected.' : 'No circuit selected.';
+      : selectedPoint ? 'This device is unassigned. No circuit selected.' : 'No circuit selected.');
     get('clear-active-record').hidden = !selectedPoint && !breaker;
     const pinPanel = get('map-pin-actions');
     const pinSummary = get('map-pin-summary');
@@ -309,17 +310,17 @@ export function setupPins(
     pinQuick.replaceChildren();
     if (!selectedPoint) {
       pinPanel.hidden = true;
-      pinSummary.textContent = '';
+      updateLiveText(pinSummary, '');
     } else {
       pinPanel.hidden = false;
       const shortName = selectedInfo?.shortName ?? selectedPoint.name;
       const roomName = selectedInfo?.room ?? unassignedRoomLabel;
       const deviceLabel = selectedInfo?.label ?? selectedPoint.name;
       const association = breaker ? breakerName(breaker) : 'Unassigned';
-      pinSummary.textContent = 'Selected pin: ' + shortName + ' · ' + roomName + ' · ' + selectedPoint.kind +
+      updateLiveText(pinSummary, 'Selected pin: ' + shortName + ' · ' + roomName + ' · ' + selectedPoint.kind +
         ' · Recorded association: ' + association + ' · ' + stateText[confidenceOf(selectedPoint)] +
         (onCurrentFloor ? (selectedPoint.placement ? ' · Placed' : ' · Not on plan') :
-          ' · On ' + (otherFloor ?? 'another floor'));
+          ' · On ' + (otherFloor ?? 'another floor')));
       const details = action('Device details', () => {
         selectPoint(selectedPoint.id, true);
       }, ' for selected pin: ' + deviceLabel);
@@ -361,7 +362,7 @@ export function setupPins(
     }
     if (extra) explanation += (explanation ? ' ' : '') +
       'The device requested with Show on map is visible for context even though it does not match the filters.';
-    note.textContent = explanation;
+    updateLiveText(note, explanation);
     setHoveredPin(null);
     pins.replaceChildren();
     list.replaceChildren();
@@ -401,6 +402,7 @@ export function setupPins(
         inspect.setAttribute('aria-pressed', String(selectedPoint?.id === point.id));
         inspect.disabled = Boolean(editing);
         const details = action('Edit record', () => openRecord(point.id, point.floorId), ': ' + deviceLabel);
+        details.dataset.editRecord = point.id;
         actions.append(inspect, action('Device details', () => selectPoint(point.id, true), ': ' + deviceLabel), details);
         if (floorHasPlan) {
           const place = action(point.placement ? 'Move pin' : 'Place pin', () => begin(point), ': ' + deviceLabel);

@@ -29,7 +29,7 @@
       <p>Look up a breaker or find the devices linked to it.</p>
       <p id="status" role="status">Opening local directory…</p>
       <noscript>Enable JavaScript to use the local directory.</noscript>
-      <section id="locations" aria-labelledby="location-title">
+      <section id="locations" tabindex="-1" aria-labelledby="location-title">
         <div class="section-head">
           <h2 id="location-title">Floors and rooms</h2>
           <div class="inline">
@@ -40,7 +40,7 @@
         <div id="location-list"></div>
       </section>
       <div class="columns">
-        <section id="panel-view" aria-labelledby="breaker-title">
+        <section id="panel-view" tabindex="-1" aria-labelledby="breaker-title">
           <div class="section-head">
             <div><small>Main panel</small><h2 id="breaker-title">Breakers</h2></div>
             <div class="inline">
@@ -61,7 +61,7 @@
           <div id="panel-layout" class="panel-layout" role="region" aria-label="Panel layout" hidden></div>
           <div id="breakers"></div>
         </section>
-        <section id="device-view" aria-labelledby="outlet-title">
+        <section id="device-view" tabindex="-1" aria-labelledby="outlet-title">
           <div class="section-head">
             <h2 id="outlet-title">Devices</h2>
             <button id="add-point" disabled>Add device</button>
@@ -108,7 +108,7 @@
           <div id="points"></div>
         </section>
       </div>
-      <section id="floor-plans" aria-labelledby="plan-title">
+      <section id="floor-plans" tabindex="-1" aria-labelledby="plan-title">
         <div class="section-head"><h2 id="plan-title">Floor plans</h2></div>
         <div class="plan-content">
           <label>View floor plan <select id="plan-floor" disabled></select></label>
@@ -199,7 +199,7 @@
           </section>
         </div>
       </section>
-      <section id="backup-tools" aria-labelledby="backup-title">
+      <section id="backup-tools" tabindex="-1" aria-labelledby="backup-title">
         <div class="section-head"><h2 id="backup-title">Workspace backups</h2></div>
         <div class="backup-content">
           <p>A full backup includes private floor plans, room sketches, pins, switch controls, panel settings, layout annotations, labels, and evidence notes. Store it somewhere private. This app never uploads it.</p>
