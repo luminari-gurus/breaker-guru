@@ -1,9 +1,11 @@
 # Contributing to Breaker Guru
 
-Breaker Guru is building a local-first directory for recorded home circuits.
-The [MVP tracker](https://github.com/luminari-gurus/breaker-guru/issues/2)
-lists what is in scope and which issues are ready to start. Read the
-[MVP plan](docs/mvp-plan.md) for the data model and privacy boundaries.
+Breaker Guru is a local-first directory for recorded home circuits. The MVP is
+built; current work is tracked in
+[open issues](https://github.com/luminari-gurus/breaker-guru/issues). The
+[README](README.md) describes current behavior. The [MVP plan](docs/mvp-plan.md)
+is a historical record of the original scope and privacy boundaries, and
+[future work](docs/future-work.md) collects ideas that are not yet implemented.
 
 ## Pick up a task
 
@@ -11,12 +13,29 @@ lists what is in scope and which issues are ready to start. Read the
    avoid duplicate work. If it has prerequisites, wait for them to land.
 2. Fork the repository and branch from `main`. Keep the PR focused on one
    independently reviewable change, with a linked issue and clear test evidence.
-3. Follow the local setup commands in the README once the app scaffold lands.
-   Until then, there is no app build to run; check documentation links and
-   formatting for docs-only contributions.
+3. Follow [Set up and test](#set-up-and-test). For docs-only changes, check
+   links and compare any commands with `package.json`; you do not need to run
+   the app or browser tests locally.
 4. State what you tested and what you could not verify. Prefer unit tests;
    use focused browser checks for behavior such as persistence, touch, and
    import/restore that depends on a real browser.
+
+## Set up and test
+
+Use Node.js 24+, the major version CI uses, and run `npm ci` once per checkout.
+To open the app, follow [Try it locally](README.md#try-it-locally), which also
+needs Python 3. Before opening a new build on an origin that already has a
+workspace, read the backup and upgrade note there.
+
+| Command | What it does | Also needs |
+| --- | --- | --- |
+| `npm run build` | Compiles TypeScript and copies static files into `dist/` | Nothing |
+| `npm test` | Runs the full app build, then the model tests against `dist/` | Nothing |
+| `npm run test:browser` | Runs the full app build, then the browser tests | Installed Google Chrome |
+
+A TypeScript error anywhere in the app fails `npm test` before any test runs.
+Pull requests run the model and browser tests in the
+[verify workflow](.github/workflows/verify.yml).
 
 ## Protect household data
 
