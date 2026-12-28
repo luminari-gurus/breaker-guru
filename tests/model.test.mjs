@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyEdit, clearPlacement, emptyDirectory, migrateLegacy, removeFloorPlan, setBlankSketch, setFloorPlan, setPlacement, validate } from '../dist/model.js';
 import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dist/plan-format.js';
-import { percentPosition, pointOnImage, resolvePointerPinTarget } from '../dist/placement.js';
+import {
+  formatPercent, percentPosition, placementPercentFields, pointOnImage, resolvePointerPinTarget,
+} from '../dist/placement.js';
 import { circuitView, resolveSelection, toggleCircuitSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls, targetGroups } from '../dist/switches.js';
 import { panelCardProjection } from '../dist/panel-card.js';
@@ -2163,4 +2165,29 @@ test('pointer pin target resolution aligns hover and click across neighboring, o
   assert.equal(resolvePointerPinTarget(panelPair, 125.5, 100), 'Panel');
   assert.equal(resolvePointerPinTarget(panelPair, 127.5, 100), 'Dev');
   assert.equal(resolvePointerPinTarget(panelPair, 132, 100), 'Dev');
+});
+
+test('placement percent formatting and narrow zoomed coordinate conversion stay exact and bounded', () => {
+  // Eliminates IEEE-754 noise on stored coordinates and normalizes signed zero.
+  assert.equal(formatPercent(0.29, 10), '29');
+  assert.equal(formatPercent(0.14, 10), '14');
+  assert.equal(formatPercent(-0, 2), '0');
+  assert.equal(formatPercent(0, 2), '0');
+  assert.equal(formatPercent(1, 2), '100');
+  assert.equal(formatPercent(1 / 3, 2), '33.33');
+
+  assert.deepEqual(placementPercentFields(undefined, 10), { x: '', y: '' });
+  assert.deepEqual(placementPercentFields({ x: -0.01, y: 0.5 }, 10), { x: '', y: '' });
+  assert.deepEqual(placementPercentFields({ x: Number.NaN, y: 0.5 }, 10), { x: '', y: '' });
+  const storedFields = placementPercentFields({ x: 0.29, y: 0.14 }, 10);
+  assert.deepEqual(storedFields, { x: '29', y: '14' });
+  assert.deepEqual(percentPosition(Number(storedFields.x), Number(storedFields.y)), { x: 0.29, y: 0.14 });
+
+  // Narrow-screen zoomed/scrolled image stage maps edge taps cleanly and rejects outer viewport padding.
+  const zoomedNarrowRect = { left: -120, top: -60, width: 720, height: 468 };
+  assert.deepEqual(pointOnImage(-120, -60, zoomedNarrowRect), { x: 0, y: 0 });
+  assert.deepEqual(pointOnImage(600, 408, zoomedNarrowRect), { x: 1, y: 1 });
+  assert.deepEqual(pointOnImage(240, 174, zoomedNarrowRect), { x: 0.5, y: 0.5 });
+  assert.equal(pointOnImage(-121, 100, zoomedNarrowRect), null);
+  assert.equal(pointOnImage(240, 409, zoomedNarrowRect), null);
 });

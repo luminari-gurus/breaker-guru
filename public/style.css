@@ -598,7 +598,7 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
     background: CanvasText;
     border-color: Canvas;
   }
-  .map-pin:focus-visible {
+  .map-pin:focus-visible, #placement-editor legend:focus-visible {
     outline: 3px solid Highlight;
     outline-offset: 2px;
   }
@@ -663,14 +663,61 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
 #map-device-lists h4 { margin: .5rem 0; }
 #map-device-lists ul { padding-left: 1.2rem; margin-block: .5rem 1rem; }
 #map-device-lists li { margin-block: .5rem; }
+#map-zoom-controls { align-items: center; }
+#zoom-level { font-size: .9rem; font-weight: 650; color: #154965; padding-inline: .25rem; }
 #placement-editor { border: 1px solid #577285; border-radius: .65rem; padding: 1rem; background: #eaf5fb; }
 #map-status { min-height: 1.5rem; }
-#placement-editor legend { font-weight: 700; }
+#placement-editor legend { font-weight: 700; width: 100%; overflow-wrap: anywhere; }
+#placement-editor legend:focus { outline: none; }
+#placement-editor legend:focus-visible { outline: 3px solid #0b3d91; outline-offset: 2px; border-radius: .25rem; }
+#placement-editor .placement-help { margin-top: .3rem; }
+#placement-editor .placement-coords {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.25rem), 1fr));
+  gap: .45rem .5rem;
+  max-width: 18rem;
+  margin-top: .5rem;
+}
+#placement-editor .placement-coords label {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  font-size: .88rem;
+}
+#placement-editor .placement-actions { margin-top: .6rem; }
 #placement-editor .inline { margin-top: .7rem; }
-#placement-editor input { width: 8rem; max-width: 100%; }
+#placement-editor input { width: 100%; max-width: 100%; }
 #placement-remove-note { margin-top: .65rem; }
 #placement-remove-note[hidden], #clear-location[hidden], #remove-plan[hidden] { display: none; }
 #placement-error { color: #a12c16; font-weight: 600; }
+@media (max-width: 34rem) {
+  #placement-editor { padding: .6rem .65rem; }
+  #placement-editor legend { font-size: .95rem; line-height: 1.25; }
+  #placement-editor .placement-help { font-size: .84rem; line-height: 1.3; margin-top: .25rem; }
+  #placement-editor .placement-coords { margin-top: .35rem; }
+  #placement-editor .placement-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.5rem), 1fr));
+    gap: .35rem;
+    margin-top: .45rem;
+  }
+  #placement-editor .placement-actions button {
+    padding: .35rem .45rem;
+    font-size: .84rem;
+    line-height: 1.15;
+  }
+  #placement-editor .placement-actions:has(#clear-location:not([hidden])) #save-location { grid-column: 1 / -1; }
+  #map-zoom-controls { gap: .25rem; }
+  #map-zoom-controls button {
+    flex: 1 1 3.4rem;
+    min-width: 44px;
+    padding: .35rem .35rem;
+    font-size: .82rem;
+    line-height: 1.15;
+  }
+  #zoom-level { font-size: .82rem; padding-inline: .1rem; }
+}
 
 .view-links {
   display: flex;

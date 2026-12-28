@@ -3,7 +3,9 @@ import { deviceLabels, floorLabels, localRoomLabels, unassignedRoomLabel } from 
 import { clearPlacement, floorSurface, setPlacement, type DeviceKind, type Directory, type Point } from './model.js';
 import { setPanelPlacement } from './panel-config.js';
 import { panelRoom } from './panel-positions.js';
-import { percentPosition, pointOnImage, resolvePointerPinTarget, type Placement } from './placement.js';
+import {
+  percentPosition, placementPercentFields, pointOnImage, resolvePointerPinTarget, type Placement,
+} from './placement.js';
 import { type circuitView } from './circuits.js';
 import { breakerName, byName, confidenceOf, textOrder } from './query.js';
 import { artboardHeight, artboardWidth } from './room-sketch.js';
@@ -14,8 +16,6 @@ const levels = [1, 1.5, 2, 3];
 const symbols: Record<DeviceKind, string> = { Outlet: 'O', Light: 'L', Switch: 'S', 'Hardwired equipment': 'H', Other: '?' };
 const stateText = { inferred: 'Inferred', verified: 'Verified', unassigned: 'Unassigned' };
 const stateMark = { inferred: '~', verified: '✓', unassigned: '–' };
-
-const percentText = (fraction: number, digits: number) => String(Number((fraction * 100).toFixed(digits)));
 
 function position(element: HTMLElement, point: Placement) {
   element.style.left = point.x * 100 + '%';
@@ -50,6 +50,7 @@ export function setupPins(
   const names = get<HTMLInputElement>('show-pin-names');
   const add = get<HTMLButtonElement>('map-add-device');
   const form = get<HTMLFormElement>('placement-editor');
+  const placementTitle = get('placement-title');
   const editorFields = get<HTMLFieldSetElement>('placement-editor-fields');
   const x = get<HTMLInputElement>('pin-x');
   const y = get<HTMLInputElement>('pin-y');
@@ -121,16 +122,16 @@ export function setupPins(
     placementInvoker = target.id === null ? null : invoker;
     removing = false;
     setHoveredPin(null);
-    get('placement-title').textContent = 'Edit pin location: ' + (target.id === null
+    placementTitle.textContent = 'Edit pin location: ' + (target.id === null
       ? target.name
       : deviceLabels(before).get(target.id)?.label ?? target.name);
     removeNote.textContent = target.id === null
       ? 'Clearing this pin removes only the panel’s location on the map. Its assigned room, slots, and breakers stay in place.'
       : 'Clearing this pin removes only its location on the map. The device record, breaker assignment, and switch links stay in place.';
     // Drops floating-point noise only, so saving an untouched field keeps its stored location.
-    const start = target.placement ?? suggested;
-    x.value = start ? percentText(start.x, 10) : '';
-    y.value = start ? percentText(start.y, 10) : '';
+    const start = placementPercentFields(target.placement ?? suggested, 10);
+    x.value = start.x;
+    y.value = start.y;
     error.textContent = '';
     status.textContent = '';
     form.hidden = false;
@@ -139,8 +140,9 @@ export function setupPins(
     if (target.id === null) renderLocations();
     else selectPoint(target.id, false);
     syncPlacementMode();
-    // The editor sits directly above the map, so aligning its top shows both.
-    x.focus({ preventScroll: true });
+    // Focus the non-editable title rather than a numeric input so touch devices
+    // do not open a numeric keyboard over the map on entry.
+    placementTitle.focus({ preventScroll: true });
     form.scrollIntoView({ block: 'start' });
   }
 
@@ -574,9 +576,13 @@ export function setupPins(
         (surface === image && (!image.complete || image.naturalWidth === 0))) return;
     const point = pointOnImage(event.clientX, event.clientY, surface.getBoundingClientRect());
     if (!point) return;
+    if (document.activeElement === x || document.activeElement === y) {
+      (document.activeElement as HTMLElement).blur();
+    }
     // A hundredth of a percent is readable and well under a pixel on screen.
-    x.value = percentText(point.x, 2);
-    y.value = percentText(point.y, 2);
+    const fields = placementPercentFields(point, 2);
+    x.value = fields.x;
+    y.value = fields.y;
     updateDraft();
     status.textContent = 'Location previewed. Use Save pin location to apply it.';
   };
@@ -672,7 +678,7 @@ export function setupPins(
       y.value = '';
       error.textContent = '';
       status.textContent = '';
-      get('placement-title').textContent = 'Edit pin location';
+      placementTitle.textContent = 'Edit pin location';
     },
   };
 }
