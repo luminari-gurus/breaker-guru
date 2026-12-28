@@ -3,7 +3,7 @@ import test from 'node:test';
 import { applyEdit, clearPlacement, emptyDirectory, migrateLegacy, removeFloorPlan, setBlankSketch, setFloorPlan, setPlacement, validate } from '../dist/model.js';
 import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dist/plan-format.js';
 import { percentPosition, pointOnImage, resolvePointerPinTarget } from '../dist/placement.js';
-import { circuitView, resolveSelection } from '../dist/circuits.js';
+import { circuitView, resolveSelection, toggleCircuitSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls, targetGroups } from '../dist/switches.js';
 import { panelCardProjection } from '../dist/panel-card.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
@@ -513,6 +513,13 @@ test('shared coverage distinguishes matching pins from total links, including of
   assert.equal(resolveSelection(next, { kind: 'device', id: low.id }).breaker, undefined);
   assert.equal(circuitView(next, { kind: 'breaker', id: bulk.id }, filters, 'ground').floor.placed, 0);
   assert.equal(resolveSelection(next, { kind: 'breaker', id: 'missing' }).breaker, undefined);
+});
+
+test('circuit selection toggles off without inventing a recorded association', () => {
+  assert.deepEqual(toggleCircuitSelection(null, 'b1'), { kind: 'breaker', id: 'b1' });
+  assert.equal(toggleCircuitSelection({ kind: 'breaker', id: 'b1' }, 'b1'), null);
+  assert.deepEqual(toggleCircuitSelection({ kind: 'breaker', id: 'b1' }, 'b2'), { kind: 'breaker', id: 'b2' });
+  assert.deepEqual(toggleCircuitSelection({ kind: 'device', id: 'p1' }, 'b1'), { kind: 'breaker', id: 'b1' });
 });
 
 

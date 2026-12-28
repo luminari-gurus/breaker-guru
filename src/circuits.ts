@@ -10,6 +10,11 @@ export function resolveSelection(directory: Directory, selection: Selection) {
   return { point, breaker };
 }
 
+/** Circuit buttons toggle the breaker itself. A selected device on that circuit still selects the breaker. */
+export function toggleCircuitSelection(selection: Selection, breakerId: string): Selection {
+  return selection?.kind === 'breaker' && selection.id === breakerId ? null : { kind: 'breaker', id: breakerId };
+}
+
 export function circuitView(directory: Directory, selection: Selection, filters: Filters, floorId: string) {
   const { point, breaker } = resolveSelection(directory, selection);
   const visible = new Set(query(directory, filters).map(item => item.id));

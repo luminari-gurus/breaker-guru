@@ -290,6 +290,7 @@ export function setupPins(
     const onCurrentFloor = selectedPoint?.floorId === floor.value;
     const selectedInfo = selectedPoint ? labels.get(selectedPoint.id) : undefined;
     const otherFloor = selectedPoint ? floorsById.get(selectedPoint.floorId) : undefined;
+    const floorHasPlan = directory.floors.some(record => record.id === floor.value && floorSurface(record));
     selection.textContent = selectedPoint
       ? 'Selected: ' + (selectedInfo?.shortName ?? selectedPoint.name) + ' · ' +
         (selectedInfo?.room ?? unassignedRoomLabel) + ' · ' + selectedPoint.kind + ' · ' +
@@ -302,6 +303,38 @@ export function setupPins(
         (coverage.linked.length === 1 ? ' linked device' : ' linked devices')
       : selectedPoint ? 'This device is unassigned. No circuit selected.' : 'No circuit selected.';
     get('clear-active-record').hidden = !selectedPoint && !breaker;
+    const pinPanel = get('map-pin-actions');
+    const pinSummary = get('map-pin-summary');
+    const pinQuick = get('map-pin-quick-actions');
+    pinQuick.replaceChildren();
+    if (!selectedPoint) {
+      pinPanel.hidden = true;
+      pinSummary.textContent = '';
+    } else {
+      pinPanel.hidden = false;
+      const shortName = selectedInfo?.shortName ?? selectedPoint.name;
+      const roomName = selectedInfo?.room ?? unassignedRoomLabel;
+      const deviceLabel = selectedInfo?.label ?? selectedPoint.name;
+      const association = breaker ? breakerName(breaker) : 'Unassigned';
+      pinSummary.textContent = 'Selected pin: ' + shortName + ' · ' + roomName + ' · ' + selectedPoint.kind +
+        ' · Recorded association: ' + association + ' · ' + stateText[confidenceOf(selectedPoint)] +
+        (onCurrentFloor ? (selectedPoint.placement ? ' · Placed' : ' · Not on plan') :
+          ' · On ' + (otherFloor ?? 'another floor'));
+      const details = action('Device details', () => {
+        selectPoint(selectedPoint.id, true);
+      }, ' for selected pin: ' + deviceLabel);
+      details.dataset.point = selectedPoint.id;
+      details.disabled = Boolean(editing);
+      pinQuick.append(details);
+      if (onCurrentFloor && floorHasPlan) {
+        const place = action(selectedPoint.placement ? 'Move pin' : 'Place pin', () => begin(selectedPoint),
+          ' for selected pin: ' + deviceLabel);
+        place.dataset.point = selectedPoint.id;
+        place.dataset.editPin = selectedPoint.id;
+        place.disabled = committing || Boolean(editing);
+        pinQuick.append(place);
+      }
+    }
     const floors = get('circuit-floors');
     floors.hidden = !breaker;
     floors.replaceChildren();
@@ -333,7 +366,6 @@ export function setupPins(
     pins.replaceChildren();
     list.replaceChildren();
     renderPanel(directory);
-    const floorHasPlan = directory.floors.some(record => record.id === floor.value && floorSurface(record));
     for (const type of ['placed', 'unplaced'] as const) {
       const heading = document.createElement('h4');
       heading.textContent = type === 'placed' ? 'Placed on plan' : 'Not on plan';

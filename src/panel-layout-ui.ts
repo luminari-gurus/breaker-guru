@@ -31,6 +31,7 @@ export function renderPanelLayout(view: HTMLElement, directory: Directory, activ
     const button = el('button');
     button.type = 'button';
     button.className = 'secondary layout-circuit';
+    button.dataset.breaker = breaker.id;
     button.setAttribute('aria-pressed', String(breaker.id === activeId));
     button.onclick = () => selectCircuit(breaker.id);
     button.append(el('span', position), el('strong', breaker.name));

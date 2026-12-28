@@ -16,4 +16,4 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm test
-      - run: node --test tests/directory.browser.mjs
+      - run: node --test tests/directory.browser.mjs tests/circuit-selection.browser.mjs
