@@ -388,3 +388,59 @@ test('summary pin cancel restores the summary control and list cancel stays on t
   await seeded.waitForFunction(() => document.activeElement.classList.contains('map-pin'));
   assert.deepEqual(await westPin.evaluate(pin => [pin.style.left, pin.style.top]), ['40%', '50%']);
 });
+
+test('sorting devices leaves the map alone unless it removes a filtered-out spotlight', async t => {
+  const device = (id, name, kind, x) => ({
+    id, floorId: 'ground', roomId: null, name, kind, placement: { x, y: 0.5 }, assignment: null,
+  });
+  const page = await openWitness(t, {
+    schemaVersion: 2, revision: 'sort-r', floors: [{ id: 'ground', name: 'Ground floor' }], rooms: [], breakers: [],
+    points: [device('a', 'Alcove outlet', 'Outlet', 0.2), device('b', 'Bench light', 'Light', 0.5),
+      device('c', 'Corner heater', 'Hardwired equipment', 0.8)],
+  }, 'ground');
+  await page.getByText('3 of 3 devices').waitFor();
+  const names = () => page.locator('#points article h3').allTextContents();
+  const sort = page.locator('#sort');
+  const pin = id => page.locator('#map-pins [data-point="' + id + '"]');
+  await page.locator('#filter-summary').click();
+  await pin('b').click();
+  await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
+  await page.evaluate(() => {
+    const viewport = document.querySelector('#map-viewport');
+    viewport.scrollLeft = 30;
+    window.mapBefore = {
+      nodes: [...document.querySelectorAll('#map-pins *, #map-device-lists *')], scroll: viewport.scrollLeft,
+    };
+  });
+
+  // No spotlight: the list reorders, and the very same map nodes keep their state.
+  await sort.focus();
+  assert.deepEqual(await names(), ['Alcove outlet', 'Bench light', 'Corner heater']);
+  await sort.selectOption('kind');
+  assert.deepEqual(await names(), ['Corner heater', 'Bench light', 'Alcove outlet']);
+  assert.deepEqual(await page.evaluate(() => {
+    const now = [...document.querySelectorAll('#map-pins *, #map-device-lists *')];
+    const viewport = document.querySelector('#map-viewport');
+    return {
+      sameNodes: now.length === mapBefore.nodes.length && now.every((node, i) => node === mapBefore.nodes[i]),
+      scrolled: viewport.scrollLeft > 0 && viewport.scrollLeft === mapBefore.scroll,
+      zoom: document.querySelector('#zoom-level').textContent,
+      focus: document.activeElement.id,
+    };
+  }), { sameNodes: true, scrolled: true, zoom: '150%', focus: 'sort' });
+  assert.equal(await pin('b').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#record-b').getByText('Selected device', { exact: true }).count(), 1);
+
+  // A spotlighted device that the filters hide: sorting removes its pin and explanation.
+  await page.getByRole('searchbox', { name: 'Search devices' }).fill('outlet');
+  assert.equal(await pin('b').count(), 0);
+  await page.getByRole('button', { name: 'Show selected device on map', exact: true }).click();
+  await pin('b').waitFor();
+  const explanation = page.getByText(/visible for context even though it does not match the filters/);
+  await explanation.waitFor();
+  await sort.selectOption('name');
+  assert.equal(await pin('b').count(), 0);
+  assert.equal(await explanation.count(), 0);
+  assert.equal(await pin('a').count(), 1);
+  assert.deepEqual(await names(), ['Alcove outlet']);
+});
