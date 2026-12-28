@@ -127,6 +127,98 @@ test('local directory browser flows pass in parallel with zero unexpected networ
 
   // Run independent browser scenarios concurrently in isolated contexts.
   const outcomes = await Promise.allSettled([
+    runPhase('keyboard focus after record edits', async () => {
+      const context = await observedContext();
+      try {
+        const page = await context.newPage();
+        await seedSnapshot(page, legacy, 1);
+        await page.getByText('1 of 1 devices').waitFor();
+        const enter = async selector => {
+          const target = page.locator(selector);
+          await target.waitFor();
+          await target.press('Enter');
+        };
+        const focused = async selector => assert.equal(await page.evaluate(
+          value => document.activeElement.matches(value), selector), true, selector);
+        const save = async name => {
+          await page.locator('#name').fill(name);
+          await enter('#save');
+          await page.locator('#editor').waitFor({ state: 'hidden' });
+        };
+
+        await enter('a[href="#locations"]');
+        await focused('#locations');
+        await page.keyboard.press('Tab');
+        await focused('#add-floor');
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Enter');
+        await save('Studio');
+        await focused('#location-list li');
+        const room = await page.evaluate(() => document.activeElement.id);
+        await enter('#' + room + ' .breaker-actions button:first-child');
+        await save('Gallery');
+        await focused('#' + room);
+
+        await enter('#panel-layout-toggle');
+        await enter('[data-slots="2"] .link');
+        await page.keyboard.press('Escape');
+        await focused('[data-slots="2"] .link');
+        await page.keyboard.press('Enter');
+        await enter('#panel-position-save');
+        await page.locator('#panel-position-editor').waitFor({ state: 'hidden' });
+        await focused('[data-slots="2"] button');
+        await enter('[data-slots="1"] button');
+        await enter('#panel-position-add');
+        await save('Gallery lights');
+        await focused('[data-slots="1"] button');
+
+        await enter('#blank-sketch-action');
+        await enter('#edit-room-sketch');
+        await page.locator('#sketch-room-name').fill('Studio');
+        await enter('#sketch-room-save');
+        await page.locator('#room-sketch-editor').waitFor({ state: 'hidden' });
+        await focused('[data-sketch-room]');
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Escape');
+        await focused('[data-sketch-room]');
+        await page.keyboard.press('Enter');
+        await page.locator('#sketch-room-name').fill('Atelier');
+        await enter('#sketch-room-save');
+        await page.locator('#room-sketch-editor').waitFor({ state: 'hidden' });
+        await focused('[data-sketch-room]');
+        assert.match(await page.locator('[data-sketch-room]').innerText(), /Atelier/);
+
+        const original = '[data-edit-record="legacy-point"]';
+        await enter(original);
+        await page.keyboard.press('Escape');
+        await focused(original);
+        await page.keyboard.press('Enter');
+        await enter('#cancel');
+        await focused(original);
+        await enter('#map-add-device');
+        await page.locator('#name').fill('Desk');
+        await enter('#save-another');
+        await page.locator('#editor-status').getByText(/Saved Desk/).waitFor();
+        await focused('#name');
+        assert.equal(await page.locator('#status').innerText(), '');
+        await save('West wall');
+        await focused('[data-edit-record]:not([data-edit-record="legacy-point"])');
+        assert.match(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), /West wall/);
+        await enter(original);
+        const count = await page.locator('#device-count').evaluateHandle(node => node.firstChild);
+        await save('East wall');
+        await focused(original);
+        assert.equal(await count.evaluate(node => node.isConnected), true, 'unchanged count retained its text node');
+        await page.locator('#search').fill('East wall');
+        await enter(original);
+        await save('North wall');
+        await focused('#map-add-device');
+        assert.equal(await page.locator('#search').inputValue(), 'East wall');
+      } finally {
+        await context.close();
+      }
+    }),
+
     // 1. Legacy v1->v6 upgrade, directory entry, search/filters, bulk assign,
     // safe delete/cleanup flows, cross-tab conflict, and storage failure.
     runPhase('directory, bulk, safe deletes, and conflicts', async () => {

@@ -43,7 +43,6 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
   let removing = false;
   let saving = false;
   let stale = false;
-  let openedFromRoom: string | undefined;
   let drag: {
     // Moving the room involves no corner.
     pointer: number; handle: HTMLElement; corner: RoomCorner | null; bounds: RoomBounds; moved: boolean;
@@ -159,7 +158,6 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     const floor = before.floors.find(item => item.id === get<HTMLSelectElement>('plan-floor').value);
     if (!floor?.sketch) return;
     floorId = floor.id;
-    openedFromRoom = id;
     stale = false;
     const floorName = floorLabels(before).get(floor.id) ?? floor.name;
     get('room-sketch-editor-title').textContent = 'Edit room sketch: ' + floorName;
@@ -279,11 +277,6 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     if (dialog.open) return;
     finishDrag(false, false);
     before = null;
-    const source = openedFromRoom
-      ? Array.from(document.querySelectorAll<HTMLButtonElement>('[data-sketch-room]'))
-        .find(button => button.dataset.sketchRoom === openedFromRoom)
-      : null;
-    (source ?? trigger).focus();
   };
   form.onsubmit = async event => {
     event.preventDefault();
@@ -308,9 +301,11 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     } finally {
       saving = fields.disabled = cancel.disabled = false;
     }
-    openedFromRoom = edit.roomId;
-    dialog.close();
     committed(next);
+    dialog.close();
+    const source = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-sketch-room]'))
+      .find(button => button.dataset.sketchRoom === edit.roomId);
+    (source ?? trigger).focus();
   };
   return open;
 }
