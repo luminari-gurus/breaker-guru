@@ -8,16 +8,17 @@ A home circuit directory that answers **“Which breaker serves this?”** and
 **Status:** The local MVP passed a fictional-data pilot. Use fictional data
 only; no real-house pilot or hosted service has been opened. Data does not
 sync between profiles or devices. See the [pilot receipt](docs/qa/fictional-mvp-pilot.md)
-and [MVP roadmap](docs/mvp-plan.md).
+and the historical [MVP plan](docs/mvp-plan.md). Current work is tracked in
+[open issues](https://github.com/luminari-gurus/breaker-guru/issues).
 
 ## Try it locally
 
-**Before upgrading a workspace from a build that uses IndexedDB version 5
+**Before upgrading a workspace from a build that uses IndexedDB version 6
 or earlier:** In the older build, select **Download full workspace backup**
 before opening the new build on the same origin (the same scheme, host,
 and port). Keep the backup private and close the old app tabs. The new
-build automatically upgrades that workspace to IndexedDB version 6.
-Builds that only support version 5 or earlier cannot reopen it afterward.
+build automatically upgrades that workspace to IndexedDB version 7.
+Builds that only support version 6 or earlier cannot reopen it afterward.
 If the older build cannot export a full backup, leave that workspace
 untouched and try the new build in a separate origin or browser profile.
 
@@ -25,7 +26,7 @@ Use a separate origin or browser profile for private previews so they
 do not upgrade or share another workspace. The commands below use port
 4173; choose an unused port if that origin already has a workspace.
 
-With Node.js 24+ and Python 3:
+With Node.js 24+ and Python 3 (used only to serve the built files):
 
 ```sh
 npm ci
@@ -269,12 +270,17 @@ when it cannot account for data from an unsupported workspace version.
 
 ## Verify
 
-- `npm test`: compile TypeScript and run model tests with Node's test runner.
-- `npm run test:browser`: build and run the fictional pilot with installed
+Run `npm ci` first. Each command below starts with the full app build, so you
+do not need to run `npm run build` separately:
+
+- `npm test`: run `npm run build` (compile TypeScript, then copy the page,
+  styles, and logo into `dist/`), then run the model tests against `dist/` with
+  Node's test runner. It does not need Chrome or Python.
+- `npm run test:browser`: build and run the browser tests with installed
   Google Chrome and an ephemeral loopback server. It verifies touch-width
   entry, file transfer to a clean desktop context, printing, storage failure,
-  and passive network observation. No browser download is needed when
-  Chrome is installed.
+  and passive network observation. Chrome must already be installed; the
+  tests do not download a browser or fall back to another one.
 
 This repository is public. Use only fictional floor plans and panel data in
 issues, screenshots, demos, and tests. Breaker Guru is a record of observations,
