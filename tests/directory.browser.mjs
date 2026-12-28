@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
+import './circuit-selection.browser.mjs';
 
 const legacy = {
   revision: 'legacy',
@@ -1556,7 +1557,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         const slot = layout.getByRole('button', { name: /^Linked slots 1 and 3/ });
         await slot.focus();
         await target.keyboard.press('Enter');
-        assert.equal(await target.evaluate(() => document.activeElement.id), 'record-b1');
+        assert.equal(await slot.evaluate(el => document.activeElement === el), true);
         assert.equal(await slot.getAttribute('aria-pressed'), 'true');
         await target.getByRole('link', { name: 'Map', exact: true }).click();
         await target.getByText('Selected circuit: 2, 4 · Study · 3 linked devices').waitFor();

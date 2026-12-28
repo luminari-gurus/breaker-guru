@@ -10,6 +10,11 @@ export function resolveSelection(directory: Directory, selection: Selection) {
   return { point, breaker };
 }
 
+/** A pressed circuit button clears the resolved circuit, including when a linked device is selected. */
+export function toggleCircuitSelection(directory: Directory, selection: Selection, breakerId: string): Selection {
+  return resolveSelection(directory, selection).breaker?.id === breakerId ? null : { kind: 'breaker', id: breakerId };
+}
+
 export function circuitView(directory: Directory, selection: Selection, filters: Filters, floorId: string) {
   const { point, breaker } = resolveSelection(directory, selection);
   const visible = new Set(query(directory, filters).map(item => item.id));

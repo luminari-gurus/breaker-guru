@@ -143,11 +143,18 @@ None of these move stored pins. A selected pin shows its device name; choose
 **Show device names on the map** to label them all. Moving a device to a different floor clears its old location.
 
 Select a breaker in the panel or inspect a device to see its circuit on
-the map. The floor breakdown shows total placed and unplaced devices and
-identifies placed devices that are hidden by the current filters. **Show on
-map** is available only for a placed device. Map, device table, and panel
-share selection while keeping the map floor and table filters you set;
-opening a filtered-out device's details does not clear those filters.
+the map. A pressed circuit button clears that resolved circuit, including
+when a linked device is selected. Panel layout keeps keyboard focus on the
+exact slot or fallback label you chose. A selected pin shows its room,
+recorded association, and confidence next to the map, with **Device
+details** and **Place pin** or **Move pin**. Those actions record
+observations only. Canceling a pin edit from that summary returns focus to
+the same summary control. The floor breakdown shows total
+placed and unplaced devices and identifies placed devices that are hidden
+by the current filters. **Show on map** is available only for a placed
+device. Map, device table, and panel share selection while keeping the map
+floor and table filters you set; opening a filtered-out device's details
+does not clear those filters.
 
 A directory backup omits the image and is marked partial; the app blocks a
 directory restore that would replace a workspace with a stored plan. Use

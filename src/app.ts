@@ -11,7 +11,7 @@ import { focusPanelSlot, renderPanelLayout } from './panel-layout-ui.js';
 import { setupSwitchEditor } from './switch-ui.js';
 import { setupVerify } from './verify-ui.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch } from './switches.js';
-import { circuitView, resolveSelection, type Selection } from './circuits.js';
+import { circuitView, resolveSelection, toggleCircuitSelection, type Selection } from './circuits.js';
 import { setupPins } from './pins-ui.js';
 import { setupSketchEditor } from './sketch-edit-ui.js';
 import { setupFloorPlans } from './plan-ui.js';
@@ -317,6 +317,20 @@ function selectCircuit(id: string) {
   focusRecord(id);
 }
 
+function restoreCircuitButton(selector: string) {
+  document.querySelector<HTMLButtonElement>(selector)?.focus();
+}
+
+function toggleCircuitFromCard(id: string) {
+  selectRecord(toggleCircuitSelection(directory, activeRecord, id));
+  restoreCircuitButton('#record-' + CSS.escape(id) + ' [data-select-circuit]');
+}
+
+function toggleCircuitFromLayout(id: string, layoutKey: string) {
+  selectRecord(toggleCircuitSelection(directory, activeRecord, id));
+  restoreCircuitButton('#panel-layout [data-layout-key="' + CSS.escape(layoutKey) + '"]');
+}
+
 function link(id: string, name: string, target: 'device' | 'breaker') {
   return button(name, 'link', () => {
     if (target === 'device') showDevice(id);
@@ -535,7 +549,8 @@ function renderBreakers() {
       label: 'Delete breaker: ' + breakerName(b),
       run: () => reviewDelete(b.id),
     });
-    const select = namedButton('Select circuit', breakerName(b), () => selectCircuit(b.id));
+    const select = namedButton('Select circuit', breakerName(b), () => toggleCircuitFromCard(b.id));
+    select.dataset.selectCircuit = b.id;
     select.setAttribute('aria-pressed', String(active?.id === b.id));
     if (active?.id === b.id) {
       card.classList.add('selected-record');
@@ -572,7 +587,7 @@ function renderBreakers() {
 
 function renderLayout() {
   if (layoutView.hidden) return;
-  renderPanelLayout(layoutView, directory, resolveSelection(directory, activeRecord).breaker?.id, selectCircuit,
+  renderPanelLayout(layoutView, directory, resolveSelection(directory, activeRecord).breaker?.id, toggleCircuitFromLayout,
     request => panelPositions.open(request));
 }
 
