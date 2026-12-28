@@ -3279,7 +3279,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           assert.equal(metrics.editorBelowSticky, true);
           assert.equal(metrics.zoomBelowEditor, true);
           assert.equal(metrics.mapBelowZoom, true);
-          assert.equal(metrics.coordsSameRow, true);
+          assert.equal(metrics.coordsSameRow, true,
+            'Expected side-by-side coordinate inputs at ' + viewport.width + 'x' + viewport.height);
           assert.ok(metrics.visibleMapHeight >= 60,
             'Expected visible map at ' + viewport.width + 'x' + viewport.height + ', got ' + metrics.visibleMapHeight);
           assert.ok(metrics.minTargetW >= 44 && metrics.minTargetH >= 44);
