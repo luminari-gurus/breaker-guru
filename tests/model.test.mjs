@@ -5,7 +5,7 @@ import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dis
 import {
   formatPercent, percentPosition, placementPercentFields, pointOnImage, resolvePointerPinTarget,
 } from '../dist/placement.js';
-import { circuitView, resolveSelection } from '../dist/circuits.js';
+import { circuitView, resolveSelection, toggleCircuitSelection } from '../dist/circuits.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls, targetGroups } from '../dist/switches.js';
 import { panelCardProjection } from '../dist/panel-card.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
@@ -515,6 +515,16 @@ test('shared coverage distinguishes matching pins from total links, including of
   assert.equal(resolveSelection(next, { kind: 'device', id: low.id }).breaker, undefined);
   assert.equal(circuitView(next, { kind: 'breaker', id: bulk.id }, filters, 'ground').floor.placed, 0);
   assert.equal(resolveSelection(next, { kind: 'breaker', id: 'missing' }).breaker, undefined);
+});
+
+test('circuit selection toggles off without inventing a recorded association', () => {
+  const { directory, low, bulk, keep } = bulkFixture();
+  const assigned = bulkAssign(directory, [low.id], bulk.id);
+  assert.deepEqual(toggleCircuitSelection(assigned, null, bulk.id), { kind: 'breaker', id: bulk.id });
+  assert.equal(toggleCircuitSelection(assigned, { kind: 'breaker', id: bulk.id }, bulk.id), null);
+  assert.deepEqual(toggleCircuitSelection(assigned, { kind: 'breaker', id: bulk.id }, keep.id), { kind: 'breaker', id: keep.id });
+  assert.equal(toggleCircuitSelection(assigned, { kind: 'device', id: low.id }, bulk.id), null);
+  assert.deepEqual(toggleCircuitSelection(assigned, { kind: 'device', id: low.id }, keep.id), { kind: 'breaker', id: keep.id });
 });
 
 

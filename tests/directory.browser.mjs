@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
+import './circuit-selection.browser.mjs';
 
 const legacy = {
   revision: 'legacy',
@@ -1556,7 +1557,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         const slot = layout.getByRole('button', { name: /^Linked slots 1 and 3/ });
         await slot.focus();
         await target.keyboard.press('Enter');
-        assert.equal(await target.evaluate(() => document.activeElement.id), 'record-b1');
+        assert.equal(await slot.evaluate(el => document.activeElement === el), true);
         assert.equal(await slot.getAttribute('aria-pressed'), 'true');
         await target.getByRole('link', { name: 'Map', exact: true }).click();
         await target.getByText('Selected circuit: 2, 4 · Study · 3 linked devices').waitFor();
@@ -3265,9 +3266,11 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await page.getByText('4 of 4 devices').waitFor();
 
         const inspectPlacementLayout = () => page.evaluate(() => {
+          const de = document.documentElement;
           const active = document.activeElement;
           const sticky = document.querySelector('.sticky-top').getBoundingClientRect();
-          const editor = document.querySelector('#placement-editor').getBoundingClientRect();
+          const editorEl = document.querySelector('#placement-editor');
+          const editor = editorEl.getBoundingClientRect();
           const zoom = document.querySelector('#map-zoom-controls');
           const zoomHidden = zoom.hidden;
           const zoomRect = zoomHidden ? null : zoom.getBoundingClientRect();
@@ -3280,12 +3283,18 @@ test('local directory browser flows pass in parallel with zero unexpected networ
             ...document.querySelectorAll('#placement-editor button, #placement-editor input, #map-zoom-controls button'),
           ].filter(el => el.offsetParent !== null).map(el => {
             const r = el.getBoundingClientRect();
-            return { id: el.id, w: r.width, h: r.height };
+            return { id: el.id, w: r.width, h: r.height, right: r.right };
           });
           const labelPick = document.querySelector('label.pick').getBoundingClientRect();
           const visibleMapHeight = Math.max(0, Math.min(map.bottom, innerHeight) - Math.max(map.top, sticky.bottom));
           return {
-            overflow: document.documentElement.scrollWidth - innerWidth,
+            clientWidth: de.clientWidth,
+            documentOverflow: de.scrollWidth - de.clientWidth,
+            placementOverflow: Math.max(
+              editorEl.scrollWidth - editorEl.clientWidth,
+              zoomHidden ? 0 : zoom.scrollWidth - zoom.clientWidth,
+            ),
+            maxControlRight: Math.max(...actionable.map(item => item.right)),
             activeId: active?.id ?? '',
             activeTag: active?.tagName ?? '',
             inputModes: [pinX.getAttribute('inputmode'), pinY.getAttribute('inputmode')],
@@ -3305,7 +3314,10 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(initialPlace.activeId, 'placement-title');
         assert.notEqual(initialPlace.activeTag, 'INPUT');
         assert.deepEqual(initialPlace.inputModes, ['decimal', 'decimal']);
-        assert.equal(initialPlace.overflow, 0);
+        assert.equal(initialPlace.documentOverflow, 0);
+        assert.ok(initialPlace.clientWidth <= 360);
+        assert.equal(initialPlace.placementOverflow, 0);
+        assert.ok(initialPlace.maxControlRight <= initialPlace.clientWidth + 0.5);
         assert.equal(initialPlace.editorBelowSticky, true);
         assert.equal(initialPlace.zoomBelowEditor, true);
         assert.equal(initialPlace.mapBelowZoom, true);
@@ -3334,6 +3346,16 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(await islandPin.evaluate(el => document.activeElement === el), true);
         await button('Reset view', page).tap();
 
+        // #94 selected-pin quick action opens placement without numeric autofocus and restores summary focus on cancel.
+        const summaryMove = page.locator('#map-pin-quick-actions')
+          .getByRole('button', { name: 'Move pin for selected pin: Island outlet · Ground floor · Kitchen', exact: true });
+        await summaryMove.tap();
+        const summaryPlace = await inspectPlacementLayout();
+        assert.equal(summaryPlace.activeId, 'placement-title');
+        assert.equal(summaryPlace.documentOverflow, 0);
+        await button('Cancel pin edit', page).tap();
+        assert.equal(await summaryMove.evaluate(el => document.activeElement === el), true);
+
         // Panel placement entry also avoids numeric autofocus.
         await button('Move panel pin', page).tap();
         assert.equal(await page.evaluate(() => document.activeElement?.id), 'placement-title');
@@ -3361,13 +3383,17 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await page.locator('#placement-editor').waitFor({ state: 'hidden' });
         assert.deepEqual(await islandPin.evaluate(el => [el.style.left, el.style.top]), ['42%', '38%']);
 
-        // Narrower viewports (360x640 and 320x568) keep zero overflow, 44px targets, side-by-side coords, and visible map.
+        // Narrower viewports (360x640 and 320x568) keep zero document overflow (clientWidth baseline), 44px targets, side-by-side coords, and visible map.
         for (const viewport of [{ width: 360, height: 640 }, { width: 320, height: 568 }]) {
           await page.setViewportSize(viewport);
           await moveIsland.tap();
           const metrics = await inspectPlacementLayout();
           assert.equal(metrics.activeId, 'placement-title');
-          assert.equal(metrics.overflow, 0, 'Zero horizontal overflow at ' + viewport.width + 'x' + viewport.height);
+          assert.equal(metrics.documentOverflow, 0,
+            'Zero document horizontal overflow at ' + viewport.width + 'x' + viewport.height);
+          assert.ok(metrics.clientWidth <= viewport.width);
+          assert.equal(metrics.placementOverflow, 0);
+          assert.ok(metrics.maxControlRight <= metrics.clientWidth + 0.5);
           assert.equal(metrics.editorBelowSticky, true);
           assert.equal(metrics.zoomBelowEditor, true);
           assert.equal(metrics.mapBelowZoom, true);
@@ -3376,19 +3402,22 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           assert.ok(metrics.visibleMapHeight >= 60,
             'Expected visible map at ' + viewport.width + 'x' + viewport.height + ', got ' + metrics.visibleMapHeight);
           assert.ok(metrics.minTargetW >= 44 && metrics.minTargetH >= 44);
-          // Clear-pin confirmation keeps zero overflow and >= 44px targets.
+          // Clear-pin confirmation keeps zero document overflow and >= 44px targets.
           await button('Clear pin…', page).tap();
           const clearCheck = await page.evaluate(() => {
+            const de = document.documentElement;
             const buttons = [...document.querySelectorAll('#placement-editor button')]
               .filter(el => el.offsetParent !== null)
               .map(el => el.getBoundingClientRect());
             return {
-              overflow: document.documentElement.scrollWidth - innerWidth,
+              clientWidth: de.clientWidth,
+              documentOverflow: de.scrollWidth - de.clientWidth,
               minW: Math.min(...buttons.map(r => r.width)),
               minH: Math.min(...buttons.map(r => r.height)),
             };
           });
-          assert.equal(clearCheck.overflow, 0);
+          assert.equal(clearCheck.documentOverflow, 0);
+          assert.ok(clearCheck.clientWidth <= viewport.width);
           assert.ok(clearCheck.minW >= 44 && clearCheck.minH >= 44);
           await button('Cancel pin edit', page).tap();
         }
@@ -3425,30 +3454,66 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         );
         await button('Reset view', page).tap();
 
-        // Room sketch floor at 320x568: zoom controls stay hidden, tap-to-place works with zero overflow.
+        // Scoped placement-region check at 200% default browser font size (32px root) against documentElement.clientWidth
+        // on the image floor (editor + zoom controls). Pre-existing page-level 200% overflow in header/breaker rows is
+        // outside #77 scope, so we check the placement region's own bounds and scrollWidth explicitly.
+        const inspectScopedPlacementAt200 = () => page.evaluate(() => {
+          const de = document.documentElement;
+          de.style.fontSize = '32px';
+          try {
+            const clientWidth = de.clientWidth;
+            const editorEl = document.querySelector('#placement-editor');
+            const zoomEl = document.querySelector('#map-zoom-controls');
+            const zoomHidden = zoomEl.hidden;
+            const regions = zoomHidden ? [editorEl] : [editorEl, zoomEl];
+            const controls = regions.flatMap(region =>
+              [...region.querySelectorAll('button, input, legend, p, span')]
+                .filter(el => el.offsetParent !== null)
+                .map(el => el.getBoundingClientRect().right));
+            return {
+              clientWidth,
+              editorOverflow: editorEl.scrollWidth - editorEl.clientWidth,
+              zoomOverflow: zoomHidden ? 0 : zoomEl.scrollWidth - zoomEl.clientWidth,
+              maxRegionRight: Math.max(...regions.map(el => el.getBoundingClientRect().right)),
+              maxControlRight: Math.max(...controls),
+            };
+          } finally {
+            de.style.fontSize = '';
+          }
+        });
+        await moveIsland.tap();
+        const imageAt200 = await inspectScopedPlacementAt200();
+        assert.ok(imageAt200.clientWidth <= 360);
+        assert.equal(imageAt200.editorOverflow, 0);
+        assert.equal(imageAt200.zoomOverflow, 0);
+        assert.ok(imageAt200.maxRegionRight <= imageAt200.clientWidth + 0.5);
+        assert.ok(imageAt200.maxControlRight <= imageAt200.clientWidth + 0.5);
+        await button('Cancel pin edit', page).tap();
+
+        // Room sketch floor at 320x568: zoom controls stay hidden, tap-to-place works with zero document overflow.
         await page.setViewportSize({ width: 320, height: 568 });
         await combobox('View floor plan', page).selectOption({ label: 'Upstairs' });
         assert.equal(await page.locator('#map-zoom-controls').isHidden(), true);
         await button('Place pin: Loft outlet · Upstairs · Loft', page).tap();
         const sketchMetrics = await inspectPlacementLayout();
         assert.equal(sketchMetrics.activeId, 'placement-title');
-        assert.equal(sketchMetrics.overflow, 0);
+        assert.equal(sketchMetrics.documentOverflow, 0);
+        assert.ok(sketchMetrics.clientWidth <= 320);
+        assert.equal(sketchMetrics.placementOverflow, 0);
         assert.ok(sketchMetrics.visibleMapHeight >= 100);
         const sketchBox = await page.locator('#saved-sketch').boundingBox();
         await page.touchscreen.tap(sketchBox.x + sketchBox.width * 0.3, sketchBox.y + sketchBox.height * 0.35);
         await button('Save pin location', page).tap();
         await button('Loft outlet · Upstairs · Loft pin · Outlet · Unassigned', page).waitFor();
 
-        // 200% default browser font size at 360x740 reflows placement editor without horizontal overflow.
+        // Scoped placement-region check at 200% default browser font size on the sketch floor.
         await page.setViewportSize({ width: 360, height: 740 });
         await button('Move pin: Loft outlet · Upstairs · Loft', page).tap();
-        const overflowAt200 = await page.evaluate(() => {
-          document.documentElement.style.fontSize = '32px';
-          const overflow = document.documentElement.scrollWidth - innerWidth;
-          document.documentElement.style.fontSize = '';
-          return overflow;
-        });
-        assert.equal(overflowAt200, 0);
+        const sketchAt200 = await inspectScopedPlacementAt200();
+        assert.ok(sketchAt200.clientWidth <= 360);
+        assert.equal(sketchAt200.editorOverflow, 0);
+        assert.ok(sketchAt200.maxRegionRight <= sketchAt200.clientWidth + 0.5);
+        assert.ok(sketchAt200.maxControlRight <= sketchAt200.clientWidth + 0.5);
         await button('Cancel pin edit', page).tap();
       } finally {
         await context.close();

@@ -656,6 +656,9 @@ textarea { width: 100%; font: inherit; color: inherit; margin-block: .25rem; res
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
+#map-pin-actions { display: grid; gap: .45rem; overflow-wrap: anywhere; }
+#map-pin-actions[hidden] { display: none; }
+#map-pin-summary { margin: 0; }
 #map-selection, #map-device-lists { padding: .65rem 1.25rem; overflow-wrap: anywhere; }
 #map-device-lists h4 { margin: .5rem 0; }
 #map-device-lists ul { padding-left: 1.2rem; margin-block: .5rem 1rem; }

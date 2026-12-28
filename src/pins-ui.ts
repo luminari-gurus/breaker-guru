@@ -66,6 +66,7 @@ export function setupPins(
   let level = 0;
   // A null ID is the main panel, which is not a device.
   let editing: { before: Directory; id: string | null; placed: boolean } | null = null;
+  let placementInvoker: 'summary' | 'list' | null = null;
   let removing = false;
   let committing = false;
   let down: { id: number; x: number; y: number } | null = null;
@@ -112,11 +113,13 @@ export function setupPins(
     updateDraft();
   }
 
-  function begin(target: { id: string | null; name: string; floorId: string; placement?: Placement }, suggested?: Placement) {
+  function begin(target: { id: string | null; name: string; floorId: string; placement?: Placement }, suggested?: Placement,
+    invoker: 'summary' | 'list' = 'list') {
     const before = current();
     if (committing || target.floorId !== floor.value ||
         !before.floors.some(record => record.id === target.floorId && floorSurface(record))) return;
     editing = { before, id: target.id, placed: Boolean(target.placement) };
+    placementInvoker = target.id === null ? null : invoker;
     removing = false;
     setHoveredPin(null);
     placementTitle.textContent = 'Edit pin location: ' + (target.id === null
@@ -218,6 +221,7 @@ export function setupPins(
 
   function stopEditing() {
     editing = null;
+    placementInvoker = null;
     removing = false;
     form.hidden = true;
     editorFields.disabled = false;
@@ -293,6 +297,7 @@ export function setupPins(
     const onCurrentFloor = selectedPoint?.floorId === floor.value;
     const selectedInfo = selectedPoint ? labels.get(selectedPoint.id) : undefined;
     const otherFloor = selectedPoint ? floorsById.get(selectedPoint.floorId) : undefined;
+    const floorHasPlan = directory.floors.some(record => record.id === floor.value && floorSurface(record));
     updateLiveText(selection, selectedPoint
       ? 'Selected: ' + (selectedInfo?.shortName ?? selectedPoint.name) + ' · ' +
         (selectedInfo?.room ?? unassignedRoomLabel) + ' · ' + selectedPoint.kind + ' · ' +
@@ -305,6 +310,39 @@ export function setupPins(
         (coverage.linked.length === 1 ? ' linked device' : ' linked devices')
       : selectedPoint ? 'This device is unassigned. No circuit selected.' : 'No circuit selected.');
     get('clear-active-record').hidden = !selectedPoint && !breaker;
+    const pinPanel = get('map-pin-actions');
+    const pinSummary = get('map-pin-summary');
+    const pinQuick = get('map-pin-quick-actions');
+    pinQuick.replaceChildren();
+    if (!selectedPoint) {
+      pinPanel.hidden = true;
+      updateLiveText(pinSummary, '');
+    } else {
+      pinPanel.hidden = false;
+      const shortName = selectedInfo?.shortName ?? selectedPoint.name;
+      const roomName = selectedInfo?.room ?? unassignedRoomLabel;
+      const deviceLabel = selectedInfo?.label ?? selectedPoint.name;
+      const association = breaker ? breakerName(breaker) : 'Unassigned';
+      updateLiveText(pinSummary, 'Selected pin: ' + shortName + ' · ' + roomName + ' · ' + selectedPoint.kind +
+        ' · Recorded association: ' + association + ' · ' + stateText[confidenceOf(selectedPoint)] +
+        (onCurrentFloor ? (selectedPoint.placement ? ' · Placed' : ' · Not on plan') :
+          ' · On ' + (otherFloor ?? 'another floor')));
+      const details = action('Device details', () => {
+        selectPoint(selectedPoint.id, true);
+      }, ' for selected pin: ' + deviceLabel);
+      details.dataset.point = selectedPoint.id;
+      details.disabled = Boolean(editing);
+      pinQuick.append(details);
+      if (onCurrentFloor && floorHasPlan) {
+        const place = action(selectedPoint.placement ? 'Move pin' : 'Place pin',
+          () => begin(selectedPoint, undefined, 'summary'),
+          ' for selected pin: ' + deviceLabel);
+        place.dataset.point = selectedPoint.id;
+        place.dataset.editPin = selectedPoint.id;
+        place.disabled = committing || Boolean(editing);
+        pinQuick.append(place);
+      }
+    }
     const floors = get('circuit-floors');
     floors.hidden = !breaker;
     floors.replaceChildren();
@@ -336,7 +374,6 @@ export function setupPins(
     pins.replaceChildren();
     list.replaceChildren();
     renderPanel(directory);
-    const floorHasPlan = directory.floors.some(record => record.id === floor.value && floorSurface(record));
     for (const type of ['placed', 'unplaced'] as const) {
       const heading = document.createElement('h4');
       heading.textContent = type === 'placed' ? 'Placed on plan' : 'Not on plan';
@@ -418,10 +455,11 @@ export function setupPins(
     }
   }
 
-  function focusPlacement(id: string | null) {
+  function focusPlacement(id: string | null, invoker: 'summary' | 'list' | null = 'list') {
     if (id === null) { panelAction.focus(); return; }
+    const root = invoker === 'summary' ? get('map-pin-quick-actions') : list;
     // Filters changed during the edit can hide the device from the list.
-    (Array.from(list.querySelectorAll<HTMLButtonElement>('button'))
+    (Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.dataset.editPin === id) ?? viewport).focus();
   }
 
@@ -565,9 +603,10 @@ export function setupPins(
   cancel.onclick = () => {
     if (!editing || committing) return;
     const id = editing.id;
+    const invoker = placementInvoker;
     stopEditing();
     renderLocations();
-    focusPlacement(id);
+    focusPlacement(id, invoker);
     status.textContent = 'Pin edit canceled.';
   };
 
