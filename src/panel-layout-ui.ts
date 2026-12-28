@@ -20,7 +20,7 @@ export function focusPanelSlot(view: HTMLElement, slot: number) {
 }
 
 export function renderPanelLayout(view: HTMLElement, directory: Directory, activeId: string | undefined,
-  selectCircuit: (id: string) => void, editSlot: (request: SlotRequest) => void) {
+  selectCircuit: (id: string, layoutKey: string) => void, editSlot: (request: SlotRequest) => void) {
   const { rows, fallback } = panelLayout(directory);
   const summary = el('p', 'Numbered labels suggest positions when none were explicitly recorded. This directory is not a safety check.');
   const content: HTMLElement[] = [summary];
@@ -31,9 +31,11 @@ export function renderPanelLayout(view: HTMLElement, directory: Directory, activ
     const button = el('button');
     button.type = 'button';
     button.className = 'secondary layout-circuit';
+    const layoutKey = breaker.id + ':' + position;
     button.dataset.breaker = breaker.id;
+    button.dataset.layoutKey = layoutKey;
     button.setAttribute('aria-pressed', String(breaker.id === activeId));
-    button.onclick = () => selectCircuit(breaker.id);
+    button.onclick = () => selectCircuit(breaker.id, layoutKey);
     button.append(el('span', position), el('strong', breaker.name));
     if (detail) button.append(el('span', detail));
     button.append(el('span', breaker.amps === null ? 'Rating unknown' : breaker.amps + ' A'));

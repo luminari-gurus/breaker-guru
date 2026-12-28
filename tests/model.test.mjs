@@ -516,10 +516,13 @@ test('shared coverage distinguishes matching pins from total links, including of
 });
 
 test('circuit selection toggles off without inventing a recorded association', () => {
-  assert.deepEqual(toggleCircuitSelection(null, 'b1'), { kind: 'breaker', id: 'b1' });
-  assert.equal(toggleCircuitSelection({ kind: 'breaker', id: 'b1' }, 'b1'), null);
-  assert.deepEqual(toggleCircuitSelection({ kind: 'breaker', id: 'b1' }, 'b2'), { kind: 'breaker', id: 'b2' });
-  assert.deepEqual(toggleCircuitSelection({ kind: 'device', id: 'p1' }, 'b1'), { kind: 'breaker', id: 'b1' });
+  const { directory, low, bulk, keep } = bulkFixture();
+  const assigned = bulkAssign(directory, [low.id], bulk.id);
+  assert.deepEqual(toggleCircuitSelection(assigned, null, bulk.id), { kind: 'breaker', id: bulk.id });
+  assert.equal(toggleCircuitSelection(assigned, { kind: 'breaker', id: bulk.id }, bulk.id), null);
+  assert.deepEqual(toggleCircuitSelection(assigned, { kind: 'breaker', id: bulk.id }, keep.id), { kind: 'breaker', id: keep.id });
+  assert.equal(toggleCircuitSelection(assigned, { kind: 'device', id: low.id }, bulk.id), null);
+  assert.deepEqual(toggleCircuitSelection(assigned, { kind: 'device', id: low.id }, keep.id), { kind: 'breaker', id: keep.id });
 });
 
 

@@ -141,6 +141,11 @@ test('fictional circuit toggle, pin actions, layout focus, and sticky offsets', 
   const lampPin = button('Island lamp · Ground floor · Kitchen pin · Light · Unassigned');
   await westPin.waitFor();
   await westPin.click();
+  assert.equal(await studySelect.getAttribute('aria-pressed'), 'true');
+  await studySelect.click();
+  await page.getByText('No device selected.', { exact: true }).waitFor();
+  assert.equal(await studySelect.getAttribute('aria-pressed'), 'false');
+  await westPin.click();
   const pinPanel = page.getByRole('region', { name: 'Selected pin', exact: true });
   await pinPanel.getByText(
     'Selected pin: West wall · Kitchen · Outlet · Recorded association: 2 · Study · Verified · Placed',
@@ -154,11 +159,14 @@ test('fictional circuit toggle, pin actions, layout focus, and sticky offsets', 
   await button('Close details').click();
 
   await westPin.click();
-  await pinPanel.getByRole('button', { name: 'Move pin for selected pin: West wall · Ground floor · Kitchen', exact: true }).click();
+  const summaryMove = pinPanel.getByRole('button', { name: 'Move pin for selected pin: West wall · Ground floor · Kitchen', exact: true });
+  await summaryMove.click();
   await page.getByRole('form', { name: 'Edit pin location: West wall · Ground floor · Kitchen' }).waitFor();
   await button('Cancel pin edit').click();
   await westPin.waitFor();
   assert.equal(await westPin.getAttribute('aria-pressed'), 'true');
+  assert.equal(await summaryMove.evaluate(el => document.activeElement === el), true);
+  assert.deepEqual(await westPin.evaluate(pin => [pin.style.left, pin.style.top]), ['32%', '41%']);
   await button('Clear map selection').click();
   await page.getByText('No device selected.', { exact: true }).waitFor();
   assert.equal(await pinPanel.isVisible(), false);
@@ -199,4 +207,184 @@ test('fictional circuit toggle, pin actions, layout focus, and sticky offsets', 
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
   assert.deepEqual(unexpected, []);
+});
+
+async function openWitness(t, snapshot, planFloor) {
+  const builtPaths = (await readdir('dist', { withFileTypes: true }))
+    .filter(entry => entry.isFile()).map(entry => '/' + entry.name);
+  const assets = new Map();
+  await Promise.all(builtPaths.map(async path => {
+    const match = /^\/[a-z-]+\.(html|js|css|png)$/.exec(path);
+    if (!match) return;
+    const data = await readFile('dist' + path).catch(() => null);
+    if (data) assets.set(path, { data, type: types[match[1]] });
+  }));
+  const server = createServer((req, res) => {
+    if (req.url === '/fixture') return res.end('Fixture origin');
+    const asset = assets.get(req.url === '/' ? '/index.html' : req.url);
+    if (!asset) return res.writeHead(404).end();
+    res.setHeader('Content-Type', asset.type);
+    res.end(asset.data);
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const context = await browser.newContext({
+    viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true,
+  });
+  context.setDefaultTimeout(5_000);
+  t.after(() => context.close());
+  const page = await context.newPage();
+  await page.goto(url + '/fixture');
+  const images = {};
+  if (planFloor) images[planFloor] = { bytes: await fictionalPng(page), type: 'image/png', width: 96, height: 60 };
+  await page.evaluate(({ data, images }) => new Promise((resolve, reject) => {
+    for (const floor of data.floors ?? []) {
+      const asset = images[floor.id];
+      if (asset) {
+        floor.plan = {
+          blob: new Blob([Uint8Array.from(asset.bytes)], { type: asset.type }),
+          width: asset.width, height: asset.height,
+        };
+      }
+    }
+    const request = indexedDB.open('breaker-guru', 7);
+    request.onupgradeneeded = () => request.result.createObjectStore('workspaces').put(data, 'sample');
+    request.onsuccess = () => { request.result.close(); resolve(); };
+    request.onerror = () => reject(request.error);
+  }), { data: snapshot, images });
+  await page.goto(url);
+  return page;
+}
+
+async function fictionalPng(page) {
+  return await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 96;
+    canvas.height = 60;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#144667';
+    ctx.fillRect(0, 0, 96, 60);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    return [...new Uint8Array(await blob.arrayBuffer())];
+  });
+}
+
+test('multi-label layout restores the exact activated slot and fallback label', async t => {
+  const page = await openWitness(t, {
+    schemaVersion: 2,
+    revision: 'layout-r',
+    floors: [{ id: 'ground', name: 'Ground floor' }],
+    rooms: [],
+    panelSettings: { roomId: null, slotCount: 8 },
+    breakers: [
+      { id: 'range', panelId: 'main', positions: ['5', '7'], name: 'Range',
+        panelLabel: null, amps: null, poles: null },
+      { id: 'notes', panelId: 'main', positions: ['A-3', 'B-1'], name: 'Notes',
+        panelLabel: null, amps: null, poles: null },
+    ],
+    points: [],
+  });
+  await page.getByText('0 of 0 devices').waitFor();
+  await page.getByRole('button', { name: 'Show panel layout', exact: true }).click();
+  const layout = page.getByRole('region', { name: 'Panel layout', exact: true });
+  const slot5 = layout.getByRole('button', { name: /^Slot 5 · Suggested by label/ });
+  const slot7 = layout.getByRole('button', { name: /^Slot 7 · Suggested by label/ });
+  const fallbackA = layout.getByRole('button', { name: /^Entered position: A-3/ });
+  const fallbackB = layout.getByRole('button', { name: /^Entered position: B-1/ });
+  await slot7.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await slot7.evaluate(el => document.activeElement === el), true);
+  assert.equal(await slot5.evaluate(el => document.activeElement === el), false);
+  assert.equal(await slot7.getAttribute('aria-pressed'), 'true');
+  assert.equal(await slot5.getAttribute('aria-pressed'), 'true');
+  await page.keyboard.press('Space');
+  assert.equal(await slot7.evaluate(el => document.activeElement === el), true);
+  assert.equal(await slot7.getAttribute('aria-pressed'), 'false');
+  await fallbackB.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await fallbackB.evaluate(el => document.activeElement === el), true);
+  assert.equal(await fallbackA.evaluate(el => document.activeElement === el), false);
+  await page.keyboard.press('Space');
+  assert.equal(await fallbackB.evaluate(el => document.activeElement === el), true);
+  assert.equal(await fallbackB.getAttribute('aria-pressed'), 'false');
+});
+
+test('pressed circuit button clears a selected linked device', async t => {
+  const page = await openWitness(t, {
+    schemaVersion: 2,
+    revision: 'device-r',
+    floors: [{ id: 'ground', name: 'Ground floor' }],
+    rooms: [{ id: 'kitchen', floorId: 'ground', name: 'Kitchen' }],
+    breakers: [{ id: 'study', panelId: 'main', positions: ['2'], physicalSlots: [2], name: 'Study',
+      panelLabel: null, amps: 15, poles: 1 }],
+    points: [{ id: 'west', floorId: 'ground', roomId: 'kitchen', name: 'West wall', kind: 'Outlet',
+      assignment: { breakerId: 'study', confidence: 'verified', evidence: null } }],
+  });
+  await page.getByText('1 of 1 devices').waitFor();
+  await page.getByRole('button', { name: 'View details: West wall · Ground floor · Kitchen', exact: true }).click();
+  const studySelect = page.getByRole('button', { name: 'Select circuit: 2 · Study', exact: true });
+  assert.equal(await studySelect.getAttribute('aria-pressed'), 'true');
+  await studySelect.click();
+  await page.getByText('No device selected.', { exact: true }).waitFor();
+  assert.equal(await studySelect.getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.getByRole('region', { name: 'Device details: West wall' }).isVisible(), false);
+  await page.getByRole('button', { name: 'Show panel layout', exact: true }).click();
+  await page.getByRole('button', { name: 'View details: West wall · Ground floor · Kitchen', exact: true }).click();
+  const slot = page.getByRole('region', { name: 'Panel layout', exact: true })
+    .getByRole('button', { name: /^Slot 2 · Recorded position/ });
+  assert.equal(await slot.getAttribute('aria-pressed'), 'true');
+  await slot.click();
+  await page.getByText('No device selected.', { exact: true }).waitFor();
+  assert.equal(await slot.getAttribute('aria-pressed'), 'false');
+});
+
+test('summary pin cancel restores the summary control and list cancel stays on the list', async t => {
+  const seeded = await openWitness(t, {
+    schemaVersion: 2,
+    revision: 'pin-r',
+    floors: [{ id: 'ground', name: 'Ground floor' }],
+    rooms: [{ id: 'kitchen', floorId: 'ground', name: 'Kitchen' }],
+    breakers: [],
+    points: [
+      { id: 'west', floorId: 'ground', roomId: 'kitchen', name: 'West wall', kind: 'Outlet',
+        placement: { x: 0.32, y: 0.41 }, assignment: null },
+      { id: 'spare', floorId: 'ground', roomId: 'kitchen', name: 'Spare outlet', kind: 'Outlet',
+        assignment: null },
+    ],
+  }, 'ground');
+  await seeded.getByText('2 of 2 devices').waitFor();
+  const westPin = seeded.getByRole('button', { name: 'West wall · Ground floor · Kitchen pin · Outlet · Unassigned', exact: true });
+  await westPin.click();
+  const pinPanel = seeded.getByRole('region', { name: 'Selected pin', exact: true });
+  const summaryMove = pinPanel.getByRole('button', { name: 'Move pin for selected pin: West wall · Ground floor · Kitchen', exact: true });
+  await summaryMove.click();
+  await seeded.getByRole('form', { name: 'Edit pin location: West wall · Ground floor · Kitchen' }).waitFor();
+  await seeded.getByRole('button', { name: 'Cancel pin edit', exact: true }).click();
+  assert.equal(await summaryMove.evaluate(el => document.activeElement === el), true);
+  assert.equal(await westPin.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await westPin.evaluate(pin => [pin.style.left, pin.style.top]), ['32%', '41%']);
+
+  const listMove = seeded.getByRole('button', { name: 'Move pin: West wall · Ground floor · Kitchen', exact: true });
+  await listMove.click();
+  await seeded.getByRole('button', { name: 'Cancel pin edit', exact: true }).click();
+  assert.equal(await listMove.evaluate(el => document.activeElement === el), true);
+
+  const summaryPlace = pinPanel.getByRole('button', { name: 'Place pin for selected pin: Spare outlet · Ground floor · Kitchen', exact: true });
+  await seeded.getByRole('button', { name: 'Inspect Spare outlet · Ground floor · Kitchen', exact: true }).click();
+  await summaryPlace.click();
+  await seeded.getByRole('form', { name: 'Edit pin location: Spare outlet · Ground floor · Kitchen' }).waitFor();
+  await seeded.getByRole('button', { name: 'Cancel pin edit', exact: true }).click();
+  assert.equal(await summaryPlace.evaluate(el => document.activeElement === el), true);
+
+  await westPin.click();
+  await summaryMove.click();
+  await seeded.getByRole('spinbutton', { name: 'From left (%)' }).fill('40');
+  await seeded.getByRole('spinbutton', { name: 'From top (%)' }).fill('50');
+  await seeded.getByRole('button', { name: 'Save pin location', exact: true }).click();
+  await seeded.waitForFunction(() => document.activeElement.classList.contains('map-pin'));
+  assert.deepEqual(await westPin.evaluate(pin => [pin.style.left, pin.style.top]), ['40%', '50%']);
 });

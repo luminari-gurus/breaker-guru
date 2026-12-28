@@ -322,13 +322,13 @@ function restoreCircuitButton(selector: string) {
 }
 
 function toggleCircuitFromCard(id: string) {
-  selectRecord(toggleCircuitSelection(activeRecord, id));
+  selectRecord(toggleCircuitSelection(directory, activeRecord, id));
   restoreCircuitButton('#record-' + CSS.escape(id) + ' [data-select-circuit]');
 }
 
-function toggleCircuitFromLayout(id: string) {
-  selectRecord(toggleCircuitSelection(activeRecord, id));
-  restoreCircuitButton('#panel-layout [data-breaker="' + CSS.escape(id) + '"]');
+function toggleCircuitFromLayout(id: string, layoutKey: string) {
+  selectRecord(toggleCircuitSelection(directory, activeRecord, id));
+  restoreCircuitButton('#panel-layout [data-layout-key="' + CSS.escape(layoutKey) + '"]');
 }
 
 function link(id: string, name: string, target: 'device' | 'breaker') {

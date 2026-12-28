@@ -10,9 +10,9 @@ export function resolveSelection(directory: Directory, selection: Selection) {
   return { point, breaker };
 }
 
-/** Circuit buttons toggle the breaker itself. A selected device on that circuit still selects the breaker. */
-export function toggleCircuitSelection(selection: Selection, breakerId: string): Selection {
-  return selection?.kind === 'breaker' && selection.id === breakerId ? null : { kind: 'breaker', id: breakerId };
+/** A pressed circuit button clears the resolved circuit, including when a linked device is selected. */
+export function toggleCircuitSelection(directory: Directory, selection: Selection, breakerId: string): Selection {
+  return resolveSelection(directory, selection).breaker?.id === breakerId ? null : { kind: 'breaker', id: breakerId };
 }
 
 export function circuitView(directory: Directory, selection: Selection, filters: Filters, floorId: string) {

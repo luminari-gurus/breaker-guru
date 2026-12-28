@@ -65,6 +65,7 @@ export function setupPins(
   let level = 0;
   // A null ID is the main panel, which is not a device.
   let editing: { before: Directory; id: string | null; placed: boolean } | null = null;
+  let placementInvoker: 'summary' | 'list' | null = null;
   let removing = false;
   let committing = false;
   let down: { id: number; x: number; y: number } | null = null;
@@ -111,11 +112,13 @@ export function setupPins(
     updateDraft();
   }
 
-  function begin(target: { id: string | null; name: string; floorId: string; placement?: Placement }, suggested?: Placement) {
+  function begin(target: { id: string | null; name: string; floorId: string; placement?: Placement }, suggested?: Placement,
+    invoker: 'summary' | 'list' = 'list') {
     const before = current();
     if (committing || target.floorId !== floor.value ||
         !before.floors.some(record => record.id === target.floorId && floorSurface(record))) return;
     editing = { before, id: target.id, placed: Boolean(target.placement) };
+    placementInvoker = target.id === null ? null : invoker;
     removing = false;
     setHoveredPin(null);
     get('placement-title').textContent = 'Edit pin location: ' + (target.id === null
@@ -216,6 +219,7 @@ export function setupPins(
 
   function stopEditing() {
     editing = null;
+    placementInvoker = null;
     removing = false;
     form.hidden = true;
     editorFields.disabled = false;
@@ -328,7 +332,8 @@ export function setupPins(
       details.disabled = Boolean(editing);
       pinQuick.append(details);
       if (onCurrentFloor && floorHasPlan) {
-        const place = action(selectedPoint.placement ? 'Move pin' : 'Place pin', () => begin(selectedPoint),
+        const place = action(selectedPoint.placement ? 'Move pin' : 'Place pin',
+          () => begin(selectedPoint, undefined, 'summary'),
           ' for selected pin: ' + deviceLabel);
         place.dataset.point = selectedPoint.id;
         place.dataset.editPin = selectedPoint.id;
@@ -448,10 +453,11 @@ export function setupPins(
     }
   }
 
-  function focusPlacement(id: string | null) {
+  function focusPlacement(id: string | null, invoker: 'summary' | 'list' | null = 'list') {
     if (id === null) { panelAction.focus(); return; }
+    const root = invoker === 'summary' ? get('map-pin-quick-actions') : list;
     // Filters changed during the edit can hide the device from the list.
-    (Array.from(list.querySelectorAll<HTMLButtonElement>('button'))
+    (Array.from(root.querySelectorAll<HTMLButtonElement>('button'))
       .find(button => button.dataset.editPin === id) ?? viewport).focus();
   }
 
@@ -591,9 +597,10 @@ export function setupPins(
   cancel.onclick = () => {
     if (!editing || committing) return;
     const id = editing.id;
+    const invoker = placementInvoker;
     stopEditing();
     renderLocations();
-    focusPlacement(id);
+    focusPlacement(id, invoker);
     status.textContent = 'Pin edit canceled.';
   };
 
