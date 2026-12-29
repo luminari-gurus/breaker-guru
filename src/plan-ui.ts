@@ -3,7 +3,8 @@ import { startingFloor } from './house-overview.js';
 import { floorSurface, hasPins, setBlankSketch, setFloorPlan, type Directory, type Floor, type ReplacementPolicy } from './model.js';
 import { type FloorPlan } from './plan-format.js';
 import { normalizePlan } from './plan-image.js';
-import { rectangleStyle, sketchRoomChoices } from './room-sketch.js';
+import { formatLength, scaleDepth } from './room-scale.js';
+import { describeRoomSize, rectangleStyle, sketchRoomChoices } from './room-sketch.js';
 import { InvalidEdit, saveEdit, StaleEdit } from './storage.js';
 import {
   projectWorkspaceBackup, UnsupportedWorkspaceData, workspaceBackupCapacityWarning,
@@ -39,6 +40,7 @@ export function setupFloorPlans(
   const removePlan = get<HTMLButtonElement>('remove-plan');
   const sketchAction = get<HTMLButtonElement>('blank-sketch-action');
   const editSketch = get<HTMLButtonElement>('edit-room-sketch');
+  const setScale = get<HTMLButtonElement>('set-sketch-scale');
   const sketchSurface = get('saved-sketch');
   const sketchList = get('sketch-room-list');
   const file = get<HTMLInputElement>('plan-file');
@@ -88,6 +90,7 @@ export function setupFloorPlans(
       edit.textContent = 'Edit rectangle: ' + (room?.label ?? 'Unnamed room');
       edit.onclick = () => openSketchEditor(rectangle.roomId);
       row.append(edit);
+      if (sketch.scale) row.append(' ' + describeRoomSize(rectangle, sketch.scale));
       list.append(row);
     }
   }
@@ -114,6 +117,16 @@ export function setupFloorPlans(
     get('sketch-plan-help').hidden = !sketch;
     editSketch.hidden = !sketch;
     editSketch.disabled = sketchSaving || reading || preview.open;
+    setScale.hidden = !sketch;
+    setScale.disabled = editSketch.disabled;
+    setScale.textContent = sketch?.scale ? 'Change floor scale' : 'Set floor scale';
+    const scale = sketch?.scale;
+    const summary = get('sketch-scale-summary');
+    summary.hidden = !sketch;
+    summary.textContent = scale
+      ? 'Drawn to scale: this area covers ' + formatLength(scale.width, scale.unit) + ' × ' + formatLength(scaleDepth(scale), scale.unit) +
+        '. Dimensions are your own records, not a survey.'
+      : 'Not drawn to scale. Set a floor scale to enter real room dimensions.';
     const canRemoveSketch = selected && sketch && !sketch.rooms.length && !hasPins(current(), selected.id);
     sketchAction.hidden = Boolean(plan || (sketch && !canRemoveSketch));
     sketchAction.disabled = !selected || sketchSaving || reading || preview.open;
