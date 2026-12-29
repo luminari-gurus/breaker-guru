@@ -147,12 +147,6 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
   empty.oninput = () => updatePreview();
   cancel.onclick = () => dialog.close();
   dialog.oncancel = event => { if (saving) event.preventDefault(); };
-  dialog.onclose = () => {
-    if (dialog.open) return;
-    // Canceling returns focus to the slot's own button; saving re-renders the slots, which drops it.
-    if (target !== null && (document.activeElement?.closest('[data-slots]') || focusSlot(target))) return;
-    trigger.focus();
-  };
   form.onsubmit = async event => {
     event.preventDefault();
     if (saving || confirm.disabled) return;
@@ -172,8 +166,9 @@ export function setupPanelEditor(current: () => Directory, selectedBreaker: () =
     } finally {
       saving = fields.disabled = cancel.disabled = false;
     }
-    dialog.close();
     committed(next);
+    dialog.close();
+    if (target === null || !focusSlot(target)) trigger.focus();
   };
   return { open, enable() { trigger.disabled = false; } };
 }

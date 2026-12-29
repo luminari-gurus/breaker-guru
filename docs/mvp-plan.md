@@ -1,7 +1,11 @@
 # Breaker Guru: MVP plan
 
-Status: proposed for review. This is a product and engineering plan, not a
-description of implemented behavior.
+Status: historical. The MVP has been built and passed a
+[fictional-data pilot](qa/fictional-mvp-pilot.md). This is the original product
+and engineering plan, kept for context; the app has since changed. See the
+[README](../README.md) for current behavior and
+[open issues](https://github.com/luminari-gurus/breaker-guru/issues) for
+current work.
 
 ## Product goal
 

@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyEdit, clearPlacement, emptyDirectory, migrateLegacy, removeFloorPlan, setBlankSketch, setFloorPlan, setPlacement, validate } from '../dist/model.js';
 import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dist/plan-format.js';
-import { percentPosition, pointOnImage } from '../dist/placement.js';
-import { circuitView, resolveSelection } from '../dist/circuits.js';
-import { controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls, targetGroups } from '../dist/switches.js';
+import {
+  formatPercent, percentPosition, placementPercentFields, pointOnImage, resolvePointerPinTarget,
+} from '../dist/placement.js';
+import { circuitView, resolveSelection, toggleCircuitSelection } from '../dist/circuits.js';
+import { controllerGroups, setControllingSwitches, controlLinks, deleteSwitch, previewDeleteSwitch, setSwitchControls, targetGroups } from '../dist/switches.js';
 import { panelCardProjection } from '../dist/panel-card.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
 import { editSketchRoom } from '../dist/sketch-edit.js';
@@ -13,16 +15,22 @@ import { scaleWidthFor, setSketchScale, zoomSketch } from '../dist/sketch-scale.
 import { artboardHeight, artboardWidth, blankSketch, describeRoomSize, moveRoom, newSketchRoomLabel, resizeRoomCorner, resizeScaledRoom, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
 import { panelLayout } from '../dist/panel-layout.js';
 import { labelsMatchSlots, previewPanelEdit, proposedSlots, vacatedSlots } from '../dist/panel-edit.js';
-import { applyPanelSettings, panelRoomChoices } from '../dist/panel-config.js';
+import { applyPanelSettings, panelRoomChoices, setPanelPlacement } from '../dist/panel-config.js';
+import {
+  deviceLabels, floorChoices, localRoomLabels, locationLabel,
+  roomActionLabels, roomChoices, unassignedRoomLabel,
+} from '../dist/labels.js';
 import { maxLayoutPosition } from '../dist/panel-positions.js';
-import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, replacementFromWorkspace } from '../dist/workspace-backup.js';
-import { backupFilename, describeRecency, localDate, parseLastBackup } from '../dist/backup-recency.js';
+import { decodePortableBackup, exportWorkspace, hasUnsupportedWorkspaceData, maxWorkspaceBackupBytes, maxWorkspaceImageBytes, projectWorkspaceBackup, replacementFromWorkspace, workspaceBackupCapacityWarning } from '../dist/workspace-backup.js';
+import { backupFilename, backupFreshness, describeRecency, localDate, parseLastBackup } from '../dist/backup-recency.js';
 import { staleTracker } from '../dist/revision-notice.js';
 import { breakerName, byBreakerPosition, query } from '../dist/query.js';
+import { roomSummaries, roomSummaryText, summarizeRoom } from '../dist/room-summary.js';
 import { decodeBackup, exportBackup, hasNonDirectoryData, maxBackupBytes, replacementFromBackup } from '../dist/backup.js';
 import {
-  bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewDeleteBreaker,
-  previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan, verifyAssignment,
+  bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewClearedEvidence,
+  previewDeleteBreaker, previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan,
+  verifyAssignment,
 } from '../dist/operations.js';
 
 const breaker = { type: 'breaker', positions: [' 2 ', '4'], name: ' Reading nook ', panelLabel: ' OLD ',
@@ -66,6 +74,50 @@ test('floor and room references remain valid and IDs survive edits', () => {
   assert.notEqual(device.revision, edited.revision);
 });
 
+test('ordinary edits retain unknown record fields and refuse annotated lists on add or edit', () => {
+  const room = { type: 'room', floorId: 'ground', name: 'Loft' };
+  const directory = [room, breaker, point].reduce(applyEdit, emptyDirectory());
+  for (const [rows, edit] of [
+    ['floors', { type: 'floor' }], ['rooms', room], ['breakers', breaker], ['points', point],
+  ]) {
+    const data = structuredClone(directory);
+    const record = data[rows][0];
+    record.future = { label: 'Blue' };
+    const rename = { ...edit, id: record.id, name: 'Renamed' };
+    const edited = applyEdit(data, rename);
+    assert.equal(edited[rows][0].name, 'Renamed');
+    assert.deepEqual(edited[rows][0].future, record.future);
+    assert.equal(hasUnsupportedWorkspaceData(edited), true);
+
+    data[rows].futureIndex = { keep: true };
+    const before = structuredClone(data);
+    assert.throws(() => applyEdit(data, rename), /cannot safely edit this list/);
+    assert.throws(() => applyEdit(data, { ...edit, name: 'Additional' }), /cannot safely edit this list/);
+    assert.deepEqual(data, before);
+  }
+});
+
+test('ordinary edits refuse lossy position, assignment and pin replacements', () => {
+  const data = applyEdit(emptyDirectory(), breaker);
+  const breakerId = data.breakers[0].id;
+  data.breakers[0].positions.futureLayout = { keep: true };
+  assert.throws(() => applyEdit(data, { ...breaker, id: breakerId }), /cannot safely edit these breaker positions/);
+
+  const upstairs = applyEdit(data, { type: 'floor', name: 'Loft' });
+  const placed = applyEdit(setBlankSketch(upstairs, 'ground', true), { ...point, breakerId });
+  const device = placed.points[0];
+  device.placement = { x: 0.2, y: 0.6, futureCalibration: true };
+  const rename = { ...point, id: device.id, breakerId, name: 'East wall' };
+  assert.deepEqual(applyEdit(placed, rename).points[0].placement, device.placement);
+  assert.throws(() => applyEdit(placed, { ...rename, floorId: upstairs.floors[1].id }), /cannot safely remove this pin/);
+
+  device.assignment.futureSource = 'Fixture';
+  const before = structuredClone(placed);
+  assert.throws(() => applyEdit(placed, rename), /cannot safely edit this device assignment/);
+  assert.throws(() => applyEdit(placed, { ...rename, breakerId: null }), /cannot safely edit this device assignment/);
+  assert.deepEqual(placed, before);
+});
+
 test('multiple positions, optional ratings and poles, and case-insensitive uniqueness', () => {
   const directory = applyEdit(emptyDirectory(), breaker);
   assert.deepEqual(directory.breakers[0].positions, ['2', '4']);
@@ -103,6 +155,35 @@ test('shared circuits preserve evidence for the same breaker, but never transfer
   assert.equal(directory.points[0].assignment, null);
   assert.throws(() => applyEdit(directory, { ...edit, breakerId: 'deleted' }), /Unknown breaker/);
   assert.throws(() => applyEdit(directory, { ...edit, id: 'deleted', breakerId: null }), /Record not found/);
+});
+
+test('editor preview names the records a changed or unassigned breaker selection would clear', () => {
+  let directory = applyEdit(emptyDirectory(), breaker);
+  directory = applyEdit(directory, { ...breaker, positions: ['12'], name: 'Another' });
+  const [first, second] = directory.breakers;
+  directory = applyEdit(directory, { ...point, breakerId: first.id });
+  const id = directory.points[0].id;
+  directory = applyEdit(directory, { ...point, id, breakerId: first.id, confidence: 'verified', evidence: 'Observed' });
+
+  // Reassignment and unassignment both warn, and both name the previous breaker.
+  for (const next of [second.id, null]) {
+    const loss = previewClearedEvidence(directory, id, next);
+    assert.equal(loss?.breaker.id, first.id);
+    assert.deepEqual(loss?.cleared, ['verified status', 'evidence note']);
+  }
+  // Switching back before saving, or keeping the recorded breaker, loses nothing.
+  assert.equal(previewClearedEvidence(directory, id, first.id), null);
+  // A device without a recorded assignment has nothing to warn about.
+  assert.equal(previewClearedEvidence(directory, undefined, second.id), null);
+  assert.equal(previewClearedEvidence(directory, 'missing', second.id), null);
+
+  // Only the recorded parts are named: inferred links without evidence lose nothing.
+  directory = applyEdit(directory, { ...point, id, breakerId: first.id, confidence: 'inferred', evidence: '' });
+  assert.equal(previewClearedEvidence(directory, id, second.id), null);
+  directory = applyEdit(directory, { ...point, id, breakerId: first.id, confidence: 'verified', evidence: '' });
+  assert.deepEqual(previewClearedEvidence(directory, id, second.id)?.cleared, ['verified status']);
+  directory = applyEdit(directory, { ...point, id, breakerId: first.id, confidence: 'inferred', evidence: 'Note only' });
+  assert.deepEqual(previewClearedEvidence(directory, id, null)?.cleared, ['evidence note']);
 });
 
 test('search and filters combine and sort known values before unknown with deterministic secondary order', () => {
@@ -438,6 +519,16 @@ test('shared coverage distinguishes matching pins from total links, including of
   assert.equal(resolveSelection(next, { kind: 'breaker', id: 'missing' }).breaker, undefined);
 });
 
+test('circuit selection toggles off without inventing a recorded association', () => {
+  const { directory, low, bulk, keep } = bulkFixture();
+  const assigned = bulkAssign(directory, [low.id], bulk.id);
+  assert.deepEqual(toggleCircuitSelection(assigned, null, bulk.id), { kind: 'breaker', id: bulk.id });
+  assert.equal(toggleCircuitSelection(assigned, { kind: 'breaker', id: bulk.id }, bulk.id), null);
+  assert.deepEqual(toggleCircuitSelection(assigned, { kind: 'breaker', id: bulk.id }, keep.id), { kind: 'breaker', id: keep.id });
+  assert.equal(toggleCircuitSelection(assigned, { kind: 'device', id: low.id }, bulk.id), null);
+  assert.deepEqual(toggleCircuitSelection(assigned, { kind: 'device', id: low.id }, keep.id), { kind: 'breaker', id: keep.id });
+});
+
 
 function switchFixture() {
   let { directory, low, high, keep } = bulkFixture();
@@ -455,6 +546,105 @@ function switchFixture() {
   const south = directory.points.at(-1);
   return { directory, low, high, equipment, other, north, south, keep };
 }
+
+test('switch edits refuse unknown controls and target metadata without dropping links', () => {
+  const { directory, low, north } = switchFixture();
+  const controls = { role: '3-way', style: null, targets: [low.id] };
+  const mapped = setSwitchControls(directory, north.id, controls);
+  for (const annotate of [
+    data => { data.points.futureIndex = true; },
+    data => { data.points.find(p => p.id === north.id).switchDetails.futureMode = 'blue'; },
+    data => { data.points.find(p => p.id === north.id).switchDetails.targets.futureOrder = true; },
+  ]) {
+    const data = structuredClone(mapped);
+    annotate(data);
+    const before = structuredClone(data);
+    assert.throws(() => setSwitchControls(data, north.id, { role: null, style: null, targets: [] }), /cannot safely edit/);
+    assert.throws(() => deleteSwitch(data, north.id), /cannot safely edit/);
+    assert.deepEqual(data, before);
+  }
+});
+
+test('bulk assignment and verification preserve device fields and refuse annotated device lists', () => {
+  const { directory, low, high, bulk } = bulkFixture();
+  low.futureLabel = 'blue';
+  const linked = bulkAssign(directory, [low.id], bulk.id);
+  assert.equal(linked.points[0].futureLabel, 'blue');
+  linked.points[0].assignment.futureNote = 'green';
+  const verified = verifyAssignment(linked, low.id, 'Fixture');
+  assert.equal(verified.points[0].assignment.futureNote, 'green');
+  assert.equal(verified.points[0].assignment.confidence, 'verified');
+  linked.points.futureIndex = true;
+  const before = structuredClone(linked);
+  assert.throws(() => bulkAssign(linked, [high.id], bulk.id), /cannot safely edit/);
+  assert.throws(() => verifyAssignment(linked, low.id, 'Fixture'), /cannot safely edit/);
+  assert.deepEqual(linked, before);
+});
+
+test('breaker deletion protects the removed record, lists and cleared assignments', () => {
+  const { directory, low, bulk, keep } = bulkFixture();
+  const linked = bulkAssign(directory, [low.id], bulk.id);
+  for (const annotate of [
+    data => { data.breakers.futureIndex = true; },
+    data => { data.breakers[0].futureLabel = 'blue'; },
+    data => { data.breakers[0].positions.futureLayout = true; },
+    data => { data.points.futureIndex = true; },
+    data => { data.points[0].assignment.futureNote = 'green'; },
+  ]) {
+    const data = structuredClone(linked);
+    annotate(data);
+    const before = structuredClone(data);
+    assert.throws(() => deleteBreaker(data, bulk.id), /cannot safely/);
+    assert.deepEqual(data, before);
+  }
+  linked.points[0].assignment.futureNote = 'green';
+  assert.equal(deleteBreaker(linked, keep.id).points[0].assignment.futureNote, 'green');
+});
+
+test('plan replacement protects unknown image and pin data while allowing pins to be kept', async () => {
+  const data = await backupFixture();
+  const plan = data.floors[0].plan;
+  const pin = data.points.find(p => p.floorId === 'ground' && p.placement);
+  pin.placement.futureCalibration = true;
+  assert.throws(() => setFloorPlan(data, 'ground', plan, 'clear'), /cannot safely clear/);
+  const kept = setFloorPlan(data, 'ground', plan, 'keep');
+  assert.equal(kept.points.find(p => p.id === pin.id).placement.futureCalibration, true);
+  data.floors[0].plan = { ...plan, futureLayer: true };
+  assert.throws(() => setFloorPlan(data, 'ground', plan, 'keep'), /cannot safely replace/);
+});
+
+test('device-side save replaces only incoming links and preserves switch and device metadata', () => {
+  const { directory, north, south, high, low, equipment } = switchFixture();
+  const a = setSwitchControls(directory, north.id, { role: '3-way', style: 'Dimmer', targets: [low.id, high.id] });
+  const before = setSwitchControls(a, south.id, { role: null, style: 'Toggle', targets: [equipment.id] });
+  const expected = structuredClone(before);
+  const after = setControllingSwitches(before, high.id, [south.id]);
+  assert.deepEqual(before, expected);
+  assert.notEqual(after.revision, before.revision);
+  expected.points.find(p => p.id === north.id).switchDetails.targets = [low.id];
+  expected.points.find(p => p.id === south.id).switchDetails.targets.push(high.id);
+  assert.deepEqual(after, { ...expected, revision: after.revision });
+  assert.deepEqual(controllerGroups(before, high.id).flatMap(g => g.points.map(p => p.id)), [south.id, north.id]);
+  const both = setControllingSwitches(directory, low.id, [north.id, south.id]);
+  assert.equal(controlLinks(both, low.id).controlledBy.length, 2);
+  assert.deepEqual(setControllingSwitches(both, low.id, []).points, directory.points);
+});
+
+test('invalid controller selections and unsupported edits fail without partial changes', () => {
+  const { directory, north, south, high, other } = switchFixture();
+  for (const id of [north.id, other.id, 'missing']) {
+    assert.throws(() => setControllingSwitches(directory, id, []), /Choose/);
+  }
+  for (const ids of [[north.id, north.id], [high.id], [north.id, 'missing']]) {
+    assert.throws(() => setControllingSwitches(directory, high.id, ids), /Choose/);
+  }
+  const mapped = setControllingSwitches(directory, high.id, [south.id]);
+  mapped.points.find(p => p.id === south.id).switchDetails.future = true;
+  const copy = structuredClone(mapped);
+  assert.throws(() => setControllingSwitches(mapped, high.id, [north.id]), /cannot safely edit/);
+  assert.deepEqual(mapped, copy);
+  assert.deepEqual(setControllingSwitches(mapped, high.id, [north.id, south.id]).points.at(-1), copy.points.at(-1));
+});
 
 test('a many-to-many control graph is independent of assignments, wiring role and visible control style', () => {
   const { directory, low, high, equipment, north, south, keep } = switchFixture();
@@ -578,7 +768,7 @@ test('the panel-door card follows the layout, lists each circuit once, and keeps
     breakers: [record('Range', ['Top left'], { physicalSlots: [1, 3], amps: 40 }), record('Dryer', ['2', '4']),
       record('A', ['5']), record('B', ['05']), record('Odd label', ['X1', '30'])],
     points: [
-      ...Array.from({ length: 8 }, (_, index) => load('Lamp ' + index, 'Dryer', index ? 'verified' : 'inferred')),
+      ...Array.from({ length: 8 }, (_, index) => load('Lamp ' + index, 'Dryer', index % 7 ? 'verified' : 'inferred')),
       load('Oven', 'Range', 'verified', { roomId: 'utility' }), load('Bell', 'Odd label'),
       { ...load('PRIVATE-UNASSIGNED', ''), assignment: null },
     ],
@@ -589,19 +779,20 @@ test('the panel-door card follows the layout, lists each circuit once, and keeps
   assert.equal(card.rows.length, 5);
   const [first, second, third, , last] = card.rows;
   assert.deepEqual(first.odd, { kind: 'circuit', slots: [1, 3], suggested: false, enteredLabels: ['Top left'],
-    circuit: { label: 'Range', amps: 40, listedAt: null, moreDevices: 0,
+    circuit: { label: 'Range', amps: 40, listedAt: null, moreDevices: 0, moreInferred: 0,
       areas: [{ area: 'Utility room', devices: [{ name: 'Oven', inferred: false }] }] } });
   assert.equal(second.odd, null, 'The linked pair covers its lower slot.');
   assert.equal(first.even.suggested, true);
   assert.deepEqual(first.even.circuit.areas[0].devices.map(device => device.inferred), [true, false, false, false, false, false]);
-  assert.equal(first.even.circuit.moreDevices, 2);
-  assert.deepEqual(second.even.circuit, { label: 'Dryer', amps: null, listedAt: 2, areas: [], moreDevices: 0 });
+  assert.deepEqual([first.even.circuit.moreDevices, first.even.circuit.moreInferred], [2, 1],
+    'Only inferred links among the omitted devices are counted.');
+  assert.deepEqual(second.even.circuit, { label: 'Dryer', amps: null, listedAt: 2, areas: [], moreDevices: 0, moreInferred: 0 });
   assert.deepEqual([third.odd, third.even], [{ kind: 'conflict', slots: [5] }, { kind: 'empty', slots: [6] }]);
   assert.deepEqual([last.odd, last.even], [{ kind: 'blank', slots: [9] }, { kind: 'none' }]);
   assert.deepEqual(card.others.map(({ enteredLabels, circuit }) => [enteredLabels, circuit.label]),
     [[['5'], 'A'], [['05'], 'B'], [['30', 'X1'], 'Odd label']]);
   assert.equal(card.others[2].circuit.areas[0].devices[0].name, 'Bell');
-  assert.deepEqual([card.unassigned, card.inferred], [1, 1]);
+  assert.deepEqual([card.unassigned, card.inferred], [1, 2]);
   assert.doesNotMatch(JSON.stringify(card), /PRIVATE|breakerId|roomId|evidence/);
   assert.deepEqual(panelCardProjection(emptyDirectory()), {
     panel: 'Main panel', location: null, slotCount: null, rows: [], others: [], unassigned: 0, inferred: 0,
@@ -644,6 +835,127 @@ test('full workspace format transfers two image dimensions, pins, switches and l
   assert.equal(legacy.backup.partial, true);
 });
 
+function sizedPlan(bytes, width = 96, height = 60) {
+  const data = Buffer.alloc(bytes);
+  pngHeader(width, height).copy(data);
+  return { blob: new Blob([data], { type: 'image/png' }), width, height };
+}
+
+test('projected full-backup capacity matches export limits, including replacement and encoding overhead', async () => {
+  const small = { blob: new Blob([pngHeader(96, 60)], { type: 'image/png' }), width: 96, height: 60 };
+  const twoFloors = applyEdit(emptyDirectory(), { type: 'floor', name: 'Upper floor' });
+  const upperId = twoFloors.floors[1].id;
+  let eligible = setFloorPlan(twoFloors, 'ground', small, null);
+  eligible = setFloorPlan(eligible, upperId, small, null);
+  const eligibleProjection = await projectWorkspaceBackup(eligible);
+  const eligibleWire = await exportWorkspace(eligible);
+  assert.equal(eligibleProjection.canExport, true);
+  assert.equal(eligibleProjection.exceedsImageLimit, false);
+  assert.equal(eligibleProjection.exceedsFileLimit, false);
+  assert.equal(eligibleProjection.imageBytes, small.blob.size * 2);
+  assert.equal(eligibleProjection.encodedBytes, new TextEncoder().encode(eligibleWire).byteLength);
+  assert.equal(workspaceBackupCapacityWarning(eligibleProjection), null);
+
+  const maxStored = 16 * 1024 * 1024;
+  const eightMiB = 8 * 1024 * 1024;
+  let encodedOver = setFloorPlan(twoFloors, 'ground', sizedPlan(maxStored), null);
+  encodedOver = setFloorPlan(encodedOver, upperId, sizedPlan(eightMiB), null);
+  const encodedProjection = await projectWorkspaceBackup(encodedOver);
+  assert.equal(encodedProjection.imageBytes, maxWorkspaceImageBytes);
+  assert.equal(encodedProjection.exceedsImageLimit, false);
+  assert.equal(encodedProjection.exceedsFileLimit, true);
+  assert.equal(encodedProjection.canExport, false);
+  assert.ok(encodedProjection.encodedBytes > maxWorkspaceBackupBytes);
+  await assert.rejects(() => exportWorkspace(encodedOver), /32 MiB/);
+  const encodedWarning = workspaceBackupCapacityWarning(encodedProjection);
+  assert.match(encodedWarning, /unable to download a complete backup/);
+  assert.match(encodedWarning, /encoded full backup/);
+  assert.match(encodedWarning, /32 MiB file limit/);
+  assert.match(encodedWarning, /Cancel to leave this floor/);
+  assert.match(encodedWarning, /directory-only backup is not a complete workspace backup/);
+
+  const threeFloors = applyEdit(twoFloors, { type: 'floor', name: 'Attic' });
+  const atticId = threeFloors.floors[2].id;
+  let aggregateOver = setFloorPlan(threeFloors, 'ground', sizedPlan(maxStored), null);
+  aggregateOver = setFloorPlan(aggregateOver, upperId, sizedPlan(eightMiB), null);
+  const beforeAdd = aggregateOver;
+  aggregateOver = setFloorPlan(aggregateOver, atticId, sizedPlan(1), null);
+  const aggregateProjection = await projectWorkspaceBackup(aggregateOver);
+  assert.equal(aggregateProjection.imageBytes, maxWorkspaceImageBytes + 1);
+  assert.equal(aggregateProjection.exceedsImageLimit, true);
+  assert.equal(aggregateProjection.canExport, false);
+  assert.equal(aggregateProjection.encodedBytes, null);
+  await assert.rejects(() => exportWorkspace(aggregateOver), /24 MiB/);
+  const aggregateWarning = workspaceBackupCapacityWarning(aggregateProjection);
+  assert.match(aggregateWarning, /24 MiB full-backup image limit/);
+  assert.match(aggregateWarning, /25165825 bytes/);
+  assert.match(aggregateWarning, /choose a smaller image or remove another floor's plan/);
+
+  let withLarge = setFloorPlan(twoFloors, 'ground', sizedPlan(maxStored), null);
+  withLarge = setFloorPlan(withLarge, upperId, small, null);
+  assert.equal((await projectWorkspaceBackup(withLarge)).canExport, true);
+  const withAttic = applyEdit(withLarge, { type: 'floor', name: 'Attic' });
+  const addedOver = setFloorPlan(withAttic, withAttic.floors[2].id, sizedPlan(eightMiB), null);
+  assert.equal((await projectWorkspaceBackup(addedOver)).canExport, false);
+  assert.equal(withAttic.floors[2].plan, undefined);
+  assert.equal((await projectWorkspaceBackup(withAttic)).canExport, true);
+  await exportWorkspace(withAttic);
+
+  const replacedSmaller = setFloorPlan(encodedOver, upperId, small, 'keep');
+  const restored = await projectWorkspaceBackup(replacedSmaller);
+  assert.equal(restored.canExport, true);
+  await exportWorkspace(replacedSmaller);
+
+  const replacedLarger = setFloorPlan(withLarge, upperId, sizedPlan(eightMiB), 'keep');
+  const lost = await projectWorkspaceBackup(replacedLarger);
+  assert.equal(lost.canExport, false);
+  await assert.rejects(() => exportWorkspace(replacedLarger), /32 MiB/);
+  assert.equal(withLarge.floors.find(floor => floor.id === upperId).plan.blob.size, small.blob.size);
+
+  assert.equal(beforeAdd.floors.find(floor => floor.id === atticId).plan, undefined);
+  assert.equal((await projectWorkspaceBackup(beforeAdd)).imageBytes, maxWorkspaceImageBytes);
+  assert.equal(beforeAdd.floors.find(floor => floor.id === 'ground').plan.blob.size, maxStored);
+});
+
+test('full-backup projection treats the exact 32 MiB file limit and keep/clear replacement as export does', async () => {
+  const maxStored = 16 * 1024 * 1024;
+  let exact = applyEdit(emptyDirectory(), { type: 'floor', name: 'Upper floor' });
+  exact = setFloorPlan(exact, 'ground', sizedPlan(maxStored), null);
+  exact = setFloorPlan(exact, exact.floors[1].id, sizedPlan(8388330), null);
+  exact = applyEdit(exact, { type: 'floor', id: 'ground', name: 'Ground floorX' });
+  const exactProjection = await projectWorkspaceBackup(exact);
+  assert.equal(exactProjection.encodedBytes, maxWorkspaceBackupBytes);
+  assert.equal(exactProjection.canExport, true);
+  assert.equal(new TextEncoder().encode(await exportWorkspace(exact)).byteLength, maxWorkspaceBackupBytes);
+
+  const over = applyEdit(exact, { type: 'floor', id: 'ground', name: 'Ground floorXY' });
+  const overProjection = await projectWorkspaceBackup(over);
+  assert.equal(overProjection.encodedBytes, maxWorkspaceBackupBytes + 1);
+  assert.equal(overProjection.canExport, false);
+  await assert.rejects(() => exportWorkspace(over), /32 MiB/);
+
+  const small = { blob: new Blob([pngHeader(96, 60)], { type: 'image/png' }), width: 96, height: 60 };
+  let placed = applyEdit(emptyDirectory(), {
+    type: 'point', kind: 'Outlet', name: 'West wall', floorId: 'ground', roomId: null,
+    breakerId: null, confidence: 'inferred', evidence: '',
+  });
+  placed = applyEdit(placed, { type: 'floor', name: 'Upper floor' });
+  placed = setFloorPlan(placed, 'ground', small, null);
+  placed = setFloorPlan(placed, placed.floors[1].id, sizedPlan(maxStored), null);
+  placed = setPlacement(placed, placed.points[0].id, { x: 0.25, y: 0.5 });
+  const keep = setFloorPlan(placed, 'ground', sizedPlan(8388208), 'keep');
+  const clear = setFloorPlan(placed, 'ground', sizedPlan(8388208), 'clear');
+  const keepProjection = await projectWorkspaceBackup(keep);
+  const clearProjection = await projectWorkspaceBackup(clear);
+  assert.equal(keepProjection.canExport, false);
+  assert.equal(clearProjection.canExport, true);
+  assert.ok(keepProjection.encodedBytes > maxWorkspaceBackupBytes);
+  assert.ok(clearProjection.encodedBytes <= maxWorkspaceBackupBytes);
+  await assert.rejects(() => exportWorkspace(keep), /32 MiB/);
+  await exportWorkspace(clear);
+  assert.equal(placed.floors[0].plan.blob.size, small.blob.size);
+});
+
 test('full workspace restore rejects invalid formats, image bytes, dims and links before replacement', async () => {
   const data = await backupFixture();
   const wire = JSON.parse(await exportWorkspace(data));
@@ -652,7 +964,7 @@ test('full workspace restore rejects invalid formats, image bytes, dims and link
     ...wire.records, floors: [{ ...floors[0], plan: { ...floors[0].plan, ...plan } }, floors[1]],
   } });
   for (const invalid of [
-    { ...wire, version: 6 },
+    { ...wire, version: 7 },
     { ...wire, records: { ...wire.records, workspaceSecret: 'unknown' } },
     corruptImage({ width: 0 }),
     corruptImage({ width: 90 }),
@@ -817,7 +1129,7 @@ test('ordinary label/rating edits preserve layout, and deletion frees only that 
 test('full panel annotations round-trip; legacy full/directory restore cannot erase those records', async () => {
   const { directory } = panelRecordsFixture();
   const wire = JSON.parse(await exportWorkspace(directory));
-  assert.equal(wire.version, 5);
+  assert.equal(wire.version, 6);
   const decoded = await decodePortableBackup(JSON.stringify(wire), fixtureImageDecoder);
   assert.deepEqual(decoded.directory.breakers, directory.breakers);
   assert.deepEqual(decoded.directory.recordedEmptySlots, [2]);
@@ -997,7 +1309,7 @@ test('current and v3 full backups transfer sketches and still refuse lossy legac
   const text = await exportWorkspace(resized);
   const parsed = await decodePortableBackup(text, fixtureImageDecoder);
   const restored = replacementFromWorkspace(emptyDirectory(), parsed);
-  assert.equal(parsed.version, 5);
+  assert.equal(parsed.version, 6);
   const v3 = await decodePortableBackup(JSON.stringify({ ...JSON.parse(text), version: 3 }), fixtureImageDecoder);
   assert.deepEqual(v3.directory.floors.at(-1).sketch, resized.floors.at(-1).sketch);
   assert.deepEqual(restored.floors.at(-1).sketch, resized.floors.at(-1).sketch);
@@ -1259,12 +1571,12 @@ test('main panel location uses a room ID, retains it on rename, and refuses orph
   validate({ ...unassigned, rooms: [first, third] });
 });
 
-test('full backups round-trip main panel settings and prevents loss on older or directory-only restore', async () => {
+test('full backup round-trips main panel settings and prevents loss on older or directory-only restore', async () => {
   const base = applyEdit(emptyDirectory(), { type: 'room', floorId: 'ground', name: 'Fixture closet' });
   const sized = applyPanelSettings(base, { roomId: base.rooms[0].id, slotCount: 68 });
   const reserved = previewPanelEdit(sized, { kind: 'empty', slot: 65, marked: true }).next;
   const current = JSON.parse(await exportWorkspace(reserved));
-  assert.equal(current.version, 5);
+  assert.equal(current.version, 6);
   const restored = replacementFromWorkspace(emptyDirectory(), await decodePortableBackup(JSON.stringify(current), fixtureImageDecoder));
   assert.deepEqual(restored.panelSettings, reserved.panelSettings);
   assert.deepEqual(restored.recordedEmptySlots, [65]);
@@ -1287,6 +1599,65 @@ test('full backups round-trip main panel settings and prevents loss on older or 
   assert.equal(hasUnsupportedWorkspaceData(unsupported), true);
   assert.throws(() => applyPanelSettings(unsupported, { roomId: null, slotCount: 68 }), /cannot safely edit/);
   await assert.rejects(() => exportWorkspace(unsupported), /Invalid main panel settings/);
+});
+
+test('the panel pin follows its assigned room and is never lost silently', async () => {
+  const add = (data, name, floorId = 'ground') => applyEdit(data, { type: 'room', floorId, name });
+  const rooms = add(add(emptyDirectory(), 'Utility'), 'Garage');
+  const [utility, garage] = rooms.rooms;
+  assert.throws(() => setPanelPlacement(rooms, { x: .5, y: .5 }), /Assign the main panel/);
+  const assigned = applyPanelSettings(rooms, { roomId: utility.id, slotCount: 20 });
+  assert.throws(() => setPanelPlacement(assigned, { x: .5, y: .5 }), /floor that has a plan/);
+  const sketched = setBlankSketch(assigned, 'ground', true);
+  assert.throws(() => setPanelPlacement(sketched, { x: 1.1, y: .5 }), /valid panel location/);
+  assert.throws(() => setPanelPlacement(sketched, null), /not on the map/);
+  const placed = setPanelPlacement(sketched, { x: .25, y: .75 });
+  assert.notEqual(placed.revision, sketched.revision);
+  assert.deepEqual(placed.panelSettings, { roomId: utility.id, slotCount: 20, placement: { x: .25, y: .75 } });
+  assert.deepEqual(setPanelPlacement(placed, null).panelSettings, assigned.panelSettings);
+  assert.throws(() => setBlankSketch(placed, 'ground', false), /without rooms or pins/);
+
+  // Changing only the slot count keeps the pin; changing the room clears it.
+  assert.deepEqual(applyPanelSettings(placed, { roomId: utility.id, slotCount: null }).panelSettings,
+    { roomId: utility.id, slotCount: null, placement: { x: .25, y: .75 } });
+  assert.deepEqual(applyPanelSettings(placed, { roomId: garage.id, slotCount: 20 }).panelSettings,
+    { roomId: garage.id, slotCount: 20 });
+  for (const panelSettings of [
+    { roomId: null, slotCount: 20, placement: { x: .5, y: .5 } },
+    { roomId: utility.id, slotCount: 20, placement: { x: 2, y: .5 } },
+    { roomId: utility.id, slotCount: 20, placement: { x: .5, y: .5, z: 1 } },
+    { roomId: utility.id, slotCount: 20, placement: undefined },
+  ]) assert.throws(() => validate({ ...placed, panelSettings }), /Invalid main panel settings/);
+  assert.throws(() => validate({ ...placed, floors: assigned.floors }), /panel pin must be within/);
+
+  const text = await exportWorkspace(placed);
+  const restored = replacementFromWorkspace(placed, await decodePortableBackup(text, fixtureImageDecoder));
+  assert.deepEqual(restored.panelSettings, placed.panelSettings);
+  await assert.rejects(() => decodePortableBackup(JSON.stringify({ ...JSON.parse(text), version: 4 }), fixtureImageDecoder),
+    /Invalid workspace backup records/);
+  const v4 = await decodePortableBackup(
+    JSON.stringify({ ...JSON.parse(await exportWorkspace(sketched)), version: 4 }), fixtureImageDecoder);
+  assert.deepEqual(replacementFromWorkspace(sketched, v4).panelSettings, sketched.panelSettings);
+  assert.throws(() => replacementFromWorkspace(placed, v4), /cannot replace the panel pin/);
+  const v5 = await decodePortableBackup(JSON.stringify({ ...JSON.parse(text), version: 5 }), fixtureImageDecoder);
+  assert.deepEqual(replacementFromWorkspace(placed, v5).panelSettings, placed.panelSettings);
+});
+
+test('replacing or removing a floor-plan image handles the panel pin on that floor only', async () => {
+  const data = await backupFixture();
+  const floor = data.floors.find(item => item.plan);
+  const withRoom = applyEdit(data, { type: 'room', floorId: floor.id, name: 'Panel closet' });
+  const roomId = withRoom.rooms.at(-1).id;
+  const placed = setPanelPlacement(applyPanelSettings(withRoom, { roomId, slotCount: null }), { x: .1, y: .2 });
+  const cleared = { roomId, slotCount: null };
+  assert.equal(previewRemoveFloorPlan(placed, floor.id).panelPlaced, true);
+  assert.deepEqual(removeFloorPlan(placed, floor.id).panelSettings, cleared);
+  assert.deepEqual(setFloorPlan(placed, floor.id, floor.plan, 'clear').panelSettings, cleared);
+  assert.deepEqual(setFloorPlan(placed, floor.id, floor.plan, 'keep').panelSettings, placed.panelSettings);
+  const other = applyEdit(placed, { type: 'floor', name: 'Attic' });
+  const attic = setFloorPlan(other, other.floors.at(-1).id, floor.plan, null);
+  assert.equal(previewRemoveFloorPlan(attic, other.floors.at(-1).id).panelPlaced, false);
+  assert.deepEqual(removeFloorPlan(attic, other.floors.at(-1).id).panelSettings, placed.panelSettings);
 });
 
 
@@ -1427,6 +1798,16 @@ test('breaker position ordering sorts naturally across numeric and literal label
     '12 · Upper',
     'A-1 · Custom',
   ]);
+});
+
+test('only complete exports of the persisted revision update backup recency', () => {
+  assert.deepEqual(backupFreshness(null, null, false), { stale: false, record: true });
+  assert.deepEqual(backupFreshness('a', 'a', false), { stale: false, record: true });
+  assert.deepEqual(backupFreshness('a', 'a', true), { stale: false, record: false });
+  for (const [view, persisted] of [[null, 'first'], ['a', 'b'], ['a', null], [null, 'reset']]) {
+    assert.deepEqual(backupFreshness(view, persisted, false), { stale: true, record: false });
+    assert.deepEqual(backupFreshness(view, persisted, true), { stale: true, record: false });
+  }
 });
 
 test('backup recency uses the local date and compares revisions', () => {
@@ -1606,6 +1987,25 @@ test('zooming a floor keeps real sizes, touching rooms and pin locations togethe
   assert.deepEqual(sketchOf(added).rooms.map(room => room.size), [size, undefined, wide]);
 });
 
+test('zooming a floor moves the panel pin on that floor only', async () => {
+  const { drawn, floorId, roomId } = await scaledFixture();
+  const scaled = setSketchScale(drawn, floorId, { unit: 'ft', width: feet(50) });
+  const placed = setPanelPlacement(applyPanelSettings(scaled, { roomId, slotCount: 20 }), { x: 0.6, y: 0.3 });
+  const zoomed = setSketchScale(placed, floorId, { unit: 'ft', width: feet(75) });
+  const { placement, ...settings } = zoomed.panelSettings;
+  assert.deepEqual(settings, { roomId, slotCount: 20 });
+  assert.ok(Math.abs(placement.x - 0.4) < 1e-12 && Math.abs(placement.y - 0.2) < 1e-12);
+  assert.deepEqual(setSketchScale(placed, floorId, null).panelSettings, placed.panelSettings, 'Removing a scale moves nothing.');
+
+  const edge = setPanelPlacement(placed, { x: 0.95, y: 0.3 });
+  assert.throws(() => setSketchScale(edge, floorId, { unit: 'ft', width: feet(45) }), /main panel pin would fall outside/);
+
+  const withOther = applyEdit(scaled, { type: 'room', floorId: 'ground', name: 'Utility' });
+  const elsewhere = setPanelPlacement(
+    applyPanelSettings(withOther, { roomId: withOther.rooms.at(-1).id, slotCount: 20 }), { x: 0.95, y: 0.95 });
+  assert.equal(setSketchScale(elsewhere, floorId, { unit: 'ft', width: feet(75) }).panelSettings, elsewhere.panelSettings);
+});
+
 test('dragging a corner of a scaled room records tidy dimensions and keeps the opposite corner', () => {
   const scale = { unit: 'ft', width: feet(50) };
   const start = { x: 200, y: 150, width: 300, height: 250 };
@@ -1635,12 +2035,356 @@ test('full backups transfer scaled sketches, and older ones cannot carry or eras
   const wire = JSON.parse(await exportWorkspace(scaled));
   const decoded = await decodePortableBackup(JSON.stringify(wire), fixtureImageDecoder);
   assert.deepEqual(sketchOf(replacementFromWorkspace(emptyDirectory(), decoded)), sketchOf(scaled));
-  await assert.rejects(() => decodePortableBackup(JSON.stringify({ ...wire, version: 4 }), fixtureImageDecoder), /Invalid room sketch/);
+  await assert.rejects(() => decodePortableBackup(JSON.stringify({ ...wire, version: 5 }), fixtureImageDecoder), /Invalid room sketch/);
   const unscaled = JSON.parse(await exportWorkspace(drawn));
-  const old = await decodePortableBackup(JSON.stringify({ ...unscaled, version: 4 }), fixtureImageDecoder);
+  const old = await decodePortableBackup(JSON.stringify({ ...unscaled, version: 5 }), fixtureImageDecoder);
   assert.deepEqual(sketchOf(replacementFromWorkspace(drawn, old)), sketchOf(drawn));
   assert.throws(() => replacementFromWorkspace(scaled, old), /older workspace backup cannot replace room sketch scales/);
   for (const change of [{ scale: { ...scale, future: 1 } }, { scale: { ...scale, unit: 'yd' } }, { scale: { ...scale, width: 1.5 } }]) {
     assert.throws(() => validateRoomSketch({ ...sketchOf(scaled), ...change }), /Invalid room sketch scale/);
   }
+});
+
+test('location-aware label helpers disambiguate duplicate rooms, floors and devices across and within floors', () => {
+  const directory = {
+    schemaVersion: 2,
+    revision: 'label-r',
+    floors: [
+      { id: 'upper', name: 'Upstairs' },
+      { id: 'ground', name: 'Ground floor' },
+    ],
+    rooms: [
+      { id: 'r-g-closet-b', floorId: 'ground', name: 'Closet' },
+      { id: 'r-u-bath', floorId: 'upper', name: 'Bath' },
+      { id: 'r-g-closet-a', floorId: 'ground', name: 'Closet' },
+      { id: 'r-g-bath', floorId: 'ground', name: 'Bath' },
+      { id: 'r-g-literal-none', floorId: 'ground', name: 'No room' },
+    ],
+    breakers: [
+      { id: 'b1', panelId: 'main', positions: ['1'], name: 'Lighting', panelLabel: null, amps: 15, poles: 1 },
+    ],
+    panelSettings: { roomId: 'r-g-closet-b', slotCount: 12 },
+    points: [
+      { id: 'p-u-bath', floorId: 'upper', roomId: 'r-u-bath', name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+      { id: 'p-g-bath-2', floorId: 'ground', roomId: 'r-g-bath', name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+      { id: 'p-g-bath-1', floorId: 'ground', roomId: 'r-g-bath', name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'verified', evidence: null } },
+      { id: 'p-g-closet-b', floorId: 'ground', roomId: 'r-g-closet-b', name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+      { id: 'p-g-closet-a', floorId: 'ground', roomId: 'r-g-closet-a', name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+      { id: 'p-g-unassigned-b', floorId: 'ground', roomId: null, name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+      { id: 'p-g-unassigned-a', floorId: 'ground', roomId: null, name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+      { id: 'p-g-literal-none', floorId: 'ground', roomId: 'r-g-literal-none', name: 'Ceiling light', kind: 'Light',
+        assignment: { breakerId: 'b1', confidence: 'inferred', evidence: null } },
+      { id: 'p-u-unassigned', floorId: 'upper', roomId: null, name: 'Hall outlet', kind: 'Outlet',
+        assignment: null },
+      { id: 'p-switch', floorId: 'ground', roomId: null, name: 'Hall switch', kind: 'Switch',
+        assignment: null },
+    ],
+  };
+  const snapshot = structuredClone(directory);
+  validate(directory);
+
+  const allRooms = roomChoices(directory, { reserved: ['Any room', unassignedRoomLabel] });
+  assert.deepEqual(allRooms, [
+    { id: 'r-g-bath', label: 'Bath · Ground floor' },
+    { id: 'r-g-closet-a', label: 'Closet · Ground floor (room 1)' },
+    { id: 'r-g-closet-b', label: 'Closet · Ground floor (room 2)' },
+    { id: 'r-g-literal-none', label: 'No room · Ground floor' },
+    { id: 'r-u-bath', label: 'Bath · Upstairs' },
+  ]);
+  // Filtering by floor keeps the exact same stable labels as the cross-floor selector.
+  assert.deepEqual(
+    roomChoices(directory, { floorId: 'ground', reserved: [unassignedRoomLabel] }),
+    allRooms.slice(0, 4),
+  );
+  assert.deepEqual(
+    roomChoices(directory, { floorId: 'upper', reserved: [unassignedRoomLabel] }),
+    allRooms.slice(4),
+  );
+
+  // Local room labels reserve "No room" so a literal room cannot collide with unassigned room.
+  const localRooms = localRoomLabels(directory);
+  assert.equal(localRooms.get('r-g-bath'), 'Bath');
+  assert.equal(localRooms.get('r-g-closet-a'), 'Closet (room 1)');
+  assert.equal(localRooms.get('r-g-closet-b'), 'Closet (room 2)');
+  assert.equal(localRooms.get('r-g-literal-none'), 'No room (room 1)');
+  assert.equal(localRooms.get('r-u-bath'), 'Bath');
+
+  // Room action labels are unique across and within floors.
+  const actions = roomActionLabels(directory);
+  assert.equal(actions.get('r-g-bath'), 'Bath on Ground floor');
+  assert.equal(actions.get('r-u-bath'), 'Bath on Upstairs');
+  assert.equal(actions.get('r-g-closet-a'), 'Closet (room 1) on Ground floor');
+  assert.equal(actions.get('r-g-closet-b'), 'Closet (room 2) on Ground floor');
+  assert.equal(actions.get('r-g-literal-none'), 'No room (room 1) on Ground floor');
+
+  // Location formatting explicitly handles unassigned rooms.
+  assert.equal(locationLabel(directory, 'ground', null), 'Ground floor · No room');
+  assert.equal(locationLabel(directory, 'ground', 'r-g-closet-b'), 'Ground floor · Closet (room 2)');
+
+  // Device labels are globally unique, location-aware, and handle unassigned & duplicate rooms.
+  const labels = deviceLabels(directory);
+  assert.equal(labels.get('p-g-bath-1').label, 'Ceiling light · Ground floor · Bath (device 1)');
+  assert.equal(labels.get('p-g-bath-2').label, 'Ceiling light · Ground floor · Bath (device 2)');
+  assert.equal(labels.get('p-g-bath-1').shortName, 'Ceiling light (device 1)');
+  assert.equal(labels.get('p-g-bath-2').shortName, 'Ceiling light (device 2)');
+  assert.equal(labels.get('p-u-bath').label, 'Ceiling light · Upstairs · Bath');
+  assert.equal(labels.get('p-u-bath').shortName, 'Ceiling light');
+  assert.equal(labels.get('p-g-closet-a').label, 'Ceiling light · Ground floor · Closet (room 1)');
+  assert.equal(labels.get('p-g-closet-b').label, 'Ceiling light · Ground floor · Closet (room 2)');
+  assert.equal(labels.get('p-g-unassigned-a').label, 'Ceiling light · Ground floor · No room (device 1)');
+  assert.equal(labels.get('p-g-unassigned-b').label, 'Ceiling light · Ground floor · No room (device 2)');
+  assert.equal(labels.get('p-g-literal-none').label, 'Ceiling light · Ground floor · No room (room 1)');
+  assert.equal(labels.get('p-u-unassigned').label, 'Hall outlet · Upstairs · No room');
+  assert.equal(new Set([...labels.values()].map(item => item.label.toLowerCase())).size, directory.points.length);
+
+  // Switch target groups disambiguate duplicate rooms and literal "No room".
+  assert.deepEqual(targetGroups(directory, 'p-switch').map(group => group.name), [
+    'Ground floor · No room',
+    'Ground floor · Bath',
+    'Ground floor · Closet (room 1)',
+    'Ground floor · Closet (room 2)',
+    'Ground floor · No room (room 1)',
+    'Upstairs · Bath',
+    'Upstairs · No room',
+  ]);
+
+  // Panel card keeps duplicate same-floor rooms separate and uses the disambiguated panel location.
+  const card = panelCardProjection(directory);
+  assert.equal(card.location, 'Closet · Ground floor (room 2)');
+  assert.ok(card.rows[0].odd.circuit.areas.some(area => area.area === 'Closet (room 1) · Ground floor'));
+  assert.ok(card.rows[0].odd.circuit.areas.some(area => area.area === 'Closet (room 2) · Ground floor'));
+
+  // Reversing input arrays produces the exact same labels for every ID, without mutating input data.
+  const reversed = {
+    ...directory,
+    floors: [...directory.floors].reverse(),
+    rooms: [...directory.rooms].reverse(),
+    points: [...directory.points].reverse(),
+  };
+  assert.deepEqual(roomChoices(reversed, { reserved: ['Any room', unassignedRoomLabel] }), allRooms);
+  assert.deepEqual([...deviceLabels(reversed).entries()], [...labels.entries()]);
+  assert.deepEqual(directory, snapshot);
+});
+
+test('label helpers handle duplicate floor names, reserved options, and literal ordinal collisions', () => {
+  const directory = {
+    floors: [
+      { id: 'f-b', name: 'Annex' },
+      { id: 'f-a', name: 'Annex' },
+      { id: 'f-lit', name: 'Annex (floor 1)' },
+      { id: 'f-any', name: 'Any floor' },
+    ],
+    rooms: [
+      { id: 'r-1', floorId: 'f-a', name: 'Closet' },
+      { id: 'r-2', floorId: 'f-b', name: 'Closet' },
+    ],
+    points: [
+      { id: 'p-1', floorId: 'f-a', roomId: 'r-1', name: 'Lamp', kind: 'Light', assignment: null },
+      { id: 'p-2', floorId: 'f-a', roomId: 'r-1', name: 'Lamp', kind: 'Outlet', assignment: null },
+      { id: 'p-lit', floorId: 'f-a', roomId: 'r-1', name: 'Lamp (device 1)', kind: 'Light', assignment: null },
+      { id: 'p-ws', floorId: 'f-a', roomId: 'r-1', name: 'Lamp   (device 2)', kind: 'Light', assignment: null },
+    ],
+  };
+
+  assert.deepEqual(floorChoices(directory, ['Any floor']), [
+    { id: 'f-a', label: 'Annex (floor 2)' },
+    { id: 'f-b', label: 'Annex (floor 3)' },
+    { id: 'f-lit', label: 'Annex (floor 1)' },
+    { id: 'f-any', label: 'Any floor (floor 1)' },
+  ]);
+
+  // Duplicate floors disambiguate rooms on each floor automatically.
+  assert.deepEqual(roomChoices(directory), [
+    { id: 'r-1', label: 'Closet · Annex (floor 2)' },
+    { id: 'r-2', label: 'Closet · Annex (floor 3)' },
+  ]);
+
+  // Literal "(device 1)" and whitespace-equivalent "(device 2)" are preserved and skipped by fallbacks.
+  const labels = deviceLabels(directory);
+  assert.equal(labels.get('p-lit').shortName, 'Lamp (device 1)');
+  assert.equal(labels.get('p-ws').shortName, 'Lamp   (device 2)');
+  assert.equal(labels.get('p-1').shortName, 'Lamp (device 3)');
+  assert.equal(labels.get('p-2').shortName, 'Lamp (device 4)');
+  assert.equal(labels.get('p-1').label, 'Lamp · Annex (floor 2) · Closet (device 3)');
+  assert.equal(labels.get('p-2').label, 'Lamp · Annex (floor 2) · Closet (device 4)');
+});
+
+test('panel map pin and disambiguated room settings preserve IDs, clear pin across same-named rooms, and keep print allowlist', () => {
+  let directory = setBlankSketch(emptyDirectory(), 'ground', true);
+  directory = {
+    ...directory,
+    rooms: [
+      { id: 'r-closet-b', floorId: 'ground', name: 'Closet' },
+      { id: 'r-closet-a', floorId: 'ground', name: 'Closet' },
+    ],
+  };
+  assert.deepEqual(panelRoomChoices(directory), [
+    { id: 'r-closet-a', label: 'Closet · Ground floor (room 1)' },
+    { id: 'r-closet-b', label: 'Closet · Ground floor (room 2)' },
+  ]);
+  const assigned = applyPanelSettings(directory, { roomId: 'r-closet-b', slotCount: 20 });
+  const placed = setPanelPlacement(assigned, { x: 0.7, y: 0.6 });
+  assert.deepEqual(placed.panelSettings, { roomId: 'r-closet-b', slotCount: 20, placement: { x: 0.7, y: 0.6 } });
+  // Keeping the same duplicate room while changing slot count retains the panel pin.
+  const resized = applyPanelSettings(placed, { roomId: 'r-closet-b', slotCount: 24 });
+  assert.deepEqual(resized.panelSettings, { roomId: 'r-closet-b', slotCount: 24, placement: { x: 0.7, y: 0.6 } });
+  // Panel-door card shows the disambiguated room label without leaking placement coordinates or IDs.
+  const card = panelCardProjection(resized);
+  assert.equal(card.location, 'Closet · Ground floor (room 2)');
+  assert.doesNotMatch(JSON.stringify(card), /placement|r-closet/);
+  // Moving the panel to the other same-named room on the same floor clears the pin and keeps literal room names.
+  const moved = applyPanelSettings(resized, { roomId: 'r-closet-a', slotCount: 24 });
+  assert.deepEqual(moved.panelSettings, { roomId: 'r-closet-a', slotCount: 24 });
+  assert.deepEqual(moved.rooms.map(r => [r.id, r.name]), [['r-closet-b', 'Closet'], ['r-closet-a', 'Closet']]);
+});
+
+test('room summaries count recorded device, circuit and unassigned links only', () => {
+  const directory = {
+    schemaVersion: 2,
+    revision: 'room-summary-r',
+    floors: [
+      { id: 'ground', name: 'Ground floor', sketch: { width: 1000, height: 750, rooms: [
+        { roomId: 'kitchen', x: 80, y: 90, width: 300, height: 220 },
+      ] } },
+      { id: 'upper', name: 'Upstairs' },
+    ],
+    rooms: [
+      { id: 'closet-b', floorId: 'ground', name: 'Closet' },
+      { id: 'kitchen', floorId: 'ground', name: 'Kitchen' },
+      { id: 'closet-a', floorId: 'ground', name: 'Closet' },
+      { id: 'empty', floorId: 'upper', name: 'Loft' },
+    ],
+    breakers: [
+      { id: 'b-outlets', panelId: 'main', positions: ['4'], name: 'Outlets', panelLabel: null, amps: 20, poles: 1 },
+      { id: 'b-lights', panelId: 'main', positions: ['2'], name: 'Lights', panelLabel: null, amps: 15, poles: 1 },
+    ],
+    panelSettings: { roomId: 'kitchen', slotCount: null },
+    points: [
+      { id: 'p-kitchen-light', floorId: 'ground', roomId: 'kitchen', name: 'Island light', kind: 'Light',
+        placement: { x: 0.2, y: 0.3 },
+        assignment: { breakerId: 'b-lights', confidence: 'verified', evidence: 'Fictional check' } },
+      { id: 'p-kitchen-open', floorId: 'ground', roomId: 'kitchen', name: 'Pantry outlet', kind: 'Outlet',
+        assignment: null },
+      { id: 'p-closet-a', floorId: 'ground', roomId: 'closet-a', name: 'Closet light', kind: 'Light',
+        assignment: { breakerId: 'b-lights', confidence: 'inferred', evidence: null } },
+      { id: 'p-closet-b', floorId: 'ground', roomId: 'closet-b', name: 'Closet outlet', kind: 'Outlet',
+        assignment: { breakerId: 'b-outlets', confidence: 'inferred', evidence: null } },
+      { id: 'p-none', floorId: 'ground', roomId: null, name: 'Hall outlet', kind: 'Outlet',
+        assignment: { breakerId: 'b-outlets', confidence: 'inferred', evidence: null } },
+    ],
+  };
+  const snapshot = structuredClone(directory);
+  validate(directory);
+
+  const kitchen = summarizeRoom(directory, 'kitchen');
+  assert.deepEqual(kitchen, {
+    roomId: 'kitchen', floorId: 'ground', deviceCount: 2, unassignedCount: 1,
+    circuits: [{ breakerId: 'b-lights', deviceCount: 1 }], panelRoom: true,
+  });
+  assert.equal(roomSummaryText(kitchen), '2 devices · 1 circuit · 1 unassigned');
+
+  // Duplicate room names stay separate records; sketch rectangles and pins do not add devices.
+  assert.deepEqual(summarizeRoom(directory, 'closet-a'), {
+    roomId: 'closet-a', floorId: 'ground', deviceCount: 1, unassignedCount: 0,
+    circuits: [{ breakerId: 'b-lights', deviceCount: 1 }], panelRoom: false,
+  });
+  assert.deepEqual(summarizeRoom(directory, 'closet-b'), {
+    roomId: 'closet-b', floorId: 'ground', deviceCount: 1, unassignedCount: 0,
+    circuits: [{ breakerId: 'b-outlets', deviceCount: 1 }], panelRoom: false,
+  });
+  assert.deepEqual(summarizeRoom(directory, 'empty'), {
+    roomId: 'empty', floorId: 'upper', deviceCount: 0, unassignedCount: 0, circuits: [], panelRoom: false,
+  });
+  assert.equal(roomSummaryText(summarizeRoom(directory, 'empty')), '0 devices · 0 circuits · 0 unassigned');
+  assert.equal(summarizeRoom(directory, 'missing'), null);
+
+  const summaries = roomSummaries(directory);
+  assert.deepEqual([...summaries.keys()].sort(), ['closet-a', 'closet-b', 'empty', 'kitchen']);
+  assert.equal(summaries.get('kitchen').panelRoom, true);
+  assert.equal([...summaries.values()].filter(item => item.panelRoom).length, 1);
+
+  // Devices with no room stay out of every room summary, even when they share a circuit.
+  assert.equal([...summaries.values()].reduce((sum, item) => sum + item.deviceCount, 0), 4);
+
+  const reversed = {
+    ...directory,
+    rooms: [...directory.rooms].reverse(),
+    points: [...directory.points].reverse(),
+    breakers: [...directory.breakers].reverse(),
+  };
+  assert.deepEqual(summarizeRoom(reversed, 'kitchen'), kitchen);
+  assert.deepEqual(directory, snapshot);
+});
+
+test('pointer pin target resolution aligns hover and click across neighboring, overlapping, and panel markers', () => {
+  const circlePin = (target, cx, cy, pressed = false) => ({
+    target,
+    marker: { left: cx - 14, top: cy - 14, width: 28, height: 28 },
+    hit: { left: cx - 22, top: cy - 22, width: 44, height: 44 },
+    circular: true,
+    pressed,
+  });
+  const rectPin = (target, cx, cy, width, height, hitWidth = Math.max(44, width + 8), pressed = false) => ({
+    target,
+    marker: { left: cx - width / 2, top: cy - height / 2, width, height },
+    hit: { left: cx - hitWidth / 2, top: cy - 22, width: hitWidth, height: 44 },
+    circular: false,
+    pressed,
+  });
+
+  // 32px neighbor pair: B's invisible 44px box covers +10..+14px of A's visible 28px circle.
+  const pair32 = [circlePin('A', 100, 100), rectPin('B', 132, 100, 28, 28, 44)];
+  assert.equal(resolvePointerPinTarget(pair32, 111, 100), 'A');
+  assert.equal(resolvePointerPinTarget(pair32, 115, 100), 'A');
+  assert.equal(resolvePointerPinTarget(pair32, 117, 100), 'B');
+  assert.equal(resolvePointerPinTarget(pair32, 121, 100), 'B');
+  assert.equal(resolvePointerPinTarget(pair32, 81, 100), 'A');
+  assert.equal(resolvePointerPinTarget(pair32, 50, 100), null);
+
+  // 24px overlapping visible markers: nearest center wins; exact midpoint tie prefers pressed, else topmost.
+  const pair24 = [circlePin('A', 100, 100), circlePin('B', 124, 100)];
+  assert.equal(resolvePointerPinTarget(pair24, 111, 100), 'A');
+  assert.equal(resolvePointerPinTarget(pair24, 113, 100), 'B');
+  assert.equal(resolvePointerPinTarget(pair24, 112, 100), 'B');
+  const pair24PressedA = [circlePin('A', 100, 100, true), circlePin('B', 124, 100, false)];
+  assert.equal(resolvePointerPinTarget(pair24PressedA, 112, 100), 'A');
+
+  // Panel (49x26) + adjacent device pair: device's transparent 44px hit box overlaps panel's right edge.
+  const panelPair = [rectPin('Panel', 100, 100, 49, 26, 56), circlePin('Dev', 142, 100)];
+  assert.equal(resolvePointerPinTarget(panelPair, 123, 100), 'Panel');
+  assert.equal(resolvePointerPinTarget(panelPair, 125.5, 100), 'Panel');
+  assert.equal(resolvePointerPinTarget(panelPair, 127.5, 100), 'Dev');
+  assert.equal(resolvePointerPinTarget(panelPair, 132, 100), 'Dev');
+});
+
+test('placement percent formatting and narrow zoomed coordinate conversion stay exact and bounded', () => {
+  // Eliminates IEEE-754 noise on stored coordinates and normalizes signed zero.
+  assert.equal(formatPercent(0.29, 10), '29');
+  assert.equal(formatPercent(0.14, 10), '14');
+  assert.equal(formatPercent(-0, 2), '0');
+  assert.equal(formatPercent(0, 2), '0');
+  assert.equal(formatPercent(1, 2), '100');
+  assert.equal(formatPercent(1 / 3, 2), '33.33');
+
+  assert.deepEqual(placementPercentFields(undefined, 10), { x: '', y: '' });
+  assert.deepEqual(placementPercentFields({ x: -0.01, y: 0.5 }, 10), { x: '', y: '' });
+  assert.deepEqual(placementPercentFields({ x: Number.NaN, y: 0.5 }, 10), { x: '', y: '' });
+  const storedFields = placementPercentFields({ x: 0.29, y: 0.14 }, 10);
+  assert.deepEqual(storedFields, { x: '29', y: '14' });
+  assert.deepEqual(percentPosition(Number(storedFields.x), Number(storedFields.y)), { x: 0.29, y: 0.14 });
+
+  // Narrow-screen zoomed/scrolled image stage maps edge taps cleanly and rejects outer viewport padding.
+  const zoomedNarrowRect = { left: -120, top: -60, width: 720, height: 468 };
+  assert.deepEqual(pointOnImage(-120, -60, zoomedNarrowRect), { x: 0, y: 0 });
+  assert.deepEqual(pointOnImage(600, 408, zoomedNarrowRect), { x: 1, y: 1 });
+  assert.deepEqual(pointOnImage(240, 174, zoomedNarrowRect), { x: 0.5, y: 0.5 });
+  assert.equal(pointOnImage(-121, 100, zoomedNarrowRect), null);
+  assert.equal(pointOnImage(240, 409, zoomedNarrowRect), null);
 });

@@ -8,8 +8,8 @@
       "icon": "configure"
     },
     {
-      "name": "Build and serve locally (Python 3)",
-      "command": "npm run build && python3 -m http.server 4173 --bind 127.0.0.1 --directory dist",
+      "name": "Build and serve locally (Node.js)",
+      "command": "npm run build && npm run serve",
       "icon": "play",
       "previewUrl": "http://127.0.0.1:4173"
     },

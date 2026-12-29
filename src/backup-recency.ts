@@ -17,6 +17,11 @@ export function parseLastBackup(text: string | null): LastBackup | null {
   } catch { return null; }
 }
 
+export function backupFreshness(view: string | null, persisted: string | null, partial: boolean) {
+  const stale = view !== persisted;
+  return { stale, record: !stale && !partial };
+}
+
 export function describeRecency(last: LastBackup | null, revision: string | null, stale: boolean) {
   if (stale) return 'This tab is showing older data. Reload the latest data before making a backup.';
   if (!last) return 'No complete backup is recorded in this browser.';

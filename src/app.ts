@@ -1,3 +1,8 @@
+import { updateLiveText } from './live-text.js';
+import {
+  deviceLabels, floorChoices, floorLabels, localRoomLabels, locationLabel,
+  roomActionLabels, roomChoices, stableByName, unassignedRoomLabel,
+} from './labels.js';
 import { panelRoomChoices } from './panel-config.js';
 import { setupPanelSettings } from './panel-config-ui.js';
 import { setupPanelEditor } from './panel-edit-ui.js';
@@ -6,19 +11,20 @@ import { focusPanelSlot, renderPanelLayout } from './panel-layout-ui.js';
 import { setupSwitchEditor } from './switch-ui.js';
 import { setupVerify } from './verify-ui.js';
 import { controlLinks, deleteSwitch, previewDeleteSwitch } from './switches.js';
-import { circuitView, resolveSelection, type Selection } from './circuits.js';
+import { circuitView, resolveSelection, toggleCircuitSelection, type Selection } from './circuits.js';
 import { setupPins } from './pins-ui.js';
 import { setupSketchEditor } from './sketch-edit-ui.js';
 import { setupSketchScale } from './sketch-scale-ui.js';
 import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
-import { applyEdit, canBeControlled, deviceKinds, removeFloorPlan, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
-import { breakerName, byBreakerPosition, byName, confidenceOf, query, type Filters, type Sort } from './query.js';
+import { applyEdit, canBeControlled, deviceKinds, removeFloorPlan, type Breaker, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
+import { breakerName, byBreakerPosition, confidenceOf, query, textOrder, type Filters, type Sort } from './query.js';
+import { roomSummaries, roomSummaryText } from './room-summary.js';
 import { onRevision, staleTracker } from './revision-notice.js';
-import { load, save, StaleEdit } from './storage.js';
+import { InvalidEdit, load, saveEdit, StaleEdit } from './storage.js';
 import {
-  bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewDeleteBreaker,
-  previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan,
+  bulkAssign, deleteBreaker, deleteDevice, deleteFloor, deleteRoom, previewBulk, previewClearedEvidence,
+  previewDeleteBreaker, previewDeleteDevice, previewDeleteFloor, previewDeleteRoom, previewRemoveFloorPlan,
 } from './operations.js';
 
 const element = <T extends HTMLElement = HTMLElement>(selector: string) =>
@@ -69,6 +75,7 @@ const verifyDialog = element<HTMLDialogElement>('#verify-editor');
 const printDialog = element<HTMLDialogElement>('#panel-print-preview');
 const panelEditor = element<HTMLDialogElement>('#panel-position-editor');
 const panelSettings = element<HTMLDialogElement>('#panel-settings');
+const panelOnMap = element<HTMLButtonElement>('#panel-on-map');
 const viewPanelRoom = element<HTMLButtonElement>('#view-panel-room');
 const sketchEditor = element<HTMLDialogElement>('#room-sketch-editor');
 const scaleEditor = element<HTMLDialogElement>('#sketch-scale-editor');
@@ -102,10 +109,12 @@ let activeRecord: Selection = null;
 let spotlightPin: string | null = null;
 // Verifying removes the button that opened the dialog, so focus returns to its container.
 let verifiedFocus: 'card' | 'detail' = 'card';
-let editing: { type: Edit['type']; id?: string };
+let editing: { type: Edit['type']; id?: string; fromMap: boolean };
 // The layout slot a new breaker is being added from, so focus can return to it.
 let addingAtSlot: number | null = null;
 // Where the last new device was saved. Kept in memory only, so a reload forgets it.
+// A restored or erased workspace forgets it too: the replacement can reuse an ID
+// for a different record, and the room walk should start from the new records.
 let lastLocation: { floorId: string; roomId: string } | null = null;
 
 function text(tag: string, value: string) {
@@ -146,13 +155,17 @@ function options(select: HTMLSelectElement, values: ReadonlyArray<readonly [stri
   select.replaceChildren(...values.map(([id, label]) => new Option(label, id)));
   if (values.some(([id]) => id === value)) select.value = value;
 }
-const names = <T extends { id: string; name: string }>(items: T[]) =>
-  [...items].sort(byName).map(item => [item.id, item.name] as const);
+const floorOptionPairs = (reserved: readonly string[] = []) =>
+  floorChoices(directory, reserved).map(choice => [choice.id, choice.label] as const);
 const breakerOptions = () => [...directory.breakers].sort(byBreakerPosition).map(b => [b.id, breakerName(b)] as const);
 const currentPoint = () => directory.points.find(point => point.id === editing.id);
 
 function roomOptions(value: string) {
-  options(room, [['', 'No room'], ...names(directory.rooms.filter(r => r.floorId === floor.value))], value);
+  options(room, [
+    ['', unassignedRoomLabel],
+    ...roomChoices(directory, { floorId: floor.value, reserved: [unassignedRoomLabel] })
+      .map(choice => [choice.id, choice.label] as const),
+  ], value);
 }
 
 function syncAssignment() {
@@ -160,13 +173,28 @@ function syncAssignment() {
   const unchanged = Boolean(previous && previous.breakerId === assignment.value);
   element('#evidence-fields').hidden = !unchanged;
   element('#assignment-hint').hidden = unchanged || !assignment.value;
+  const warning = element('#evidence-warning');
+  const loss = previewClearedEvidence(directory, editing.id, assignment.value || null);
+  warning.hidden = !loss;
+  warning.textContent = loss
+    ? (assignment.value
+      ? 'Saving will clear the ' + loss.cleared.join(' and ') + ' recorded on ' + evidenceLossName(loss) + '.'
+      : 'Saving as unassigned will clear the ' + loss.cleared.join(' and ') + ' recorded on ' + evidenceLossName(loss) + '.') +
+      ' Switch back before saving to keep ' + (loss.cleared.length > 1 ? 'them' : 'it') + '.'
+    : '';
+}
+
+function evidenceLossName(loss: { breaker: Breaker | null }) {
+  return loss.breaker ? breakerName(loss.breaker) : 'the previous breaker';
 }
 
 function edit(type: Edit['type'], id?: string, initialFloor?: string) {
-  editing = { type, id };
+  editing = { type, id, fromMap: initialFloor !== undefined };
   addingAtSlot = null;
   form.reset();
   error.textContent = editorStatus.textContent = '';
+  element('#evidence-warning').hidden = true;
+  element('#evidence-warning').textContent = '';
   submitAnother.hidden = type !== 'point' || Boolean(id);
   element('#editor-title').textContent = (id ? 'Edit ' : 'Add ') + editNames[type];
   element('#breaker-fields').hidden = type !== 'breaker';
@@ -188,12 +216,12 @@ function edit(type: Edit['type'], id?: string, initialFloor?: string) {
   } else if (type === 'room') {
     const item = directory.rooms.find(r => r.id === id);
     nameInput.value = item?.name ?? '';
-    options(floor, names(directory.floors), item?.floorId ?? filterFloor.value);
+    options(floor, floorOptionPairs(), item?.floorId ?? filterFloor.value);
     floor.disabled = Boolean(item);
   } else {
     const item = currentPoint();
     nameInput.value = item?.name ?? '';
-    options(floor, names(directory.floors), item?.floorId ?? initialFloor ?? lastLocation?.floorId ?? filterFloor.value);
+    options(floor, floorOptionPairs(), item?.floorId ?? initialFloor ?? lastLocation?.floorId ?? filterFloor.value);
     element('#moving-floor-note').hidden = !item?.placement;
     roomOptions(item ? item.roomId ?? '' : lastLocation?.roomId ?? '');
     options(kind, deviceKinds.map(k => [k, k]), item?.kind ?? 'Outlet');
@@ -208,14 +236,20 @@ function edit(type: Edit['type'], id?: string, initialFloor?: string) {
 floor.onchange = () => { if (editing.type === 'point') roomOptions(''); };
 assignment.onchange = syncAssignment;
 
-function row(type: Edit['type'], id: string, name: string, removeAction?: { label: string; disabled?: boolean; run: () => void }) {
+function row(
+  type: Edit['type'],
+  id: string,
+  name: string,
+  removeAction?: { label: string; disabled?: boolean; run: () => void },
+  actionName = name,
+) {
   const article = document.createElement('article');
   article.tabIndex = -1;
   article.id = 'record-' + id;
   const header = document.createElement('div');
   header.className = 'row-head';
   const change = button('Edit', 'secondary', () => edit(type, id));
-  change.setAttribute('aria-label', 'Edit ' + editNames[type] + ': ' + name);
+  change.setAttribute('aria-label', 'Edit ' + editNames[type] + ': ' + actionName);
   const actions = document.createElement('div');
   actions.className = 'breaker-actions';
   actions.append(change);
@@ -287,6 +321,20 @@ function selectCircuit(id: string) {
   focusRecord(id);
 }
 
+function restoreCircuitButton(selector: string) {
+  document.querySelector<HTMLButtonElement>(selector)?.focus();
+}
+
+function toggleCircuitFromCard(id: string) {
+  selectRecord(toggleCircuitSelection(directory, activeRecord, id));
+  restoreCircuitButton('#record-' + CSS.escape(id) + ' [data-select-circuit]');
+}
+
+function toggleCircuitFromLayout(id: string, layoutKey: string) {
+  selectRecord(toggleCircuitSelection(directory, activeRecord, id));
+  restoreCircuitButton('#panel-layout [data-layout-key="' + CSS.escape(layoutKey) + '"]');
+}
+
 function link(id: string, name: string, target: 'device' | 'breaker') {
   return button(name, 'link', () => {
     if (target === 'device') showDevice(id);
@@ -294,7 +342,7 @@ function link(id: string, name: string, target: 'device' | 'breaker') {
   });
 }
 
-function appendControlDetails(content: HTMLElement, point: Directory['points'][number]) {
+function appendControlDetails(content: HTMLElement, point: Directory['points'][number], labels: ReturnType<typeof deviceLabels>) {
   const { controls, controlledBy } = controlLinks(directory, point.id);
   if (point.kind === 'Switch') {
     const details = point.switchDetails;
@@ -311,24 +359,22 @@ function appendControlDetails(content: HTMLElement, point: Directory['points'][n
     if (!group.rows.length) el.append(text('p', 'None recorded.'));
     else {
       const list = document.createElement('ul');
-      for (const related of group.rows) {
+      const ordered = [...group.rows].sort((a, b) =>
+        textOrder.compare(labels.get(a.id)?.label ?? a.name, labels.get(b.id)?.label ?? b.name) || stableByName(a, b));
+      for (const related of ordered) {
+        const info = labels.get(related.id);
         const item = document.createElement('li');
-        const view = button(group.action + ': ' + related.name, 'link', () => {
+        const view = button(group.action + ': ' + (info?.label ?? related.name), 'link', () => {
           selectRecord({ kind: 'device', id: related.id });
           element('#device-detail').focus();
         });
-        item.append(view, text('p', related.kind + ' · ' + locationName(related)));
+        item.append(view, text('p', related.kind + ' · ' + (info?.location ?? locationLabel(directory, related.floorId, related.roomId))));
         list.append(item);
       }
       el.append(list);
     }
     content.append(el);
   }
-}
-
-function locationName(point: Directory['points'][number]) {
-  return [directory.floors.find(floor => floor.id === point.floorId)?.name,
-    directory.rooms.find(room => room.id === point.roomId)?.name].filter(Boolean).join(' · ');
 }
 
 /** Keeps the details beside the card they describe, or above the list when filters hide that card. */
@@ -346,15 +392,15 @@ function renderDetails() {
   const content = element('#device-detail-content');
   content.replaceChildren();
   if (!point) return;
-  element('#device-detail-title').textContent = 'Device details: ' + point.name;
+  const labels = deviceLabels(directory);
+  const info = labels.get(point.id);
+  element('#device-detail-title').textContent = 'Device details: ' + (info?.shortName ?? point.name);
   const related = directory.breakers.find(b => b.id === point.assignment?.breakerId);
-  const floor = directory.floors.find(f => f.id === point.floorId)?.name ?? '';
-  const room = directory.rooms.find(r => r.id === point.roomId)?.name ?? 'No room';
-  content.append(text('p', [point.kind, floor, room].join(' · ')));
+  content.append(text('p', [point.kind, info?.location ?? locationLabel(directory, point.floorId, point.roomId)].join(' · ')));
   content.append(confidenceBadge(confidenceOf(point)));
   if (related) content.append(link(related.id, 'View breaker: ' + breakerName(related), 'breaker'));
   if (point.assignment?.evidence) content.append(text('p', 'Assignment evidence: ' + point.assignment.evidence));
-  appendControlDetails(content, point);
+  appendControlDetails(content, point, labels);
   const actions = document.createElement('div');
   actions.className = 'inline';
   actions.append(button('Edit selected device', 'secondary', () => edit('point', point.id)));
@@ -369,6 +415,11 @@ function renderDetails() {
     manage.id = 'manage-switch-controls';
     actions.append(manage, button('Delete selected switch', 'secondary', () => reviewSwitchDelete(point.id)));
   } else {
+    if (canBeControlled(point.kind)) {
+      const manage = button('Manage controlling switches', 'secondary', () => openSwitchEditor(point.id));
+      manage.id = 'manage-switch-controls';
+      actions.append(manage);
+    }
     actions.append(button('Delete selected device', 'secondary', () => reviewDeviceDelete(point.id)));
   }
   if (point.placement) actions.append(button('Show selected device on map', 'secondary', () => showOnMap(point.id)));
@@ -392,34 +443,93 @@ function renderFilteredViews() {
   syncPins();
 }
 
+function viewRoomDevices(roomId: string, floorId: string) {
+  search.value = '';
+  filterKind.value = '';
+  filterCircuit.value = '';
+  filterConfidence.value = '';
+  filterFloor.value = floorId;
+  populateFilterRooms();
+  filterRoom.value = roomId;
+  // Choosing a different floor to view is a newer cue than where the last device went.
+  if (filterFloor.value && filterFloor.value !== lastLocation?.floorId) lastLocation = null;
+  filterOptions.open = true;
+  renderFilteredViews();
+  filterRoom.focus();
+}
+
+function viewRoomMap(floorId: string) {
+  planControls.showFloor(floorId);
+  const explore = element('#map-explore');
+  if (!explore.hidden) element('#map-viewport').focus();
+  else element<HTMLSelectElement>('#plan-floor').focus();
+}
+
 function renderLocations() {
   const list = element('#location-list');
   list.replaceChildren();
   const canDeleteFloor = directory.floors.length > 1;
-  for (const item of [...directory.floors].sort(byName)) {
-    const group = row('floor', item.id, item.name, {
-      label: 'Delete floor: ' + item.name,
+  const floorsById = floorLabels(directory);
+  const roomsById = localRoomLabels(directory);
+  const roomActionsById = roomActionLabels(directory);
+  const summaries = roomSummaries(directory);
+  const breakersById = new Map(directory.breakers.map(breaker => [breaker.id, breaker]));
+  for (const item of [...directory.floors].sort(stableByName)) {
+    const floorLabel = floorsById.get(item.id) ?? item.name;
+    const group = row('floor', item.id, floorLabel, {
+      label: 'Delete floor: ' + floorLabel,
       disabled: !canDeleteFloor,
       run: () => reviewFloorDelete(item.id),
     });
     group.classList.add('location-group');
-    const rooms = directory.rooms.filter(r => r.floorId === item.id).sort(byName);
+    const rooms = directory.rooms.filter(r => r.floorId === item.id).sort(stableByName);
     if (!rooms.length) group.append(text('p', 'No rooms recorded'));
     else {
       const ul = document.createElement('ul');
       for (const r of rooms) {
         const li = document.createElement('li');
-        li.append(text('span', r.name));
+        const roomLabel = roomsById.get(r.id) ?? r.name;
+        const actionLabel = roomActionsById.get(r.id) ?? (roomLabel + ' on ' + floorLabel);
+        const summary = summaries.get(r.id);
         li.id = 'record-' + r.id;
         li.tabIndex = -1;
+        const head = document.createElement('div');
+        head.className = 'room-head';
+        head.append(text('span', roomLabel));
+        if (summary?.panelRoom) {
+          const badge = text('span', 'Main panel');
+          badge.className = 'badge badge-panel-room';
+          head.append(badge);
+        }
+        li.append(head);
+        if (summary) {
+          li.append(text('p', roomSummaryText(summary)));
+          if (summary.circuits.length) {
+            const circuits = document.createElement('div');
+            circuits.className = 'room-circuits';
+            for (const circuit of summary.circuits) {
+              const breaker = breakersById.get(circuit.breakerId);
+              if (!breaker) continue;
+              const circuitLink = link(breaker.id, breakerName(breaker), 'breaker');
+              circuitLink.setAttribute('aria-label', 'View circuit: ' + breakerName(breaker) + ' for ' + actionLabel);
+              circuits.append(circuitLink);
+            }
+            li.append(circuits);
+          }
+        }
+        const lookup = document.createElement('div');
+        lookup.className = 'inline room-lookup';
+        const devices = namedButton('View devices', actionLabel, () => viewRoomDevices(r.id, r.floorId));
+        const map = namedButton('View map', actionLabel, () => viewRoomMap(r.floorId));
+        lookup.append(devices, map);
         const change = button('Edit', 'secondary', () => edit('room', r.id));
-        change.setAttribute('aria-label', 'Edit room: ' + r.name + ' on ' + item.name);
+        change.setAttribute('aria-label', 'Edit room: ' + actionLabel);
         const remove = button('Delete', 'secondary', () => reviewRoomDelete(r.id));
-        remove.setAttribute('aria-label', 'Delete room: ' + r.name + ' on ' + item.name);
+        remove.setAttribute('aria-label', 'Delete room: ' + actionLabel);
         const actions = document.createElement('div');
         actions.className = 'breaker-actions';
         actions.append(change, remove);
-        li.append(actions);
+        li.append(lookup, actions);
         ul.append(li);
       }
       group.append(ul);
@@ -436,16 +546,20 @@ function renderBreakers() {
   if (count != null) element('#panel-settings-summary').append(' · ' + count + (count === 1 ? ' configured slot' : ' configured slots'));
   viewPanelRoom.hidden = !label;
   viewPanelRoom.onclick = roomId ? () => { focusRecord(roomId); } : null;
+  panelOnMap.hidden = !label;
+  panelOnMap.textContent = directory.panelSettings?.placement ? 'Show panel on map' : 'Place panel on map';
   const breakers = element('#breakers');
   breakers.replaceChildren();
   const { breaker: active } = resolveSelection(directory, activeRecord);
+  const labels = deviceLabels(directory);
   const order = [...directory.breakers].sort(byBreakerPosition);
   for (const b of order) {
     const card = row('breaker', b.id, breakerName(b), {
       label: 'Delete breaker: ' + breakerName(b),
       run: () => reviewDelete(b.id),
     });
-    const select = namedButton('Select circuit', breakerName(b), () => selectCircuit(b.id));
+    const select = namedButton('Select circuit', breakerName(b), () => toggleCircuitFromCard(b.id));
+    select.dataset.selectCircuit = b.id;
     select.setAttribute('aria-pressed', String(active?.id === b.id));
     if (active?.id === b.id) {
       card.classList.add('selected-record');
@@ -454,7 +568,8 @@ function renderBreakers() {
     card.append(text('p', (b.amps === null ? 'Rating unknown' : b.amps + ' A') +
       ' · ' + (b.poles === null ? 'Pole count unknown' : b.poles + (b.poles === 1 ? ' pole' : ' poles'))));
     if (b.panelLabel) card.append(text('p', 'Panel label: ' + b.panelLabel));
-    const linked = directory.points.filter(point => point.assignment?.breakerId === b.id).sort(byName);
+    const linked = directory.points.filter(point => point.assignment?.breakerId === b.id)
+      .sort((a, b) => textOrder.compare(labels.get(a.id)?.label ?? a.name, labels.get(b.id)?.label ?? b.name) || stableByName(a, b));
     const count = linked.length ? 'Linked devices: ' + linked.length : 'No linked devices';
     let links: HTMLElement = card;
     if (linked.length > maxOpenLinks) {
@@ -469,8 +584,8 @@ function renderBreakers() {
       links = group;
     } else card.append(text('p', count));
     for (const point of linked) {
-      const floorName = directory.floors.find(f => f.id === point.floorId)?.name ?? '';
-      links.append(link(point.id, point.name + ' · ' + floorName + ' · ' + confidenceLabel(confidenceOf(point)), 'device'));
+      const deviceLabel = labels.get(point.id)?.label ?? point.name;
+      links.append(link(point.id, deviceLabel + ' · ' + confidenceLabel(confidenceOf(point)), 'device'));
     }
     card.append(select);
     breakers.append(card);
@@ -481,7 +596,7 @@ function renderBreakers() {
 
 function renderLayout() {
   if (layoutView.hidden) return;
-  renderPanelLayout(layoutView, directory, resolveSelection(directory, activeRecord).breaker?.id, selectCircuit,
+  renderPanelLayout(layoutView, directory, resolveSelection(directory, activeRecord).breaker?.id, toggleCircuitFromLayout,
     request => panelPositions.open(request));
 }
 
@@ -503,21 +618,26 @@ function renderPoints() {
   points.before(detail);
   points.replaceChildren();
   const rows = query(directory, activeFilters());
+  const labels = deviceLabels(directory);
   const { point: active } = resolveSelection(directory, activeRecord);
-  element('#device-count').textContent = rows.length + ' of ' + directory.points.length + ' devices';
+  updateLiveText(element('#device-count'), rows.length + ' of ' + directory.points.length + ' devices');
   const filterCount = activeFilterCount();
   filterSummary.textContent = 'Filters and sorting' + (filterCount ? ' · ' + filterCount + ' active' : '');
   clearFilters.hidden = !filterCount && !search.value.trim();
   if (!rows.length) points.append(emptyNote(directory.points.length ? 'No devices match these filters.' : 'No devices recorded.'));
   for (const item of rows) {
-    const card = row('point', item.id, item.name, item.kind === 'Switch'
-      ? { label: 'Delete switch: ' + item.name, run: () => reviewSwitchDelete(item.id) }
-      : { label: 'Delete device: ' + item.name, run: () => reviewDeviceDelete(item.id) });
+    const info = labels.get(item.id);
+    const deviceLabel = info?.label ?? item.name;
+    const shortName = info?.shortName ?? item.name;
+    const location = info?.location ?? locationLabel(directory, item.floorId, item.roomId);
+    const card = row('point', item.id, shortName, item.kind === 'Switch'
+      ? { label: 'Delete switch: ' + deviceLabel, run: () => reviewSwitchDelete(item.id) }
+      : { label: 'Delete device: ' + deviceLabel, run: () => reviewDeviceDelete(item.id) }, deviceLabel);
     if (active?.id === item.id) {
       card.classList.add('selected-record');
       card.append(text('p', 'Selected device'));
     }
-    const use = namedButton('View details', item.name, () => {
+    const use = namedButton('View details', deviceLabel, () => {
       selectRecord({ kind: 'device', id: item.id });
       element('#device-detail').focus();
     });
@@ -525,23 +645,28 @@ function renderPoints() {
     const actions = document.createElement('div');
     actions.className = 'inline card-actions';
     actions.append(use);
-    if (item.placement) actions.append(namedButton('Show on map', item.name, () => showOnMap(item.id)));
-    const floorName = directory.floors.find(f => f.id === item.floorId)?.name ?? '';
-    const roomName = directory.rooms.find(r => r.id === item.roomId)?.name ?? 'No room';
+    if (item.placement) actions.append(namedButton('Show on map', deviceLabel, () => showOnMap(item.id)));
     const b = directory.breakers.find(b => b.id === item.assignment?.breakerId);
-    card.append(text('p', [item.kind, floorName, roomName].join(' · ')));
+    card.append(text('p', [item.kind, location].join(' · ')));
     const circuit = document.createElement('div');
     circuit.className = 'card-circuit';
     circuit.append(confidenceBadge(confidenceOf(item)));
     if (b) circuit.append(link(b.id, breakerName(b), 'breaker'));
     card.append(circuit);
+    if (item.kind === 'Switch') {
+      const targets = item.switchDetails?.targets ?? [];
+      const names = targets.slice(0, 2).map(id => labels.get(id)?.label).join(', ');
+      card.append(text('p', 'Recorded controls: ' + (targets.length
+        ? targets.length + ' — ' + names + (targets.length > 2 ? ' and ' + (targets.length - 2) + ' more' : '')
+        : 'None recorded.')));
+    }
     if (item.assignment?.evidence) card.append(text('p', 'Evidence: ' + item.assignment.evidence));
     if (confidenceOf(item) === 'inferred') {
       const verify = button('Mark verified…', 'secondary', () => {
         verifiedFocus = 'card';
         openVerify(item.id);
       });
-      verify.setAttribute('aria-label', 'Mark verified: ' + item.name);
+      verify.setAttribute('aria-label', 'Mark verified: ' + deviceLabel);
       actions.append(verify);
     }
     const label = document.createElement('label');
@@ -554,7 +679,7 @@ function renderPoints() {
       else selected.delete(item.id);
       syncSelection(rows.map(row => row.id));
     };
-    checkbox.setAttribute('aria-label', 'Select ' + item.name + ' on ' + floorName + ' for bulk assignment');
+    checkbox.setAttribute('aria-label', 'Select ' + deviceLabel + ' for bulk assignment');
     label.append(checkbox, 'Select');
     actions.append(label);
     card.append(actions);
@@ -575,21 +700,15 @@ function syncStickyHeights() {
 function syncSelection(visibleIds: readonly string[]) {
   const visible = new Set(visibleIds);
   const hidden = [...selected].filter(id => !visible.has(id)).length;
-  element('#selection-count').textContent = selected.size
+  updateLiveText(element('#selection-count'), selected.size
     ? selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by filters' : '') +
       (directory.breakers.length ? '' : ' · Add a breaker before assigning them')
-    : 'No devices selected';
+    : 'No devices selected');
   bulkActions.classList.toggle('active', selected.size > 0);
   bulkActions.hidden = !directory.points.length;
   syncStickyHeights();
   reviewBulk.disabled = !selected.size || !directory.breakers.length;
   clearSelection.disabled = !selected.size;
-}
-
-function locationFor(point: Directory['points'][number]) {
-  const floorName = directory.floors.find(f => f.id === point.floorId)?.name ?? '';
-  const roomName = directory.rooms.find(r => r.id === point.roomId)?.name;
-  return [point.name, floorName, roomName].filter(Boolean).join(' · ');
 }
 
 function reviewOperation() {
@@ -602,6 +721,11 @@ function reviewOperation() {
   destination.disabled = pending.type !== 'bulk';
   destination.required = pending.type === 'bulk';
   confirm.classList.toggle('danger', pending.type !== 'bulk');
+  const labels = deviceLabels(directory);
+  const floorsById = floorLabels(directory);
+  const roomsById = localRoomLabels(directory);
+  const roomActionsById = roomActionLabels(directory);
+  const locationFor = (point: Directory['points'][number]) => labels.get(point.id)?.label ?? point.name;
 
   if (pending.type === 'bulk') {
     const { points, conflicts } = previewBulk(directory, pending.ids);
@@ -622,7 +746,7 @@ function reviewOperation() {
   } else if (pending.type === 'delete-switch') {
     const { point, controls } = previewDeleteSwitch(directory, pending.id);
     element('#operation-title').textContent = 'Delete switch?';
-    explanation.textContent = 'Delete ' + point.name + '? Its control links will be removed. ' +
+    explanation.textContent = 'Delete ' + locationFor(point) + '? Its control links will be removed. ' +
       'Controlled devices, other switches, and their breaker assignments will stay in the directory.';
     for (const target of controls) list.append(text('li', locationFor(target)));
     confirm.textContent = 'Delete switch';
@@ -630,7 +754,7 @@ function reviewOperation() {
   } else if (pending.type === 'delete-device') {
     const { point, breaker, controlledBy } = previewDeleteDevice(directory, pending.id);
     element('#operation-title').textContent = 'Delete device?';
-    const notes: string[] = ['Delete ' + point.name + '? This removes the device from the directory.'];
+    const notes: string[] = ['Delete ' + locationFor(point) + '? This removes the device from the directory.'];
     if (controlledBy.length) {
       notes.push(controlledBy.length + (controlledBy.length === 1
         ? ' controlling switch will have this link removed.' : ' controlling switches will have this link removed.'));
@@ -643,9 +767,11 @@ function reviewOperation() {
     confirm.disabled = false;
   } else if (pending.type === 'delete-room') {
     const { room: targetRoom, floor: targetFloor, points, hasSketchRect, blocksPanel } = previewDeleteRoom(directory, pending.roomId);
+    const roomOnFloor = roomActionsById.get(targetRoom.id) ?? (targetRoom.name + ' on ' + targetFloor.name);
+    const floorLabel = floorsById.get(targetFloor.id) ?? targetFloor.name;
     element('#operation-title').textContent = 'Delete room?';
     if (blocksPanel) {
-      explanation.textContent = 'Cannot delete ' + targetRoom.name + ' on ' + targetFloor.name +
+      explanation.textContent = 'Cannot delete ' + roomOnFloor +
         ' while the main panel is assigned to this room. Use Configure main panel to unassign or move the panel first.';
       const blocker = text('li', 'Main panel is assigned to this room.');
       blocker.className = 'conflict';
@@ -653,29 +779,31 @@ function reviewOperation() {
       confirm.textContent = 'Delete room';
       confirm.disabled = true;
     } else {
-      const notes: string[] = ['Delete ' + targetRoom.name + ' on ' + targetFloor.name + '?'];
+      const notes: string[] = ['Delete ' + roomOnFloor + '?'];
       notes.push(points.length
         ? points.length + (points.length === 1 ? ' device will stay in the directory with No room.' : ' devices will stay in the directory with No room.')
         : 'No devices are assigned to this room.');
       if (hasSketchRect) notes.push('Its room rectangle will be removed from the sketch. Device pins stay in place.');
       explanation.textContent = notes.join(' ');
       for (const point of points) list.append(text('li', locationFor(point)));
-      if (hasSketchRect) list.append(text('li', 'Sketch rectangle on ' + targetFloor.name + ' will be removed.'));
+      if (hasSketchRect) list.append(text('li', 'Sketch rectangle on ' + floorLabel + ' will be removed.'));
       confirm.textContent = 'Delete room';
       confirm.disabled = false;
     }
   } else if (pending.type === 'delete-floor') {
     const { floor: targetFloor, onlyFloor, panelRoom, rooms, points, affectedSwitches, hasPlan, hasSketch } =
       previewDeleteFloor(directory, pending.floorId);
+    const floorLabel = floorsById.get(targetFloor.id) ?? targetFloor.name;
     element('#operation-title').textContent = 'Delete floor?';
     if (onlyFloor) {
       explanation.textContent = 'Keep at least one floor in the directory.';
       confirm.textContent = 'Delete floor';
       confirm.disabled = true;
     } else if (panelRoom) {
-      explanation.textContent = 'Cannot delete ' + targetFloor.name + ' because the main panel is assigned to ' +
-        panelRoom.name + ' on this floor. Use Configure main panel to unassign or move the panel first.';
-      const blocker = text('li', 'Main panel room: ' + panelRoom.name + ' · ' + targetFloor.name);
+      const panelRoomLabel = roomsById.get(panelRoom.id) ?? panelRoom.name;
+      explanation.textContent = 'Cannot delete ' + floorLabel + ' because the main panel is assigned to ' +
+        panelRoomLabel + ' on this floor. Use Configure main panel to unassign or move the panel first.';
+      const blocker = text('li', 'Main panel room: ' + panelRoomLabel + ' · ' + floorLabel);
       blocker.className = 'conflict';
       list.append(blocker);
       confirm.textContent = 'Delete floor';
@@ -686,10 +814,10 @@ function reviewOperation() {
       if (points.length) parts.push(points.length + (points.length === 1 ? ' device' : ' devices'));
       if (hasPlan) parts.push('its floor-plan image');
       if (hasSketch) parts.push('its room sketch');
-      explanation.textContent = 'Delete ' + targetFloor.name + '? ' + (parts.length
+      explanation.textContent = 'Delete ' + floorLabel + '? ' + (parts.length
         ? 'This removes ' + parts.join(', ') + '. Breakers and other floors stay in the directory.'
         : 'No rooms, devices, or plans are stored on this floor.');
-      for (const r of rooms) list.append(text('li', 'Room removed: ' + r.name));
+      for (const r of rooms) list.append(text('li', 'Room removed: ' + (roomsById.get(r.id) ?? r.name)));
       for (const point of points) list.append(text('li', 'Device removed: ' + locationFor(point)));
       for (const sw of affectedSwitches) list.append(text('li', 'Switch link updated: ' + locationFor(sw)));
       if (hasPlan) list.append(text('li', 'Floor-plan image will be removed.'));
@@ -698,13 +826,16 @@ function reviewOperation() {
       confirm.disabled = false;
     }
   } else if (pending.type === 'remove-plan') {
-    const { floor: targetFloor, placedPoints } = previewRemoveFloorPlan(directory, pending.floorId);
+    const { floor: targetFloor, placedPoints, panelPlaced } = previewRemoveFloorPlan(directory, pending.floorId);
+    const floorLabel = floorsById.get(targetFloor.id) ?? targetFloor.name;
     element('#operation-title').textContent = 'Remove floor-plan image?';
-    explanation.textContent = 'Remove the floor-plan image from ' + targetFloor.name + '? ' + (placedPoints.length
+    explanation.textContent = 'Remove the floor-plan image from ' + floorLabel + '? ' + (placedPoints.length
       ? placedPoints.length + (placedPoints.length === 1
         ? ' device pin on this floor will be cleared. All devices, rooms, breaker links, and switch controls stay in the directory.'
         : ' device pins on this floor will be cleared. All devices, rooms, breaker links, and switch controls stay in the directory.')
-      : 'No device pins are placed on this floor. All directory records stay intact.');
+      : 'No device pins are placed on this floor. All directory records stay intact.') +
+      (panelPlaced ? ' The panel pin will also be cleared; its assigned room stays recorded.' : '');
+    if (panelPlaced) list.append(text('li', 'Pin cleared: Main panel'));
     for (const point of placedPoints) list.append(text('li', 'Pin cleared: ' + locationFor(point)));
     confirm.textContent = 'Remove floor-plan image';
     confirm.disabled = false;
@@ -810,33 +941,29 @@ operationForm.onsubmit = async event => {
   const removedPlanPoints = command.type === 'remove-plan'
     ? new Set(directory.points.filter(point => point.floorId === command.floorId && point.placement).map(point => point.id))
     : null;
-  let proposed: Directory;
-  try {
-    proposed = command.type === 'bulk'
-      ? bulkAssign(directory, command.ids, destination.value)
+  const breakerId = destination.value;
+  const applyOperation = (current: Directory) => command.type === 'bulk'
+      ? bulkAssign(current, command.ids, breakerId)
       : command.type === 'delete-switch'
-        ? deleteSwitch(directory, command.id)
+        ? deleteSwitch(current, command.id)
         : command.type === 'delete-device'
-          ? deleteDevice(directory, command.id)
+          ? deleteDevice(current, command.id)
           : command.type === 'delete-room'
-            ? deleteRoom(directory, command.roomId)
+            ? deleteRoom(current, command.roomId)
             : command.type === 'delete-floor'
-              ? deleteFloor(directory, command.floorId)
+              ? deleteFloor(current, command.floorId)
               : command.type === 'remove-plan'
-                ? removeFloorPlan(directory, command.floorId)
-                : deleteBreaker(directory, command.breakerId);
-  } catch (reason) {
-    operationError.textContent = 'Not saved. ' + (reason instanceof Error ? reason.message : 'No changes were applied.');
-    return;
-  }
+                ? removeFloorPlan(current, command.floorId)
+                : deleteBreaker(current, command.breakerId);
   try {
     operating = stop.disabled = confirm.disabled = destination.disabled = true;
     operationError.textContent = '';
     status.textContent = '';
-    directory = await save(directory, proposed);
+    directory = await saveEdit(directory, applyOperation);
   } catch (reason) {
     operationError.textContent = reason instanceof StaleEdit
       ? 'Not saved. The directory changed in another tab. Cancel and reload before trying again.'
+      : reason instanceof InvalidEdit ? 'Not saved. ' + reason.message
       : 'Not saved. No changes were applied. Check browser storage and try again.';
     operationStale = reason instanceof StaleEdit;
     confirm.disabled = operationStale;
@@ -888,13 +1015,17 @@ operationForm.onsubmit = async event => {
 };
 
 function populateFilterRooms() {
-  const visible = directory.rooms.filter(r => !filterFloor.value || r.floorId === filterFloor.value);
-  options(filterRoom, [['', 'Any room'], ['none', 'No room'],
-    ...[...visible].sort(byName).map(r => [r.id,
-      r.name + ' · ' + directory.floors.find(f => f.id === r.floorId)?.name] as const)]);
+  options(filterRoom, [
+    ['', 'Any room'],
+    ['none', unassignedRoomLabel],
+    ...roomChoices(directory, {
+      floorId: filterFloor.value || undefined,
+      reserved: ['Any room', unassignedRoomLabel],
+    }).map(choice => [choice.id, choice.label] as const),
+  ]);
 }
 function render() {
-  options(filterFloor, [['', 'Any floor'], ...names(directory.floors)]);
+  options(filterFloor, [['', 'Any floor'], ...floorOptionPairs(['Any floor'])]);
   populateFilterRooms();
   options(filterCircuit, [['', 'Any circuit'], ['none', 'Unassigned'], ...breakerOptions()]);
   renderLocations();
@@ -922,11 +1053,14 @@ const stickyObserver = new ResizeObserver(syncStickyHeights);
 stickyObserver.observe(stickyTop);
 stickyObserver.observe(bulkActions);
 element('#reload-latest').onclick = () => location.reload();
-onRevision(revision => {
+function noticeRevision(revision: string | null) {
   revisions.notice(revision);
   if (!directory) return;
   syncStaleBanner();
-  syncBackup();
+}
+onRevision(revision => {
+  noticeRevision(revision);
+  if (directory) syncBackup();
 });
 
 function busy(value: boolean) {
@@ -939,7 +1073,7 @@ editTypes.forEach((type, index) => { editButtons[index]!.onclick = () => edit(ty
 cancel.onclick = () => editor.close();
 editor.oncancel = event => { if (submit.disabled) event.preventDefault(); };
 search.oninput = renderFilteredViews;
-for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filterConfidence, sort]) {
+for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filterConfidence]) {
   target.onchange = () => {
     if (target === filterFloor) {
       populateFilterRooms();
@@ -949,8 +1083,30 @@ for (const target of [filterFloor, filterRoom, filterKind, filterCircuit, filter
     renderFilteredViews();
   };
 }
+// The map orders its own list and only needs to know which devices match, so
+// reordering the directory leaves it alone unless a Show on map pin must go.
+sort.onchange = () => {
+  if (spotlightPin) renderFilteredViews();
+  else renderPoints();
+};
 // The button hides once nothing is filtered, so focus moves to the search field.
 clearFilters.onclick = () => { resetFilters(); renderFilteredViews(); search.focus(); };
+
+const recordLists = { floor: 'floors', room: 'rooms', breaker: 'breakers', point: 'points' } as const;
+
+function focusSavedRecord({ type, id, fromMap }: typeof editing) {
+  if (addingAtSlot !== null && focusPanelSlot(layoutView, addingAtSlot)) return;
+  // applyEdit appends new records. Use their IDs, independent of display order or duplicate names.
+  const savedId = id ?? directory[recordLists[type]].at(-1)?.id;
+  if (fromMap) {
+    const action = Array.from(document.querySelectorAll<HTMLButtonElement>('#map-directory [data-edit-record]'))
+      .find(button => button.dataset.editRecord === savedId);
+    // A floor move or active filter can remove the row. Stay in the same map.
+    (action ?? element('#map-add-device')).focus();
+    return;
+  }
+  if (!savedId || !focusRecord(savedId)) element('#add-' + type).focus();
+}
 
 form.onsubmit = async event => {
   event.preventDefault();
@@ -958,52 +1114,47 @@ form.onsubmit = async event => {
   const { type, id } = editing;
   const addAnother = event.submitter === submitAnother;
   const name = nameInput.value;
-  let next: Directory;
-  try {
-    let command: Edit;
-    switch (type) {
-      case 'floor': command = { type, id, name }; break;
-      case 'room': command = { type, id, name, floorId: floor.value }; break;
-      case 'breaker': command = {
-        type, id, name, positions: positions.value.split('\n').map(value => value.trim()).filter(Boolean),
-        amps: amps.value ? amps.valueAsNumber : null, poles: poles.value ? poles.valueAsNumber : null,
-        panelLabel: panelLabel.value,
-      }; break;
-      case 'point': command = { type, id, name, floorId: floor.value, roomId: room.value || null,
-        kind: kind.value as DeviceKind, breakerId: assignment.value || null,
-        confidence: confidence.value as Confidence, evidence: evidence.value }; break;
-    }
-    next = applyEdit(directory, command);
-  } catch (reason) {
-    error.textContent = reason instanceof Error ? reason.message : 'Check your entries.';
-    return;
+  let command: Edit;
+  switch (type) {
+    case 'floor': command = { type, id, name }; break;
+    case 'room': command = { type, id, name, floorId: floor.value }; break;
+    case 'breaker': command = {
+      type, id, name, positions: positions.value.split('\n').map(value => value.trim()).filter(Boolean),
+      amps: amps.value ? amps.valueAsNumber : null, poles: poles.value ? poles.valueAsNumber : null,
+      panelLabel: panelLabel.value,
+    }; break;
+    case 'point': command = { type, id, name, floorId: floor.value, roomId: room.value || null,
+      kind: kind.value as DeviceKind, breakerId: assignment.value || null,
+      confidence: confidence.value as Confidence, evidence: evidence.value }; break;
   }
   busy(true);
   error.textContent = editorStatus.textContent = '';
   status.textContent = '';
   try {
-    directory = await save(directory, next);
+    directory = await saveEdit(directory, current => applyEdit(current, command));
   } catch (reason) {
     error.textContent = reason instanceof StaleEdit
       ? 'Not saved. The directory changed in another tab. Reload before editing again.'
+      : reason instanceof InvalidEdit ? reason.message
       : 'Not saved. Check browser storage and available space, then try again.';
     return;
   } finally {
     busy(false);
   }
   if (type === 'point' && !id) lastLocation = { floorId: floor.value, roomId: room.value };
-  if (!addAnother) editor.close();
+  const savedFloorId = floor.value;
+  const savedRoomId = room.value || null;
+  // Replace old openers while the dialog is still modal.
   render();
-  status.textContent = 'Saved in this browser.';
   if (addAnother) {
-    const place = [floor, room].filter(select => select.value).map(select => select.selectedOptions[0]!.text);
-    edit('point');
-    editorStatus.textContent = 'Saved ' + name.trim() + ' · ' + place.join(' · ') + '. Add the next device.';
+    edit('point', undefined, editing.fromMap ? savedFloorId : undefined);
+    editorStatus.textContent = 'Saved ' + name.trim() + ' · ' + locationLabel(directory, savedFloorId, savedRoomId) + '. Add the next device.';
     nameInput.focus();
     return;
   }
-  if (addingAtSlot !== null) focusPanelSlot(layoutView, addingAtSlot);
-  if (id && !focusRecord(id)) element('#add-' + type).focus();
+  editor.close();
+  focusSavedRecord(editing);
+  status.textContent = 'Saved in this browser.';
 };
 
 const enablePanelPrint = setupPanelPrint(() => directory);
@@ -1053,10 +1204,12 @@ const syncBackup = setupBackup(() => directory, next => {
   selected.clear();
   activeRecord = null;
   spotlightPin = null;
+  // Only a successful restore or erase reaches here; cancels keep the room walk.
+  lastLocation = null;
   resetFilters();
   status.textContent = '';
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !verifyDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !scaleEditor.open && !element<HTMLDialogElement>('#plan-preview').open, revisions.isStale);
+}, () => !editor.open && !operation.open && !switchDialog.open && !verifyDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !scaleEditor.open && !element<HTMLDialogElement>('#plan-preview').open, revisions.isStale, noticeRevision);
 
 const pinControls = setupPins(() => directory, next => {
   directory = next;
@@ -1068,11 +1221,12 @@ const pinControls = setupPins(() => directory, next => {
     if (focusDetail) element('#device-detail').focus();
   },
   () => spotlightPin,
-  id => { planControls.showFloor(id); element('#plan-floor').focus(); },
+  id => planControls.showFloor(id),
   () => selectRecord(null),
 );
 
 const syncPins = pinControls.sync;
+panelOnMap.onclick = () => pinControls.openPanel();
 
 const openSketchEditor = setupSketchEditor(() => directory, next => {
   directory = next;

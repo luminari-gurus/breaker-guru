@@ -5,13 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
     <title>Circuit directory · Breaker Guru</title>
-    <link rel="icon" href="./breaker-guru-logo.png">
+    <link rel="icon" href="./breaker-guru-logo-display.png">
     <link rel="stylesheet" href="./style.css">
     <script type="module" src="./app.js"></script>
   </head>
   <body>
     <header><div class="bar">
-      <img src="./breaker-guru-logo.png" width="46" height="46" alt="">
+      <img src="./breaker-guru-logo-display.png" width="46" height="46" alt="">
       <strong>Breaker Guru</strong>
       <span class="sample">Local workspace</span>
     </div></header>
@@ -29,7 +29,7 @@
       <p>Look up a breaker or find the devices linked to it.</p>
       <p id="status" role="status">Opening local directory…</p>
       <noscript>Enable JavaScript to use the local directory.</noscript>
-      <section id="locations" aria-labelledby="location-title">
+      <section id="locations" tabindex="-1" aria-labelledby="location-title">
         <div class="section-head">
           <h2 id="location-title">Floors and rooms</h2>
           <div class="inline">
@@ -40,7 +40,7 @@
         <div id="location-list"></div>
       </section>
       <div class="columns">
-        <section id="panel-view" aria-labelledby="breaker-title">
+        <section id="panel-view" tabindex="-1" aria-labelledby="breaker-title">
           <div class="section-head">
             <div><small>Main panel</small><h2 id="breaker-title">Breakers</h2></div>
             <div class="inline">
@@ -51,6 +51,7 @@
           <div class="panel-settings-summary">
             <p id="panel-settings-summary"></p>
             <button type="button" class="link" id="view-panel-room" hidden>View assigned room</button>
+            <button type="button" class="link" id="panel-on-map" hidden>Place panel on map</button>
           </div>
           <div class="layout-controls inline">
             <button type="button" id="panel-layout-toggle" class="secondary" aria-expanded="false" aria-controls="panel-layout" disabled>Show panel layout</button>
@@ -60,7 +61,7 @@
           <div id="panel-layout" class="panel-layout" role="region" aria-label="Panel layout" hidden></div>
           <div id="breakers"></div>
         </section>
-        <section id="device-view" aria-labelledby="outlet-title">
+        <section id="device-view" tabindex="-1" aria-labelledby="outlet-title">
           <div class="section-head">
             <h2 id="outlet-title">Devices</h2>
             <button id="add-point" disabled>Add device</button>
@@ -107,7 +108,7 @@
           <div id="points"></div>
         </section>
       </div>
-      <section id="floor-plans" aria-labelledby="plan-title">
+      <section id="floor-plans" tabindex="-1" aria-labelledby="plan-title">
         <div class="section-head"><h2 id="plan-title">Floor plans</h2></div>
         <div class="plan-content">
           <label>View floor plan <select id="plan-floor" disabled></select></label>
@@ -119,33 +120,45 @@
           <p id="map-filter-note" role="status"></p>
           <p id="plan-blank">No floor-plan image. You can still use the device directory above.</p>
           <div class="map-explore" id="map-explore" hidden>
+            <p id="image-map-help">Drag or scroll to pan, or use the arrow keys with the map focused. Hold Ctrl while scrolling to zoom. Inspecting a pin does not move it.</p>
+            <p id="sketch-map-help" hidden>Scroll the page to see the full sketch. Inspecting a pin does not move it.</p>
+            <div class="pin-legend">
+              <p>Each pin shows a device type and recorded confidence. Type: O = outlet, L = light, S = switch, H = hardwired equipment, ? = other.</p>
+              <ul class="pin-key" aria-label="Map pin key">
+                <li><span class="pin-key-sample pin-verified" aria-hidden="true">O✓</span> Recorded verified (solid circle, ✓)</li>
+                <li><span class="pin-key-sample pin-inferred" aria-hidden="true">O~</span> Inferred (dashed square, ~)</li>
+                <li><span class="pin-key-sample pin-unassigned" aria-hidden="true">O–</span> Unassigned (dotted hollow circle, –)</li>
+                <li><span class="pin-key-sample pin-verified pin-key-circuit" aria-hidden="true">O✓</span> On selected circuit (outer ring and dot)</li>
+              </ul>
+            </div>
+            <label class="pick"><input id="show-pin-names" type="checkbox"> Show device names on the map</label>
+            <div id="map-panel" class="inline" hidden>
+              <p id="map-panel-summary"></p>
+              <button type="button" id="place-panel" class="secondary">Place panel pin</button>
+            </div>
+            <form id="placement-editor" aria-labelledby="placement-title" hidden>
+              <fieldset id="placement-editor-fields">
+                <legend id="placement-title" tabindex="-1">Edit pin location</legend>
+                <p class="placement-help">Tap the plan to preview a location, or enter percentages from the left and top. Nothing moves until you save.</p>
+                <div class="placement-coords">
+                  <label>From left (%) <input id="pin-x" type="number" inputmode="decimal" min="0" max="100" step="any" required></label>
+                  <label>From top (%) <input id="pin-y" type="number" inputmode="decimal" min="0" max="100" step="any" required></label>
+                </div>
+              </fieldset>
+              <p id="placement-remove-note" hidden>Clearing this pin removes only its location on the map. The device record, breaker assignment, and switch links stay in place.</p>
+              <p id="placement-error" role="alert"></p>
+              <div class="inline placement-actions">
+                <button type="submit" id="save-location">Save pin location</button>
+                <button type="button" id="clear-location" class="secondary" hidden>Clear pin…</button>
+                <button type="button" id="cancel-location" class="secondary">Cancel pin edit</button>
+              </div>
+            </form>
             <div class="inline" id="map-zoom-controls" aria-label="Floor-plan navigation">
               <button type="button" id="zoom-out" class="secondary">Zoom out</button>
               <button type="button" id="zoom-in" class="secondary">Zoom in</button>
               <button type="button" id="zoom-reset" class="secondary">Reset view</button>
               <span id="zoom-level" role="status">100%</span>
             </div>
-            <p id="image-map-help">Drag or scroll to pan, or use the arrow keys with the map focused. Hold Ctrl while scrolling to zoom. Inspecting a pin does not move it.</p>
-            <p id="sketch-map-help" hidden>Scroll the page to see the full sketch. Inspecting a pin does not move it.</p>
-            <p>Each pin shows a device type, then its confidence. Type: O = outlet, L = light, S = switch, H = hardwired equipment, ? = other. Confidence: I = inferred, V = verified, U = unassigned.</p>
-            <label class="pick"><input id="show-pin-names" type="checkbox"> Show device names on the map</label>
-            <form id="placement-editor" aria-labelledby="placement-title" hidden>
-              <fieldset id="placement-editor-fields">
-                <legend id="placement-title">Edit pin location</legend>
-                <p>Tap the plan to preview a location, or enter the position as percentages from the left and top. Nothing moves until you save.</p>
-                <div class="inline">
-                  <label>From left (%) <input id="pin-x" type="number" min="0" max="100" step="any" required></label>
-                  <label>From top (%) <input id="pin-y" type="number" min="0" max="100" step="any" required></label>
-                </div>
-              </fieldset>
-              <p id="placement-remove-note" hidden>Clearing this pin removes only its location on the map. The device record, breaker assignment, and switch links stay in place.</p>
-              <p id="placement-error" role="alert"></p>
-              <div class="inline">
-                <button type="submit" id="save-location">Save pin location</button>
-                <button type="button" id="clear-location" class="secondary" hidden>Clear pin…</button>
-                <button type="button" id="cancel-location" class="secondary">Cancel pin edit</button>
-              </div>
-            </form>
             <div id="map-viewport" role="region" tabindex="0" aria-label="Scrollable floor-plan map"
               aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight">
               <div id="map-stage">
@@ -155,6 +168,10 @@
                 <span id="map-draft-pin" aria-hidden="true" hidden></span>
               </div>
             </div>
+            <section id="map-pin-actions" aria-label="Selected pin" hidden>
+              <p id="map-pin-summary" role="status"></p>
+              <div id="map-pin-quick-actions" class="inline"></div>
+            </section>
           </div>
           <p id="map-status" role="status"></p>
           <p id="saved-plan-size" hidden></p>
@@ -184,7 +201,7 @@
           </section>
         </div>
       </section>
-      <section id="backup-tools" aria-labelledby="backup-title">
+      <section id="backup-tools" tabindex="-1" aria-labelledby="backup-title">
         <div class="section-head"><h2 id="backup-title">Workspace backups</h2></div>
         <div class="backup-content">
           <p>A full backup includes private floor plans, room sketches, pins, switch controls, panel settings, layout annotations, labels, and evidence notes. Store it somewhere private. This app never uploads it.</p>
@@ -229,6 +246,7 @@
             <p id="moving-floor-note" hidden>Moving this device to a different floor clears its pin.</p>
             <label>Breaker <select id="assignment"></select></label>
             <p id="assignment-hint">New links start as inferred. After saving, use Mark verified… on the device.</p>
+            <p id="evidence-warning" role="status" hidden></p>
             <div id="evidence-fields" hidden>
               <label>Confidence <select id="confidence"></select></label>
               <label>Evidence note (optional) <input id="evidence" maxlength="240"></label>
@@ -357,7 +375,7 @@
     <dialog id="plan-preview" aria-labelledby="plan-preview-title" aria-describedby="plan-preview-note">
       <form>
         <h2 id="plan-preview-title" tabindex="-1" autofocus></h2>
-        <p id="plan-preview-note">Review the image before saving. This does not change directory records.</p>
+        <p id="plan-preview-note">Review the image before saving. This does not change directory records. The app also checks whether the resulting workspace can still download a complete backup.</p>
         <div class="plan-comparison">
           <figure id="old-plan" hidden>
             <figcaption id="old-plan-caption"></figcaption>
@@ -372,8 +390,9 @@
           <legend>Placement handling</legend>
           <p>Compare the images first. Keeping placements preserves the same relative positions, which may no longer line up if the image was cropped or rotated.</p>
           <label class="pick"><input name="placement-policy" type="radio" value="keep"> Keep placements at the same relative positions</label>
-          <label class="pick"><input name="placement-policy" type="radio" value="clear"> Clear placements and keep all device rows</label>
+          <label class="pick"><input name="placement-policy" type="radio" value="clear"> Clear placements and keep all device rows and the panel’s room</label>
         </fieldset>
+        <p id="plan-capacity-warning" role="status"></p>
         <p id="plan-error" role="alert"></p>
         <div class="actions">
           <button type="button" class="secondary" id="plan-cancel">Cancel</button>
@@ -391,7 +410,7 @@
           <fieldset id="switch-targets">
             <legend>Controlled devices</legend>
             <p>Choose existing lights, outlets, or hardwired equipment.</p>
-            <label>Search devices, rooms, or floors <input id="switch-target-search" type="search" autocomplete="off"></label>
+            <label><span id="switch-search-label">Search devices, rooms, or floors</span> <input id="switch-target-search" type="search" autocomplete="off"></label>
             <p id="switch-target-count" role="status"></p>
             <div id="switch-target-list"></div>
           </fieldset>

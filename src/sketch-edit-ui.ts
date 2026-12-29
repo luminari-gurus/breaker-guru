@@ -1,4 +1,6 @@
+import { floorLabels } from './labels.js';
 import type { Directory } from './model.js';
+import { panelRoom } from './panel-positions.js';
 import { pointOnImage } from './placement.js';
 import {
   formatLength, fromUnits, parseLength, roundLength, scaleDepth, scaleSnapLabel, toUnits, widthToFit, type RoomSize,
@@ -58,7 +60,6 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
   let removing = false;
   let saving = false;
   let stale = false;
-  let openedFromRoom: string | undefined;
   let drag: {
     // Moving the room involves no corner.
     pointer: number; handle: HTMLElement; corner: RoomCorner | null; bounds: RoomBounds; size: RoomSize | null; moved: boolean;
@@ -214,13 +215,15 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
       shape.textContent = named.get(rect.roomId) ?? '';
       canvas.insertBefore(shape, draftShape);
     }
-    // Device pins are for reference only; they stay put while rooms change.
-    for (const point of base?.points ?? []) {
-      if (point.floorId !== floorId || !point.placement) continue;
+    // Pins are for reference only; they stay put while rooms change.
+    const placements = (base?.points ?? []).filter(point => point.floorId === floorId).map(point => point.placement);
+    if (base && panelRoom(base)?.floorId === floorId) placements.push(base.panelSettings?.placement);
+    for (const placement of placements) {
+      if (!placement) continue;
       const pin = document.createElement('span');
       pin.className = 'sketch-preview-pin';
-      pin.style.left = point.placement.x * 100 + '%';
-      pin.style.top = point.placement.y * 100 + '%';
+      pin.style.left = placement.x * 100 + '%';
+      pin.style.top = placement.y * 100 + '%';
       canvas.insertBefore(pin, handles);
     }
     const scale = drawnScale();
@@ -263,9 +266,9 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     const floor = before.floors.find(item => item.id === get<HTMLSelectElement>('plan-floor').value);
     if (!floor?.sketch) return;
     floorId = floor.id;
-    openedFromRoom = id;
     stale = false;
-    get('room-sketch-editor-title').textContent = 'Edit room sketch: ' + floor.name;
+    const floorName = floorLabels(before).get(floor.id) ?? floor.name;
+    get('room-sketch-editor-title').textContent = 'Edit room sketch: ' + floorName;
     const rooms = sketchRoomChoices(before.rooms.filter(room => room.floorId === floor.id), floor.sketch);
     selector.replaceChildren(new Option(newSketchRoomLabel, 'new'), ...rooms.map(room =>
       new Option(room.label, idValue(room.id))));
@@ -392,11 +395,6 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     if (dialog.open) return;
     finishDrag(false, false);
     base = before = null;
-    const source = openedFromRoom
-      ? Array.from(document.querySelectorAll<HTMLButtonElement>('[data-sketch-room]'))
-        .find(button => button.dataset.sketchRoom === openedFromRoom)
-      : null;
-    (source ?? trigger).focus();
   };
   form.onsubmit = async event => {
     event.preventDefault();
@@ -421,9 +419,11 @@ export function setupSketchEditor(current: () => Directory, committed: (next: Di
     } finally {
       saving = fields.disabled = cancel.disabled = false;
     }
-    openedFromRoom = edit.roomId;
-    dialog.close();
     committed(next);
+    dialog.close();
+    const source = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-sketch-room]'))
+      .find(button => button.dataset.sketchRoom === edit.roomId);
+    (source ?? trigger).focus();
   };
   return open;
 }

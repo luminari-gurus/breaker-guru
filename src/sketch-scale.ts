@@ -1,4 +1,5 @@
 import { validate, type Directory, type Floor } from './model.js';
+import { panelRoom, validPanelSettings } from './panel-positions.js';
 import { exactKeys, indexedArrayOnly } from './record-shape.js';
 import { artboardHeight, artboardWidth, toUnits, validScale, type SketchScale } from './room-scale.js';
 import { minScaledRoomSize, validateRoomSketch, type RoomRect, type RoomSketch } from './room-sketch.js';
@@ -54,10 +55,20 @@ export function zoomSketch(directory: Directory, floorId: string, width: number)
   }
   const outside = placed.find(point => point.placement!.x * factor > 1 || point.placement!.y * factor > 1);
   if (outside) throw new Error('The pin for ' + outside.name + ' would fall outside the drawing area at this scale.');
+  const settings = panelRoom(directory)?.floorId === floorId ? directory.panelSettings : undefined;
+  const panelPin = settings?.placement;
+  if (panelPin && !validPanelSettings(settings)) {
+    throw new Error('This version cannot safely edit the stored panel settings.');
+  }
+  if (panelPin && (panelPin.x * factor > 1 || panelPin.y * factor > 1)) {
+    throw new Error('The main panel pin would fall outside the drawing area at this scale.');
+  }
   return {
     ...withSketch(directory, floorId, { ...sketch, scale, rooms }),
     points: placed.length ? directory.points.map(point => point.floorId === floorId && point.placement
       ? { ...point, placement: { x: point.placement.x * factor, y: point.placement.y * factor } } : point) : directory.points,
+    ...(settings && panelPin
+      ? { panelSettings: { ...settings, placement: { x: panelPin.x * factor, y: panelPin.y * factor } } } : {}),
   };
 }
 

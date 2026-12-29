@@ -1,7 +1,8 @@
-import { controlStyles, wiringRoles, type Directory, type SwitchDetails } from './model.js';
+import { deviceLabels } from './labels.js';
+import { canBeControlled, controlStyles, wiringRoles, type Directory, type SwitchDetails } from './model.js';
 import { textMatcher } from './query.js';
-import { save, StaleEdit } from './storage.js';
-import { setSwitchControls, targetGroups } from './switches.js';
+import { InvalidEdit, saveEdit, StaleEdit } from './storage.js';
+import { controllerGroups, setControllingSwitches, setSwitchControls, targetGroups } from './switches.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -18,7 +19,7 @@ export function setupSwitchEditor(current: () => Directory, committed: (next: Di
   const cancel = get<HTMLButtonElement>('switch-cancel');
   const submit = get<HTMLButtonElement>('switch-save');
   const error = get('switch-error');
-  let pending: { before: Directory; id: string } | null = null;
+  let pending: { before: Directory; id: string; incoming: boolean } | null = null;
   let busy = false;
 
   const boxes = () => Array.from(targets.querySelectorAll<HTMLInputElement>('input'));
@@ -36,7 +37,8 @@ export function setupSwitchEditor(current: () => Directory, committed: (next: Di
     const chosen = all.filter(input => input.checked);
     const hidden = chosen.filter(input => input.closest('label')!.hidden).length;
     const shown = all.filter(input => !input.closest('label')!.hidden).length;
-    count.textContent = !all.length ? '' : (shown ? shown + ' of ' + all.length + ' shown' : 'No devices match') +
+    const empty = pending?.incoming ? 'No switches match' : 'No devices match';
+    count.textContent = !all.length ? '' : (shown ? shown + ' of ' + all.length + ' shown' : empty) +
       ' · ' + chosen.length + ' selected' + (hidden ? ' (' + hidden + ' hidden by search)' : '');
   }
   search.oninput = filterTargets;
@@ -54,21 +56,25 @@ export function setupSwitchEditor(current: () => Directory, committed: (next: Di
   dialog.querySelector('form')!.onsubmit = async event => {
     event.preventDefault();
     if (busy || !pending || submit.disabled) return;
-    const { before, id } = pending;
+    const { before, id, incoming } = pending;
+    const selected = boxes().filter(input => input.checked).map(input => input.value);
     const details: SwitchDetails = {
       role: role.value as SwitchDetails['role'] || null,
       style: style.value as SwitchDetails['style'] || null,
-      targets: boxes().filter(input => input.checked).map(input => input.value),
+      targets: selected,
     };
     busy = fields.disabled = cancel.disabled = submit.disabled = true;
     error.textContent = '';
     let next: Directory;
     try {
-      next = await save(before, setSwitchControls(before, id, details));
+      next = await saveEdit(before, current => incoming
+        ? setControllingSwitches(current, id, selected)
+        : setSwitchControls(current, id, details));
     } catch (reason) {
       const stale = reason instanceof StaleEdit;
       error.textContent = stale
         ? 'Not saved. The directory changed in another tab. Close this editor and reload before editing again.'
+        : reason instanceof InvalidEdit ? 'Not saved. ' + reason.message
         : 'Not saved. The recorded controls are unchanged. Check browser storage and try again.';
       submit.disabled = stale;
       return;
@@ -82,18 +88,32 @@ export function setupSwitchEditor(current: () => Directory, committed: (next: Di
   return (id: string) => {
     const before = current();
     const point = before.points.find(item => item.id === id);
-    if (point?.kind !== 'Switch' || dialog.open) return;
-    pending = { before, id };
-    get('switch-title').textContent = 'Switch controls: ' + point.name;
+    if (!point || dialog.open || (point.kind !== 'Switch' && !canBeControlled(point.kind))) return;
+    const incoming = point.kind !== 'Switch';
+    pending = { before, id, incoming };
+    const labels = deviceLabels(before);
+    get('switch-title').textContent = incoming
+      ? 'Controlling switches: ' + labels.get(id)!.label : 'Switch controls: ' + point.name;
+    get('switch-explanation').textContent = (incoming
+      ? 'Record which switches control this device.'
+      : 'Record how this switch operates and which devices it controls.') +
+      ' This does not change any breaker assignment or verify a circuit.';
+    role.parentElement!.hidden = style.parentElement!.hidden = incoming;
+    get('switch-targets').querySelector('legend')!.textContent = incoming ? 'Controlling switches' : 'Controlled devices';
+    get('switch-targets').querySelector('p')!.textContent = incoming
+      ? 'Select all recorded controllers. Clear a switch to remove only its link to this device.'
+      : 'Choose existing lights, outlets, or hardwired equipment.';
+    get('switch-search-label').textContent = incoming ? 'Search switches, rooms, or floors' : 'Search devices, rooms, or floors';
+    submit.textContent = incoming ? 'Save controlling switches' : 'Save switch controls';
     role.replaceChildren(new Option('Unknown', ''), ...wiringRoles.map(value => new Option(value, value)));
     style.replaceChildren(new Option('Unknown', ''), ...controlStyles.map(value => new Option(value, value)));
     role.value = point.switchDetails?.role ?? '';
     style.value = point.switchDetails?.style ?? '';
     targets.replaceChildren();
-    const groups = targetGroups(before, id);
+    const groups = incoming ? controllerGroups(before, id) : targetGroups(before, id);
     search.value = '';
     search.parentElement!.hidden = !groups.length;
-    if (!groups.length) targets.textContent = 'No eligible devices have been recorded.';
+    if (!groups.length) targets.textContent = incoming ? 'No switches have been recorded.' : 'No eligible devices have been recorded.';
     for (const { name, points } of groups) {
       const group = document.createElement('fieldset');
       const legend = document.createElement('legend');
@@ -105,15 +125,18 @@ export function setupSwitchEditor(current: () => Directory, committed: (next: Di
         const input = document.createElement('input');
         input.type = 'checkbox';
         input.value = item.id;
-        input.checked = point.switchDetails?.targets.includes(item.id) ?? false;
-        label.append(input, item.name + ' · ' + item.kind);
+        input.checked = incoming ? item.switchDetails?.targets.includes(id) ?? false
+          : point.switchDetails?.targets.includes(item.id) ?? false;
+        const info = labels.get(item.id);
+        input.setAttribute('aria-label', (info?.label ?? item.name) + ' · ' + item.kind);
+        label.append(input, (info?.shortName ?? item.name) + ' · ' + item.kind);
         group.append(label);
       }
       targets.append(group);
     }
     filterTargets();
     error.textContent = '';
-    submit.disabled = false;
+    submit.disabled = incoming && !groups.length;
     dialog.showModal();
     get('switch-title').focus({ preventScroll: true });
     dialog.scrollTop = 0;

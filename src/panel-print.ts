@@ -1,3 +1,4 @@
+import { floorLabels, localRoomLabels } from './labels.js';
 import { mainPanel, type Directory, type DeviceKind } from './model.js';
 import { byName, orderedPositions, textOrder } from './query.js';
 
@@ -27,8 +28,8 @@ export type PrintedDirectory = {
 
 // The only device fields any printout may use, in print order by breaker.
 export function printedDevices(directory: Directory) {
-  const floors = new Map(directory.floors.map(floor => [floor.id, floor.name]));
-  const rooms = new Map(directory.rooms.map(room => [room.id, room.name]));
+  const floors = floorLabels(directory);
+  const rooms = localRoomLabels(directory);
   const byBreaker = new Map<string, PrintedDevice[]>();
   let unassigned = 0;
   let inferred = 0;

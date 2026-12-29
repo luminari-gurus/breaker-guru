@@ -1,3 +1,4 @@
+import { floorLabels } from './labels.js';
 import type { Directory } from './model.js';
 import { formatLength, parseLength, scaleDepth, type LengthUnit, type SketchScale } from './room-scale.js';
 import { scaleWidthFor, setSketchScale } from './sketch-scale.js';
@@ -81,7 +82,7 @@ export function setupSketchScale(current: () => Directory, committed: (next: Dir
     if (!drawing) return;
     stale = removing = false;
     const saved = drawing.scale;
-    get('sketch-scale-title').textContent = 'Floor scale: ' + before.floors.find(floor => floor.id === floorId)!.name;
+    get('sketch-scale-title').textContent = 'Floor scale: ' + floorLabels(before).get(floorId)!;
     get('sketch-scale-width-label').textContent = saved || !drawing.rooms.length
       ? 'Real width of the drawing area' : 'Real width across all drawn rooms';
     get('sketch-scale-help').textContent = saved

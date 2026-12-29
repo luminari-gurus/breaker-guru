@@ -1,10 +1,13 @@
-import { floorSurface, setBlankSketch, setFloorPlan, type Directory, type Floor, type ReplacementPolicy } from './model.js';
+import { floorChoices, floorLabels } from './labels.js';
+import { floorSurface, hasPins, setBlankSketch, setFloorPlan, type Directory, type Floor, type ReplacementPolicy } from './model.js';
 import { type FloorPlan } from './plan-format.js';
 import { normalizePlan } from './plan-image.js';
 import { formatLength, scaleDepth } from './room-scale.js';
 import { describeRoomSize, rectangleStyle, sketchRoomChoices } from './room-sketch.js';
-import { byName } from './query.js';
-import { save, StaleEdit } from './storage.js';
+import { InvalidEdit, saveEdit, StaleEdit } from './storage.js';
+import {
+  projectWorkspaceBackup, UnsupportedWorkspaceData, workspaceBackupCapacityWarning,
+} from './workspace-backup.js';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const dimensions = (plan: FloorPlan) => plan.width + ' × ' + plan.height + ' px';
@@ -46,6 +49,7 @@ export function setupFloorPlans(
   const policy = get<HTMLFieldSetElement>('plan-policy');
   const status = get('plan-status');
   const error = get('plan-error');
+  const capacityWarning = get('plan-capacity-warning');
   const savedImage = get<HTMLImageElement>('saved-plan');
   const setSavedImage = imageSlot('saved-plan');
   const setOldImage = imageSlot('old-plan-image');
@@ -54,6 +58,10 @@ export function setupFloorPlans(
   let sketchSaving = false;
   let saving = false;
   let stale = false;
+  let policyBlocked = false;
+  let checkingCapacity = false;
+  let previewGeneration = 0;
+  let readGeneration = 0;
   let pending: { before: Directory; floorId: string; plan: FloorPlan } | null = null;
 
   function displaySketch(floor: Floor | undefined) {
@@ -87,12 +95,14 @@ export function setupFloorPlans(
   }
 
   function refreshFloor() {
-    const selected = current().floors.find(floor => floor.id === floors.value);
+    const directory = current();
+    const selected = directory.floors.find(floor => floor.id === floors.value);
+    const floorName = selected ? (floorLabels(directory).get(selected.id) ?? selected.name) : '';
     const plan = selected?.plan;
     const sketch = selected?.sketch;
     setSavedImage(plan?.blob ?? null);
     savedImage.hidden = !plan;
-    savedImage.alt = plan && selected ? 'Floor plan for ' + selected.name : '';
+    savedImage.alt = plan && selected ? 'Floor plan for ' + floorName : '';
     get('plan-blank').hidden = Boolean(floorSurface(selected));
     const size = get('saved-plan-size');
     size.hidden = !plan;
@@ -116,8 +126,7 @@ export function setupFloorPlans(
       ? 'Drawn to scale: this area covers ' + formatLength(scale.width, scale.unit) + ' × ' + formatLength(scaleDepth(scale), scale.unit) +
         '. Dimensions are your own records, not a survey.'
       : 'Not drawn to scale. Set a floor scale to enter real room dimensions.';
-    const canRemoveSketch = sketch && !sketch.rooms.length &&
-      !current().points.some(point => point.floorId === selected?.id && point.placement);
+    const canRemoveSketch = selected && sketch && !sketch.rooms.length && !hasPins(current(), selected.id);
     sketchAction.hidden = Boolean(plan || (sketch && !canRemoveSketch));
     sketchAction.disabled = !selected || sketchSaving || reading || preview.open;
     sketchAction.textContent = sketch ? 'Remove empty room sketch' : 'Start blank room sketch';
@@ -126,7 +135,7 @@ export function setupFloorPlans(
 
   function sync() {
     const selected = floors.value;
-    floors.replaceChildren(...[...current().floors].sort(byName).map(floor => new Option(floor.name, floor.id)));
+    floors.replaceChildren(...floorChoices(current()).map(floor => new Option(floor.label, floor.id)));
     if (current().floors.some(floor => floor.id === selected)) floors.value = selected;
     floors.disabled = false;
     refreshFloor();
@@ -139,7 +148,49 @@ export function setupFloorPlans(
   }
 
   function refreshConfirm() {
-    confirm.disabled = stale || saving || (!policy.hidden && choice() === null);
+    confirm.disabled = stale || policyBlocked || saving || checkingCapacity || (!policy.hidden && choice() === null);
+  }
+
+  function proposedPlanDirectory(
+    before: Directory, floorId: string, plan: FloorPlan, selectedPolicy: ReplacementPolicy | null,
+  ) {
+    const floor = before.floors.find(record => record.id === floorId);
+    return setFloorPlan(before, floorId, plan, floor?.plan ? selectedPolicy ?? 'keep' : null);
+  }
+
+  async function refreshCapacityWarning() {
+    if (!pending) return;
+    const generation = ++previewGeneration;
+    const { before, floorId, plan } = pending;
+    checkingCapacity = true;
+    capacityWarning.textContent = '';
+    if (!stale) {
+      policyBlocked = false;
+      error.textContent = '';
+    }
+    refreshConfirm();
+    try {
+      const projection = await projectWorkspaceBackup(proposedPlanDirectory(before, floorId, plan, choice()));
+      if (generation !== previewGeneration || !pending || !preview.open) return;
+      capacityWarning.textContent = workspaceBackupCapacityWarning(projection) ?? '';
+      if (generation !== previewGeneration || !pending || !preview.open) capacityWarning.textContent = '';
+      policyBlocked = false;
+    } catch (reason) {
+      if (generation !== previewGeneration || !pending || !preview.open) return;
+      if (reason instanceof UnsupportedWorkspaceData) return;
+      if (reason instanceof Error && /cannot safely/.test(reason.message)) {
+        error.textContent = reason.message;
+        policyBlocked = true;
+        return;
+      }
+      error.textContent = 'Could not check full-backup capacity. Cancel and choose the image again.';
+      stale = true;
+    } finally {
+      if (generation === previewGeneration) {
+        checkingCapacity = false;
+        refreshConfirm();
+      }
+    }
   }
 
   floors.onchange = () => { status.textContent = ''; refreshFloor(); syncPins(); };
@@ -169,10 +220,11 @@ export function setupFloorPlans(
     sketchSaving = sketchAction.disabled = choose.disabled = removePlan.disabled = true;
     status.textContent = '';
     try {
-      next = await save(before, setBlankSketch(before, floor.id, create));
+      next = await saveEdit(before, current => setBlankSketch(current, floor.id, create));
     } catch (reason) {
       status.textContent = 'Not saved. ' + (reason instanceof StaleEdit
         ? 'The directory changed in another tab. Reload before editing again.'
+        : reason instanceof InvalidEdit ? reason.message
         : 'The selected floor is unchanged. Check browser storage or choose a different floor.');
       return;
     } finally {
@@ -190,6 +242,7 @@ export function setupFloorPlans(
     const before = current();
     const floor = before.floors.find(item => item.id === floors.value);
     if (!floor || floor.sketch) return;
+    const readId = ++readGeneration;
     reading = choose.disabled = removePlan.disabled = sketchAction.disabled = true;
     status.textContent = 'Processing the floor-plan image locally…';
     try {
@@ -202,9 +255,11 @@ export function setupFloorPlans(
       }
       pending = { before, floorId: floor.id, plan };
       stale = false;
+      policyBlocked = false;
       error.textContent = '';
       status.textContent = '';
-      get('plan-preview-title').textContent = (floor.plan ? 'Replace floor plan: ' : 'Add floor plan: ') + floor.name;
+      const floorName = floorLabels(before).get(floor.id) ?? floor.name;
+      get('plan-preview-title').textContent = (floor.plan ? 'Replace floor plan: ' : 'Add floor plan: ') + floorName;
       get('old-plan').hidden = !floor.plan;
       get('old-plan-caption').textContent = floor.plan ? 'Current · ' + dimensions(floor.plan) : '';
       get('new-plan-caption').textContent = 'New · ' + dimensions(plan);
@@ -214,24 +269,38 @@ export function setupFloorPlans(
       policy.disabled = false;
       policy.querySelectorAll<HTMLInputElement>('input').forEach(input => { input.checked = false; });
       confirm.textContent = floor.plan ? 'Replace floor plan' : 'Save floor plan';
+      checkingCapacity = true;
       refreshConfirm();
       preview.showModal();
       get('plan-preview-title').focus({ preventScroll: true });
       preview.scrollTop = 0;
+      // Image processing is finished once the preview is open. Clear reading
+      // before the capacity projection so Cancel/Escape can restore controls
+      // immediately, even if that projection is still running.
+      reading = false;
+      refreshFloor();
+      await refreshCapacityWarning();
     } catch (reason) {
       status.textContent = 'Not saved. ' + (reason instanceof Error ? reason.message : 'Could not read this image.');
       if (!preview.open) { setOldImage(null); setNewImage(null); pending = null; }
     } finally {
-      reading = false;
-      refreshFloor();
+      if (readId === readGeneration) {
+        reading = false;
+        refreshFloor();
+      }
     }
   };
 
-  policy.onchange = refreshConfirm;
+  policy.onchange = () => { refreshConfirm(); void refreshCapacityWarning(); };
   cancel.onclick = () => preview.close();
   preview.oncancel = event => { if (saving) event.preventDefault(); };
   preview.onclose = () => {
+    previewGeneration += 1;
     pending = null;
+    checkingCapacity = false;
+    policyBlocked = false;
+    reading = false;
+    capacityWarning.textContent = '';
     setOldImage(null);
     setNewImage(null);
     refreshFloor();
@@ -246,12 +315,12 @@ export function setupFloorPlans(
     error.textContent = '';
     let next: Directory;
     try {
-      const proposed = setFloorPlan(before, floorId, plan, selectedPolicy);
-      next = await save(before, proposed);
+      next = await saveEdit(before, current => setFloorPlan(current, floorId, plan, selectedPolicy));
     } catch (reason) {
       stale = reason instanceof StaleEdit;
       error.textContent = stale
         ? 'Not saved. The directory changed in another tab. Cancel, reload, and choose the image again.'
+        : reason instanceof InvalidEdit ? 'Not saved. ' + reason.message
         : 'Not saved. The current floor plan and directory are unchanged. Check available storage and try again.';
       return;
     } finally {

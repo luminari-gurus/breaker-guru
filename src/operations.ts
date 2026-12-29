@@ -1,8 +1,9 @@
-import { validate, type Directory, type Point } from './model.js';
+import { requireDeviceList, validate, type Directory, type Point } from './model.js';
+import { panelRoom } from './panel-positions.js';
 import { byName } from './query.js';
 import { exactKeys, indexedArrayOnly } from './record-shape.js';
 import { validateRoomSketch } from './room-sketch.js';
-import { controlLinks } from './switches.js';
+import { controlLinks, requireEditableControls } from './switches.js';
 
 export function previewBulk(directory: Directory, ids: readonly string[]) {
   const selected = new Set(ids);
@@ -17,6 +18,7 @@ export function bulkAssign(directory: Directory, ids: readonly string[], breaker
   const { conflicts } = previewBulk(directory, ids);
   if (!directory.breakers.some(breaker => breaker.id === breakerId)) throw new Error('Choose an existing breaker.');
   if (conflicts.length) throw new Error('Deselect already assigned devices.');
+  requireDeviceList(directory);
   const selected = new Set(ids);
   const next: Directory = {
     ...directory,
@@ -44,6 +46,7 @@ export function previewVerify(directory: Directory, id: string) {
 /** Verifies one device's existing inferred link. Deliberately has no bulk form. */
 export function verifyAssignment(directory: Directory, id: string, evidence: string): Directory {
   const { point } = previewVerify(directory, id);
+  requireDeviceList(directory);
   const next: Directory = {
     ...directory,
     revision: crypto.randomUUID(),
@@ -55,6 +58,24 @@ export function verifyAssignment(directory: Directory, id: string, evidence: str
   return next;
 }
 
+/**
+ * What saving a device's current breaker selection would erase from its recorded
+ * assignment, so the editor can warn before saving. Null when the selection keeps
+ * the recorded assignment, or when nothing is recorded that would be lost.
+ */
+export function previewClearedEvidence(
+  directory: Directory, pointId: string | undefined, nextBreakerId: string | null,
+) {
+  const previous = directory.points.find(point => point.id === pointId)?.assignment;
+  if (!previous || previous.breakerId === nextBreakerId) return null;
+  const cleared = [
+    ...(previous.confidence === 'verified' ? ['verified status'] : []),
+    ...(previous.evidence ? ['evidence note'] : []),
+  ];
+  if (!cleared.length) return null;
+  return { breaker: directory.breakers.find(b => b.id === previous.breakerId) ?? null, cleared };
+}
+
 export function previewDeleteBreaker(directory: Directory, breakerId: string) {
   const breaker = directory.breakers.find(record => record.id === breakerId);
   if (!breaker) throw new Error('Breaker not found.');
@@ -63,13 +84,22 @@ export function previewDeleteBreaker(directory: Directory, breakerId: string) {
 }
 
 export function deleteBreaker(directory: Directory, breakerId: string): Directory {
-  const { points } = previewDeleteBreaker(directory, breakerId);
+  const { breaker, points } = previewDeleteBreaker(directory, breakerId);
+  const { physicalSlots, ...record } = breaker;
+  if (!indexedArrayOnly(directory.breakers) || !indexedArrayOnly(breaker.positions) ||
+      (physicalSlots && !indexedArrayOnly(physicalSlots)) ||
+      !exactKeys(record, ['id', 'panelId', 'name', 'positions', 'panelLabel', 'amps', 'poles']) ||
+      points.some(point => !exactKeys(point.assignment, ['breakerId', 'confidence', 'evidence']))) {
+    throw new Error('This version cannot safely delete this breaker and its links. Open a version that supports them.');
+  }
+  if (points.length) requireDeviceList(directory);
   const affected = new Set(points.map(point => point.id));
   const next: Directory = {
     ...directory,
     revision: crypto.randomUUID(),
     breakers: directory.breakers.filter(breaker => breaker.id !== breakerId),
-    points: directory.points.map(point => affected.has(point.id) ? { ...point, assignment: null } : point),
+    points: points.length ? directory.points.map(point => affected.has(point.id) ? { ...point, assignment: null } : point)
+      : directory.points,
   };
   validate(next);
   return next;
@@ -78,9 +108,7 @@ export function deleteBreaker(directory: Directory, breakerId: string): Director
 function stripSwitchTargets(point: Point, removedIds: ReadonlySet<string>): Point {
   const details = point.switchDetails;
   if (!details || !details.targets.some(targetId => removedIds.has(targetId))) return point;
-  if (!exactKeys(details, ['role', 'style', 'targets']) || !indexedArrayOnly(details.targets)) {
-    throw new Error('This workspace contains switch data this version cannot safely edit. Open a version that supports it.');
-  }
+  requireEditableControls(point);
   const targets = details.targets.filter(targetId => !removedIds.has(targetId));
   const { switchDetails: _old, ...base } = point;
   return details.role === null && details.style === null && targets.length === 0
@@ -99,9 +127,7 @@ export function previewDeleteDevice(directory: Directory, id: string) {
 
 export function deleteDevice(directory: Directory, id: string): Directory {
   previewDeleteDevice(directory, id);
-  if (!indexedArrayOnly(directory.points)) {
-    throw new Error('This workspace contains device data this version cannot safely edit. Open a version that supports it.');
-  }
+  requireDeviceList(directory);
   const removedIds = new Set([id]);
   const next: Directory = {
     ...directory,
@@ -133,9 +159,7 @@ export function deleteRoom(directory: Directory, roomId: string): Directory {
   if (!indexedArrayOnly(directory.rooms)) {
     throw new Error('This workspace contains room data this version cannot safely edit. Open a version that supports it.');
   }
-  if (points.length && !indexedArrayOnly(directory.points)) {
-    throw new Error('This workspace contains device data this version cannot safely edit. Open a version that supports it.');
-  }
+  if (points.length) requireDeviceList(directory);
   if (hasSketchRect) {
     if (!indexedArrayOnly(directory.floors)) {
       throw new Error('This workspace contains floor data this version cannot safely edit. Open a version that supports it.');
@@ -198,9 +222,7 @@ export function deleteFloor(directory: Directory, floorId: string): Directory {
   if (rooms.length && !indexedArrayOnly(directory.rooms)) {
     throw new Error('This workspace contains room data this version cannot safely edit. Open a version that supports it.');
   }
-  if (points.length && !indexedArrayOnly(directory.points)) {
-    throw new Error('This workspace contains device data this version cannot safely edit. Open a version that supports it.');
-  }
+  if (points.length) requireDeviceList(directory);
   const removedPointIds = new Set(points.map(point => point.id));
   const next: Directory = {
     ...directory,
@@ -223,5 +245,6 @@ export function previewRemoveFloorPlan(directory: Directory, floorId: string) {
   const placedPoints = directory.points
     .filter(point => point.floorId === floorId && point.placement)
     .sort(byName);
-  return { floor, placedPoints };
+  const panelPlaced = Boolean(directory.panelSettings?.placement && panelRoom(directory)?.floorId === floorId);
+  return { floor, placedPoints, panelPlaced };
 }
