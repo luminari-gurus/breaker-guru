@@ -42,9 +42,17 @@ can stay unknown. Add a device with or without an assigned room or breaker.
 When recording several devices in one room, use **Save & add another**; new
 devices start on the last-used floor and room until you reload or filter by
 another floor.
+**Whole house**, at the top of the page, stacks every floor by its **Level**:
+0 is ground level, higher numbers sit above it, and negative numbers sit
+below it. Floors recorded before levels existed start at 0; choose **Edit**
+on a floor to set its level. Floors that share a level are ordered by name.
+Choose a floor, or step with **Up** and **Down**, to highlight it and show
+its details and rooms below. The **Map** follows the same current floor,
+so finish or cancel a pin edit before changing floors here.
+Rooms from a floor's sketch appear on its slab; the drawing is not a measurement of the house.
 Follow links in either direction and use the search and filters on
 the device directory. Each room lists recorded device, circuit, and unassigned
-counts from device links only. **View devices** filters the directory to that
+counts from device links only. New rooms start on the current floor. **View devices** filters the directory to that
 room, **View map** opens its floor, and recorded breakers in the room are
 links. The room assigned to the main panel shows a **Main panel** badge.
 **Filters and sorting** expands the filters and shows how
@@ -249,7 +257,7 @@ Neither sheet is an indication of live power or electrical safety.
 ## Workspace backups and local deletion
 
 **Download full workspace backup** saves a local JSON file with directory
-records and IDs, floor-plan images, room sketches with their scales and dimensions, placements, switch controls, panel settings, layout annotations, and evidence.
+records and IDs, floor-plan images, room sketches with their scales and dimensions, placements, switch controls, panel settings, layout annotations, floor levels, and evidence.
 It is not a panel printout and can contain sensitive details. Keep it
 private; the app does not upload it. Move it to another browser by choosing
 **Choose backup file**, reviewing the counts, and confirming replacement.
@@ -270,14 +278,15 @@ delete the local workspace.
 The full format limits files to 32 MiB and images to 24 MiB total. Adding or
 replacing a floor-plan image warns first if the resulting workspace would
 exceed those limits after encoding. New full
-backups use version 6. Full v1–v5 files remain readable, but cannot replace
-a workspace with a floor scale. Versions 1 to 4 also cannot replace a panel pin, and
+backups use version 7. Full v1–v6 files remain readable, but cannot replace
+a workspace with floor levels other than 0. Versions 1 to 5 also cannot replace a floor scale,
+versions 1 to 4 cannot replace a panel pin, and
 versions 1 to 3 cannot replace main panel settings. Versions 1 and 2 also cannot replace
 room sketches, and version 1 cannot replace explicit panel positions. The
 restore preview includes panel settings, sketches and recorded slots.
 For smaller record-only exports, the independently versioned legacy format
 is still readable and limited to 1 MB. It omits images, room sketches, pins, switch
-controls, panel settings and layout annotations. Replacement is refused if those or
+controls, panel settings, floor levels and layout annotations. Replacement is refused if those or
 unrecognized data would be lost.
 
 **Delete local workspace** requires typing DELETE in a confirmation. It

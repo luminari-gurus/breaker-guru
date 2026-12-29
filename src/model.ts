@@ -19,7 +19,12 @@ export type SwitchDetails = {
   targets: string[];
 };
 export type Confidence = 'inferred' | 'verified';
-export type Floor = { id: string; name: string; plan?: FloorPlan; sketch?: RoomSketch };
+/** `level` orders floors vertically. It is stored only when it is not 0, the ground level. */
+export type Floor = { id: string; name: string; level?: number; plan?: FloorPlan; sketch?: RoomSketch };
+export const maxFloorLevel = 99;
+export const validFloorLevel = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && Math.abs(value as number) <= maxFloorLevel;
+export const floorLevel = (floor: Pick<Floor, 'level'>) => floor.level ?? 0;
 export const floorSurface = (floor: Floor | undefined) => floor?.plan ?? floor?.sketch;
 export type Room = { id: string; floorId: string; name: string };
 export type Breaker = {
@@ -82,6 +87,9 @@ export function validate(value: unknown): asserts value is Directory {
     ids.add(record.id);
   }
   for (const floor of data.floors) {
+    if (Object.hasOwn(floor, 'level') && !validFloorLevel(floor.level)) {
+      throw new Error('Enter a whole number from -' + maxFloorLevel + ' to ' + maxFloorLevel + ' for the floor level.');
+    }
     if (Object.hasOwn(floor, 'plan')) validateFloorPlan(floor.plan);
     if (Object.hasOwn(floor, 'sketch')) {
       validateRoomSketch(floor.sketch);
@@ -187,7 +195,7 @@ export function migrateLegacy(value: unknown): Directory {
 
 type EditBase = { id?: string; name: string };
 export type Edit = EditBase & (
-  | { type: 'floor' }
+  | { type: 'floor'; level?: number }
   | { type: 'room'; floorId: string }
   | { type: 'breaker'; positions: string[]; amps: number | null; poles: number | null; panelLabel: string }
   | { type: 'point'; floorId: string; roomId: string | null; kind: DeviceKind; breakerId: string | null;
@@ -207,8 +215,9 @@ export function applyEdit(directory: Directory, edit: Edit): Directory {
 
   switch (edit.type) {
     case 'floor': {
-      const existing = directory.floors.find(floor => floor.id === edit.id);
-      next.floors = replace(directory.floors, edit.id, { ...existing, id, name });
+      const { level: previous, ...existing } = directory.floors.find(floor => floor.id === edit.id) ?? {};
+      const level = edit.level ?? previous ?? 0;
+      next.floors = replace(directory.floors, edit.id, { ...existing, id, name, ...(level === 0 ? {} : { level }) });
       break;
     }
     case 'room': {

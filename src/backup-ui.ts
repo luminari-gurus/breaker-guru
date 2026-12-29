@@ -186,7 +186,7 @@ export function setupBackup(
       get('restore-title').textContent = backup.kind === 'directory' ? 'Replace this directory?' : 'Replace this workspace?';
       get('restore-description').textContent = backup.kind === 'directory'
         ? 'Restoring replaces all current directory records in this browser. This does not merge records.'
-        : 'Restoring replaces the current workspace in this browser, including its floor-plan images, room sketches, pins, switch controls, panel settings and recorded panel positions. This does not merge records.';
+        : 'Restoring replaces the current workspace in this browser, including its floor-plan images, room sketches, pins, switch controls, panel settings, floor levels and recorded panel positions. This does not merge records.';
       const counts = get('restore-counts');
       counts.replaceChildren(...names.map((name, index) => {
         const item = document.createElement('li');

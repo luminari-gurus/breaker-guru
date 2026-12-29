@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-    <title>Circuit directory · Breaker Guru</title>
+    <title>Home overview · Breaker Guru</title>
     <link rel="icon" href="./breaker-guru-logo-display.png">
     <link rel="stylesheet" href="./style.css">
     <script type="module" src="./app.js"></script>
@@ -21,21 +21,29 @@
         <button id="reload-latest" type="button">Reload latest data</button>
       </div>
       <nav class="view-links" aria-label="Directory views">
-        <a href="#locations">Rooms</a><a href="#panel-view">Panel</a><a href="#device-view">Devices</a><a href="#floor-plans">Map</a><a href="#backup-tools">Backups</a>
+        <a href="#home-overview">Home</a><a href="#locations">Rooms</a><a href="#panel-view">Panel</a><a href="#device-view">Devices</a><a href="#floor-plans">Map</a><a href="#backup-tools">Backups</a>
       </nav>
     </div>
     <main>
-      <h1>Circuit directory</h1>
-      <p>Look up a breaker or find the devices linked to it.</p>
+      <h1>Home overview</h1>
+      <p>Choose a floor to see its rooms, or look up a breaker and the devices linked to it.</p>
       <p id="status" role="status">Opening local directory…</p>
       <noscript>Enable JavaScript to use the local directory.</noscript>
+      <section id="home-overview" tabindex="-1" aria-labelledby="house-title">
+        <div class="section-head">
+          <h2 id="house-title">Whole house</h2>
+          <div class="inline">
+            <button type="button" id="floor-up" class="secondary" aria-label="Up one floor" disabled><span aria-hidden="true">↑</span> Up</button>
+            <button type="button" id="floor-down" class="secondary" aria-label="Down one floor" disabled><span aria-hidden="true">↓</span> Down</button>
+            <button id="add-floor" disabled>Add floor</button>
+          </div>
+        </div>
+        <ul id="house-floors" aria-label="Floors, top to bottom"></ul>
+      </section>
       <section id="locations" tabindex="-1" aria-labelledby="location-title">
         <div class="section-head">
-          <h2 id="location-title">Floors and rooms</h2>
-          <div class="inline">
-            <button id="add-floor" disabled>Add floor</button>
-            <button id="add-room" disabled>Add room</button>
-          </div>
+          <h2 id="location-title">Floor details</h2>
+          <button id="add-room" disabled>Add room</button>
         </div>
         <div id="location-list"></div>
       </section>
@@ -204,8 +212,8 @@
       <section id="backup-tools" tabindex="-1" aria-labelledby="backup-title">
         <div class="section-head"><h2 id="backup-title">Workspace backups</h2></div>
         <div class="backup-content">
-          <p>A full backup includes private floor plans, room sketches, pins, switch controls, panel settings, layout annotations, labels, and evidence notes. Store it somewhere private. This app never uploads it.</p>
-          <p>Browser profiles and devices do not share records automatically. Directory-only backups omit images, room sketches, pins, switch controls, panel settings, and panel layout annotations.</p>
+          <p>A full backup includes private floor plans, room sketches, pins, switch controls, panel settings, layout annotations, floor levels, labels, and evidence notes. Store it somewhere private. This app never uploads it.</p>
+          <p>Browser profiles and devices do not share records automatically. Directory-only backups omit images, room sketches, pins, switch controls, panel settings, floor levels, and panel layout annotations.</p>
           <p id="workspace-backup-guard" hidden>This workspace contains data this version does not understand. Full export and local deletion are unavailable; open a version that supports the data.</p>
           <div class="inline">
             <button id="download-full-backup" type="button" disabled>Download full workspace backup</button>
@@ -229,6 +237,10 @@
         <h2 id="editor-title"></h2>
         <fieldset>
           <label>Name <input id="name" required maxlength="80" autofocus></label>
+          <div id="floor-fields">
+            <label>Level <input id="floor-level" type="number" min="-99" max="99" step="1" required aria-describedby="floor-level-note"></label>
+            <p id="floor-level-note">Higher levels are stacked above lower ones. Use 0 for ground level and negative numbers for below ground, such as -1 for a basement.</p>
+          </div>
           <div id="location-fields">
             <label>Floor <select id="floor"></select></label>
           </div>

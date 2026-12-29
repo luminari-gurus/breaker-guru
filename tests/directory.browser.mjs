@@ -202,8 +202,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await enter('a[href="#locations"]');
         await focused('#locations');
         await page.keyboard.press('Tab');
-        await focused('#add-floor');
-        await page.keyboard.press('Tab');
+        await focused('#add-room');
         await page.keyboard.press('Enter');
         await save('Studio');
         await focused('#location-list li');
@@ -731,6 +730,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await panelCfg.getByRole('button', { name: 'Save panel settings' }).click();
         await panelCfg.waitFor({ state: 'hidden' });
 
+        await page.locator('#house-floors').getByRole('button', { name: /^Upstairs/ }).click();
         await button('Delete room: Landing on Upstairs', page).click();
         const delRoom = page.getByRole('dialog', { name: 'Delete room?' });
         await delRoom.getByText(/main panel is assigned to this room/).waitFor();
@@ -1670,6 +1670,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await layout.getByRole('button', { name: /^Linked slots 1 and 3/ }).waitFor();
         await button('View assigned room', target).click();
         assert.equal(await target.evaluate(() => document.activeElement.id), 'record-r1');
+        // The panel room is on another floor, and the map follows the current floor.
+        await combobox('View floor plan', target).selectOption({ label: 'Ground floor' });
 
         // Circuit/map UI integration across an image and a sketch, with a filtered
         // and an unplaced device. Show an excluded device without changing search.
@@ -1837,6 +1839,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(refused.revision, revision);
         assert.equal(refused.points[2].switchDetails.futureMode, 'blue');
         await button('Cancel', guardPage).click();
+        await guardPage.locator('#house-floors').getByRole('button', { name: /^Sketch floor/ }).click();
         for (const [label, name] of [['room: Workshop on Sketch floor', 'Studio'], ['device: West wall · Ground floor · No room', 'West lamp']]) {
           await button('Edit ' + label, guardPage).click();
           await guardPage.locator('#name').fill(name);
@@ -2096,6 +2099,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.ok(saved);
         await button('Add floor', tab).click();
         await tab.getByLabel('Name', { exact: true }).fill('Fictional gallery');
+        // Ground level keeps the directory-only backup complete.
+        await tab.getByLabel('Level', { exact: true }).fill('0');
         await submit(tab);
         await tab.locator('#backup-recency').getByText(/has changed since then/).waitFor();
 
@@ -2122,7 +2127,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
           open.onsuccess = () => { open.result.close(); resolve(); };
           open.onerror = () => reject(open.error);
         }));
-        for (const [control, version] of [[directory, 1], [full, 6]]) {
+        for (const [control, version] of [[directory, 1], [full, 7]]) {
           const file = await download(control);
           assert.equal(file.version, version);
           assert.equal(file.records.floors.at(-1).name, 'Fictional gallery');
@@ -2152,6 +2157,8 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await editor.goto(url);
         await button('Add floor', editor).click();
         await editor.getByLabel('Name', { exact: true }).fill('Fictional loft');
+        // Ground level keeps the directory-only backup complete.
+        await editor.getByLabel('Level', { exact: true }).fill('0');
         await submit(editor);
 
         const directory = await download(older, 'Download directory backup');
@@ -2163,7 +2170,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(await marker(), null);
 
         const latest = await download(editor, 'Download full workspace backup');
-        assert.equal(latest.version, 6);
+        assert.equal(latest.version, 7);
         assert.equal(latest.records.floors.at(-1).name, 'Fictional loft');
         await recency(editor).getByText(/No changes since then/).waitFor();
         const saved = await marker();
@@ -2183,6 +2190,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         // other tab must detect the mismatch even before its next download.
         await button('Add floor', editor).click();
         await editor.getByLabel('Name', { exact: true }).fill('Fictional studio');
+        await editor.getByLabel('Level', { exact: true }).fill('0');
         await submit(editor);
         await recency(editor).getByText(/has changed since then/).waitFor();
         await download(editor, 'Download directory backup');
@@ -3221,6 +3229,175 @@ test('local directory browser flows pass in parallel with zero unexpected networ
       }
     }),
 
+    // Home overview: floors stack by level and one current floor drives the details and the map.
+    runPhase('home overview stacks floors by level', async () => {
+      const context = await observedContext();
+      try {
+        const page = await context.newPage();
+        await seedSnapshot(page, {
+          schemaVersion: 2, revision: 'house-r', breakers: [], points: [],
+          floors: [
+            { id: 'attic', name: 'Attic', level: 2 }, { id: 'cellar', name: 'Cellar', level: -1 },
+            { id: 'ground', name: 'Ground floor' },
+          ],
+          rooms: [{ id: 'r-cellar', floorId: 'cellar', name: 'Wine room' }, { id: 'r-hall', floorId: 'ground', name: 'Hall' }],
+          panelSettings: { roomId: 'r-cellar', slotCount: null },
+        });
+        const house = page.getByRole('list', { name: 'Floors, top to bottom' });
+        const floors = () => house.locator('button strong').allTextContents();
+        const current = async () => [
+          await house.locator('button[aria-pressed="true"] strong').allTextContents(),
+          await page.locator('#location-list h3').allTextContents(),
+          await combobox('View floor plan', page).evaluate(select => select.selectedOptions[0].text),
+        ];
+        const shows = async name => assert.deepEqual(await current(), [[name], [name], name]);
+        await page.locator('#record-r-hall').waitFor();
+        assert.deepEqual(await floors(), ['Attic', 'Ground floor', 'Cellar']);
+        await shows('Ground floor');
+
+        // The drawing itself is clickable, and focus stays on the chosen floor.
+        const slab = await house.locator('[data-floor="cellar"] .slab-top').boundingBox();
+        await page.mouse.click(slab.x + 8, slab.y + slab.height * .43);
+        await shows('Cellar');
+        assert.equal(await page.evaluate(() => document.activeElement.dataset.floor), 'cellar');
+        const fill = id => house.locator('[data-floor="' + id + '"] .slab-top').evaluate(top => getComputedStyle(top).fill);
+        assert.equal(await fill('attic'), await fill('ground'));
+        assert.notEqual(await fill('cellar'), await fill('ground'));
+
+        await combobox('View floor plan', page).selectOption({ label: 'Attic' });
+        await shows('Attic');
+        await button('View assigned room', page).click();
+        await shows('Cellar');
+        assert.equal(await page.evaluate(() => document.activeElement.id), 'record-r-cellar');
+
+        // Up and Down step through the stack and hand focus over at either end.
+        const up = button('Up one floor', page);
+        const down = button('Down one floor', page);
+        const activeId = () => page.evaluate(() => document.activeElement.id);
+        assert.equal(await down.isDisabled(), true);
+        await up.click();
+        await shows('Ground floor');
+        assert.equal(await activeId(), 'floor-up');
+        await page.keyboard.press('Enter');
+        await shows('Attic');
+        assert.equal(await up.isDisabled(), true);
+        assert.equal(await activeId(), 'floor-down');
+        await down.click();
+        await down.click();
+        await shows('Cellar');
+
+        // New rooms start on the current floor, and a new floor starts above the rest.
+        await button('Add room', page).click();
+        assert.equal(await page.locator('#floor').inputValue(), 'cellar');
+        await button('Cancel', page).click();
+        await button('Add floor', page).click();
+        const level = page.getByLabel('Level', { exact: true });
+        assert.equal(await level.inputValue(), '3');
+        await page.getByLabel('Name', { exact: true }).fill('Garage');
+        await level.fill('1');
+        await submit(page);
+        await shows('Garage');
+        assert.deepEqual(await floors(), ['Attic', 'Garage', 'Ground floor', 'Cellar']);
+        await button('Edit floor: Garage', page).click();
+        assert.equal(await level.inputValue(), '1');
+        await level.fill('-2');
+        await submit(page);
+        await page.reload();
+        await page.locator('#record-r-hall').waitFor();
+        assert.deepEqual(await floors(), ['Attic', 'Ground floor', 'Cellar', 'Garage']);
+      } finally {
+        await context.close();
+      }
+    }),
+
+    // The overview shares the map's floor, so it must not interrupt unfinished map work.
+    runPhase('overview floor changes wait for map work', async () => {
+      const context = await observedContext();
+      try {
+        const page = await context.newPage();
+        const sketch = { width: 1000, height: 750, rooms: [] };
+        const upper = Array.from({ length: 11 }, (_, i) => ({ id: 'f' + (i + 1), name: 'Floor ' + (i + 1), level: i + 1 }));
+        await seedSnapshot(page, {
+          schemaVersion: 2, revision: 'busy-r', breakers: [],
+          floors: [{ id: 'f0', name: 'Floor 0', sketch }, ...upper],
+          rooms: [{ id: 'r-panel', floorId: 'f1', name: 'Utility' }],
+          panelSettings: { roomId: 'r-panel', slotCount: null },
+          points: [{ id: 'p', floorId: 'f0', roomId: null, name: 'Lamp', kind: 'Light', assignment: null }],
+        });
+        await page.locator('.house-floor').first().waitFor();
+        const current = () => combobox('View floor plan', page).inputValue();
+        const editorHidden = () => page.locator('#placement-editor').isHidden();
+
+        // An unsaved pin edit survives every overview route to another floor.
+        await button('Place pin: Lamp · Floor 0 · No room', page).click();
+        await page.locator('#pin-x').fill('30');
+        await page.locator('#pin-y').fill('40');
+        for (const control of ['#floor-up', '[data-floor="f2"] strong', '#view-panel-room']) {
+          await page.locator(control).click();
+          assert.equal(await current(), 'f0', control);
+          assert.equal(await editorHidden(), false, control);
+          assert.equal(await page.locator('#pin-x').inputValue(), '30');
+          assert.equal(await page.evaluate(() => document.activeElement.id), 'cancel-location');
+          await page.locator('#map-status').getByText('Finish or cancel the pin edit before changing floors.').waitFor();
+        }
+
+        // Both clicks land in one task, so the second always arrives during the save.
+        await page.evaluate(() => {
+          document.querySelector('#save-location').click();
+          document.querySelector('#floor-up').click();
+        });
+        assert.match(await page.locator('#status').textContent(), /Wait for the pin to finish saving/);
+        await page.locator('#map-status').getByText('Pin location saved in this browser.').waitFor();
+        assert.equal(await current(), 'f0');
+        await page.locator('#floor-up').click();
+        assert.equal(await current(), 'f1');
+
+        // An image import keeps its floor while the image is processed.
+        await page.evaluate(bytes => {
+          const files = new DataTransfer();
+          files.items.add(new File([new Uint8Array(bytes)], 'fictional.png', { type: 'image/png' }));
+          const input = document.querySelector('#plan-file');
+          input.files = files.files;
+          input.dispatchEvent(new Event('change'));
+          document.querySelector('#floor-up').click();
+        }, [...png]);
+        const preview = page.getByRole('dialog', { name: 'Add floor plan: Floor 1' });
+        await preview.waitFor();
+        await preview.getByRole('button', { name: 'Cancel' }).click();
+        assert.equal(await current(), 'f1');
+        await page.locator('#floor-up').click();
+        assert.equal(await current(), 'f2');
+
+        // Every exposed part of a slab selects its own floor, not the one above.
+        const wrong = await page.evaluate(() => {
+          scrollTo({ top: document.querySelector('[data-floor="f0"]').getBoundingClientRect().top + scrollY - innerHeight / 2, behavior: 'instant' });
+          const top = document.querySelector('[data-floor="f0"] .slab-top');
+          const box = top.getBoundingClientRect();
+          const inverse = top.getScreenCTM().inverse();
+          let own = 0;
+          let blank = 0;
+          for (let x = box.left + 2; x < box.right; x += 3) for (let y = box.top + 2; y < box.bottom; y += 3) {
+            if (!top.isPointInFill(new DOMPoint(x, y).matrixTransform(inverse))) continue;
+            const hit = document.elementFromPoint(x, y);
+            if (hit === top) own++;
+            else if (hit.tagName !== 'polygon') blank++;
+          }
+          return { sampled: own > 100, blank };
+        });
+        assert.deepEqual(wrong, { sampled: true, blank: 0 });
+
+        // A tall stack scrolls beneath the sticky navigation.
+        assert.equal(await page.evaluate(() => {
+          const label = document.querySelector('.house-label');
+          scrollTo({ top: label.getBoundingClientRect().top + scrollY - 15, behavior: 'instant' });
+          const { left, top } = label.getBoundingClientRect();
+          return Boolean(document.elementFromPoint(left + 5, top + 8).closest('.sticky-top'));
+        }), true);
+      } finally {
+        await context.close();
+      }
+    }),
+
     // 7. Mobile-width room lookup: recorded summaries, device filter, circuit
     // select, floor map, and main-panel room focus.
     runPhase('room circuit lookup, map, and panel-room focus', async () => {
@@ -3275,8 +3452,13 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(await page.locator('#record-r-closet-a').getByText('Main panel', { exact: true }).count(), 0);
         await page.locator('#record-r-closet-a').getByText('1 device · 1 circuit · 0 unassigned', { exact: true }).waitFor();
         await page.locator('#record-r-closet-b').getByText('1 device · 1 circuit · 0 unassigned', { exact: true }).waitFor();
+        // Only the current floor's rooms are listed; the overview switches floors.
+        const house = page.getByRole('list', { name: 'Floors, top to bottom' });
+        assert.equal(await page.locator('#record-r-loft').count(), 0);
+        await house.getByRole('button', { name: /^Upstairs/ }).click();
         await page.locator('#record-r-loft').getByText('1 device · 1 circuit · 0 unassigned', { exact: true }).waitFor();
 
+        await house.getByRole('button', { name: /^Ground floor/ }).click();
         await button('View devices: Kitchen on Ground floor', page).click();
         assert.equal(await page.evaluate(() => document.activeElement.id), 'filter-room');
         assert.equal(await combobox('Filter by floor', page).inputValue(), 'ground');
@@ -3300,6 +3482,7 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.equal(await page.evaluate(() => document.activeElement.id), 'record-r-kitchen');
         await kitchen.getByText('Main panel', { exact: true }).waitFor();
 
+        await house.getByRole('button', { name: /^Upstairs/ }).click();
         await button('View map: Loft on Upstairs', page).click();
         assert.equal(await page.evaluate(() => document.activeElement.id), 'plan-floor');
         assert.equal(await combobox('View floor plan', page).inputValue(), 'upper');
@@ -3314,10 +3497,12 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         await floorField.selectOption({ label: 'Ground floor' });
         await roomField.selectOption({ label: 'Kitchen · Ground floor' });
         await submit(page);
+        await house.getByRole('button', { name: /^Ground floor/ }).click();
         await button('View devices: Closet (room 1) on Ground floor', page).click();
         await button('Add device', page).click();
         assert.deepEqual([await chosen(floorField), await chosen(roomField)], ['Ground floor', 'Kitchen · Ground floor']);
         await button('Cancel', page).click();
+        await house.getByRole('button', { name: /^Upstairs/ }).click();
         await button('View devices: Loft on Upstairs', page).click();
         await button('Add device', page).click();
         assert.deepEqual([await chosen(floorField), await chosen(roomField)], ['Upstairs', 'No room']);

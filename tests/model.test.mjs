@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyEdit, clearPlacement, emptyDirectory, migrateLegacy, removeFloorPlan, setBlankSketch, setFloorPlan, setPlacement, validate } from '../dist/model.js';
+import { applyEdit, clearPlacement, emptyDirectory, floorLevel, migrateLegacy, removeFloorPlan, setBlankSketch, setFloorPlan, setPlacement, validate } from '../dist/model.js';
 import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dist/plan-format.js';
 import {
   formatPercent, percentPosition, placementPercentFields, pointOnImage, resolvePointerPinTarget,
@@ -10,6 +10,7 @@ import { controllerGroups, setControllingSwitches, controlLinks, deleteSwitch, p
 import { panelCardProjection } from '../dist/panel-card.js';
 import { panelPrintProjection } from '../dist/panel-print.js';
 import { editSketchRoom } from '../dist/sketch-edit.js';
+import { floorsFromTop, isometricRectangle, nextLevel, startingFloor } from '../dist/house-overview.js';
 import { formatLength, parseLength, toUnits, widthToFit } from '../dist/room-scale.js';
 import { scaleWidthFor, setSketchScale, zoomSketch } from '../dist/sketch-scale.js';
 import { artboardHeight, artboardWidth, blankSketch, describeRoomSize, moveRoom, newSketchRoomLabel, resizeRoomCorner, resizeScaledRoom, sketchRoomChoices, validateRoomSketch } from '../dist/room-sketch.js';
@@ -964,7 +965,7 @@ test('full workspace restore rejects invalid formats, image bytes, dims and link
     ...wire.records, floors: [{ ...floors[0], plan: { ...floors[0].plan, ...plan } }, floors[1]],
   } });
   for (const invalid of [
-    { ...wire, version: 7 },
+    { ...wire, version: 8 },
     { ...wire, records: { ...wire.records, workspaceSecret: 'unknown' } },
     corruptImage({ width: 0 }),
     corruptImage({ width: 90 }),
@@ -1129,7 +1130,7 @@ test('ordinary label/rating edits preserve layout, and deletion frees only that 
 test('full panel annotations round-trip; legacy full/directory restore cannot erase those records', async () => {
   const { directory } = panelRecordsFixture();
   const wire = JSON.parse(await exportWorkspace(directory));
-  assert.equal(wire.version, 6);
+  assert.equal(wire.version, 7);
   const decoded = await decodePortableBackup(JSON.stringify(wire), fixtureImageDecoder);
   assert.deepEqual(decoded.directory.breakers, directory.breakers);
   assert.deepEqual(decoded.directory.recordedEmptySlots, [2]);
@@ -1309,7 +1310,7 @@ test('current and v3 full backups transfer sketches and still refuse lossy legac
   const text = await exportWorkspace(resized);
   const parsed = await decodePortableBackup(text, fixtureImageDecoder);
   const restored = replacementFromWorkspace(emptyDirectory(), parsed);
-  assert.equal(parsed.version, 6);
+  assert.equal(parsed.version, 7);
   const v3 = await decodePortableBackup(JSON.stringify({ ...JSON.parse(text), version: 3 }), fixtureImageDecoder);
   assert.deepEqual(v3.directory.floors.at(-1).sketch, resized.floors.at(-1).sketch);
   assert.deepEqual(restored.floors.at(-1).sketch, resized.floors.at(-1).sketch);
@@ -1576,7 +1577,7 @@ test('full backup round-trips main panel settings and prevents loss on older or 
   const sized = applyPanelSettings(base, { roomId: base.rooms[0].id, slotCount: 68 });
   const reserved = previewPanelEdit(sized, { kind: 'empty', slot: 65, marked: true }).next;
   const current = JSON.parse(await exportWorkspace(reserved));
-  assert.equal(current.version, 6);
+  assert.equal(current.version, 7);
   const restored = replacementFromWorkspace(emptyDirectory(), await decodePortableBackup(JSON.stringify(current), fixtureImageDecoder));
   assert.deepEqual(restored.panelSettings, reserved.panelSettings);
   assert.deepEqual(restored.recordedEmptySlots, [65]);
@@ -2038,6 +2039,9 @@ test('full backups transfer scaled sketches, and older ones cannot carry or eras
   await assert.rejects(() => decodePortableBackup(JSON.stringify({ ...wire, version: 5 }), fixtureImageDecoder), /Invalid room sketch/);
   const unscaled = JSON.parse(await exportWorkspace(drawn));
   const old = await decodePortableBackup(JSON.stringify({ ...unscaled, version: 5 }), fixtureImageDecoder);
+  // Version 6 introduced scales, so those files stay restorable.
+  const v6 = await decodePortableBackup(JSON.stringify({ ...wire, version: 6 }), fixtureImageDecoder);
+  assert.deepEqual(sketchOf(replacementFromWorkspace(scaled, v6)), sketchOf(scaled));
   assert.deepEqual(sketchOf(replacementFromWorkspace(drawn, old)), sketchOf(drawn));
   assert.throws(() => replacementFromWorkspace(scaled, old), /older workspace backup cannot replace room sketch scales/);
   for (const change of [{ scale: { ...scale, future: 1 } }, { scale: { ...scale, unit: 'yd' } }, { scale: { ...scale, width: 1.5 } }]) {
@@ -2387,4 +2391,48 @@ test('placement percent formatting and narrow zoomed coordinate conversion stay 
   assert.deepEqual(pointOnImage(240, 174, zoomedNarrowRect), { x: 0.5, y: 0.5 });
   assert.equal(pointOnImage(-121, 100, zoomedNarrowRect), null);
   assert.equal(pointOnImage(240, 409, zoomedNarrowRect), null);
+});
+
+test('floor levels order the house, default to ground, and survive unrelated edits', () => {
+  const add = (data, name, level) => applyEdit(data, { type: 'floor', name, level });
+  const data = add(add(add(emptyDirectory(), 'Basement', -1), 'Attic', 2), 'Garage', 0);
+  assert.deepEqual(floorsFromTop(data.floors).map(floor => floor.name), ['Attic', 'Garage', 'Ground floor', 'Basement']);
+  // Ground level is the default and is not stored, so untouched workspaces stay byte-compatible.
+  assert.equal(Object.hasOwn(data.floors.find(floor => floor.name === 'Garage'), 'level'), false);
+  assert.equal(nextLevel(data.floors), 3);
+  assert.equal(nextLevel([{ id: 'top', name: 'Top', level: 99 }]), 99);
+  assert.equal(startingFloor(data.floors).name, 'Garage');
+  assert.equal(startingFloor(data.floors.filter(floor => floorLevel(floor))).name, 'Basement');
+
+  const attic = data.floors.find(floor => floor.name === 'Attic');
+  const find = next => next.floors.find(floor => floor.id === attic.id);
+  assert.deepEqual(find(applyEdit(data, { type: 'floor', id: attic.id, name: 'Loft' })), { id: attic.id, name: 'Loft', level: 2 });
+  assert.equal(find(setBlankSketch(data, attic.id, true)).level, 2);
+  assert.deepEqual(find(applyEdit(data, { type: 'floor', id: attic.id, name: 'Attic', level: 0 })), { id: attic.id, name: 'Attic' });
+  for (const level of [1.5, NaN, 100, -100, '1']) assert.throws(() => add(data, 'Bad', level), /whole number from -99 to 99/);
+});
+
+test('full backup carries floor levels and older or directory-only backups cannot drop them', async () => {
+  const flat = emptyDirectory();
+  const tall = applyEdit(flat, { type: 'floor', name: 'Attic', level: 2 });
+  const text = await exportWorkspace(tall);
+  const restored = replacementFromWorkspace(tall, await decodePortableBackup(text, fixtureImageDecoder));
+  assert.deepEqual(restored.floors, tall.floors);
+  // Version 6 files carry sketch scales but predate floor levels.
+  await assert.rejects(() => decodePortableBackup(JSON.stringify({ ...JSON.parse(text), version: 6 }), fixtureImageDecoder),
+    /Invalid floor level/);
+  const v6 = await decodePortableBackup(
+    JSON.stringify({ ...JSON.parse(await exportWorkspace(flat)), version: 6 }), fixtureImageDecoder);
+  assert.deepEqual(replacementFromWorkspace(flat, v6).floors, flat.floors);
+  assert.throws(() => replacementFromWorkspace(tall, v6), /cannot replace floor levels/);
+  assert.equal(exportBackup(flat).partial, false);
+  assert.equal(exportBackup(tall).partial, true);
+  assert.throws(() => replacementFromBackup(tall, decodeBackup(exportBackup(flat).text)), /cannot replace/);
+});
+
+test('isometric projection keeps rooms inside their floor slab', () => {
+  const points = rect => isometricRectangle(rect).split(' ').map(pair => pair.split(',').map(Number));
+  const slab = points({ x: 0, y: 0, width: 1000, height: 750 });
+  assert.deepEqual(slab, [[649.5, 0], [1515.5, 500], [866, 875], [0, 375]]);
+  assert.deepEqual(points({ x: 500, y: 375, width: 500, height: 375 })[2], slab[2]);
 });
