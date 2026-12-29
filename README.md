@@ -47,7 +47,8 @@ another floor.
 below it. Floors recorded before levels existed start at 0; choose **Edit**
 on a floor to set its level. Floors that share a level are ordered by name.
 Choose a floor, or step with **Up** and **Down**, to highlight it and show
-its details and rooms below. The **Map** follows the same current floor.
+its details and rooms below. The **Map** follows the same current floor,
+so finish or cancel a pin edit before changing floors here.
 Rooms from a floor's sketch appear on its slab; the drawing is not a measurement of the house.
 Follow links in either direction and use the search and filters on
 the device directory. Each room lists recorded device, circuit, and unassigned

@@ -1,5 +1,5 @@
 import { stableByName } from './labels.js';
-import { floorLevel, type Directory, type Floor } from './model.js';
+import { floorLevel, maxFloorLevel, type Directory, type Floor } from './model.js';
 import { artboardHeight, artboardWidth, type RoomBounds } from './room-sketch.js';
 
 /** Floors from the top of the house down. Floors sharing a level fall back to name order. */
@@ -12,7 +12,8 @@ export const startingFloor = (floors: readonly Floor[]): Floor | undefined =>
     floorLevel(b) - floorLevel(a) || stableByName(a, b))[0];
 
 /** The level offered for a new floor: directly above the current top floor. */
-export const nextLevel = (floors: readonly Floor[]) => Math.max(...floors.map(floorLevel)) + 1;
+export const nextLevel = (floors: readonly Floor[]) =>
+  Math.min(maxFloorLevel, Math.max(...floors.map(floorLevel)) + 1);
 
 const slabDepth = 70;
 const margin = 12;
@@ -71,8 +72,6 @@ export function renderHouse(
     button.className = 'house-floor';
     button.dataset.floor = floor.id;
     button.setAttribute('aria-pressed', String(floor.id === currentId));
-    // Upper floors sit in front of the ones below them.
-    button.style.zIndex = String(floors.length - index);
     button.onclick = () => choose(floor.id);
     const label = document.createElement('span');
     label.className = 'house-label';
@@ -84,7 +83,11 @@ export function renderHouse(
     contents.textContent = count(directory.rooms.filter(room => room.floorId === floor.id).length, 'room') + ' · ' +
       count(directory.points.filter(point => point.floorId === floor.id).length, 'device');
     label.append(name, level, contents);
-    button.append(slab(floor), label);
+    const drawing = slab(floor);
+    // Upper slabs sit in front of lower ones. Only the drawings are layered, so an
+    // upper button's empty space never covers the exposed edge of the slab below.
+    drawing.style.zIndex = String(floors.length - index);
+    button.append(drawing, label);
     const item = document.createElement('li');
     item.append(button);
     return item;

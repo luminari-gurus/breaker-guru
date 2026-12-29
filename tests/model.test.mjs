@@ -2233,6 +2233,7 @@ test('floor levels order the house, default to ground, and survive unrelated edi
   // Ground level is the default and is not stored, so untouched workspaces stay byte-compatible.
   assert.equal(Object.hasOwn(data.floors.find(floor => floor.name === 'Garage'), 'level'), false);
   assert.equal(nextLevel(data.floors), 3);
+  assert.equal(nextLevel([{ id: 'top', name: 'Top', level: 99 }]), 99);
   assert.equal(startingFloor(data.floors).name, 'Garage');
   assert.equal(startingFloor(data.floors.filter(floor => floorLevel(floor))).name, 'Basement');
 

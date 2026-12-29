@@ -270,10 +270,32 @@ function row(
   return article;
 }
 
+/**
+ * Changes the current floor from outside the map. The map shares that floor, so this
+ * refuses while a pin edit, pin save, or image import there would be interrupted.
+ */
+function chooseFloor(id: string) {
+  if (id === planControls.currentFloor()) return true;
+  const use = planControls.floorInUse();
+  if (!use) {
+    planControls.showFloor(id);
+    return true;
+  }
+  if (use === 'editing') {
+    element('#map-status').textContent = 'Finish or cancel the pin edit before changing floors.';
+    element('#placement-editor').scrollIntoView({ block: 'start' });
+    element('#cancel-location').focus({ preventScroll: true });
+  } else {
+    status.textContent = use === 'saving' ? 'Wait for the pin to finish saving, then change floors.'
+      : 'Wait for the floor-plan image to finish processing, then change floors.';
+  }
+  return false;
+}
+
 const focusRecord = (id: string) => {
   // Only the current floor's details are on the page, so bring a floor or room into view first.
   const floorId = directory.floors.some(item => item.id === id) ? id : directory.rooms.find(item => item.id === id)?.floorId;
-  if (floorId) planControls.showFloor(floorId);
+  if (floorId && !chooseFloor(floorId)) return false;
   const target = document.getElementById('record-' + id);
   target?.focus();
   return Boolean(target);
@@ -479,7 +501,7 @@ function stepFloor(step: 1 | -1) {
   const order = floorsFromTop(directory.floors);
   const next = order[order.findIndex(item => item.id === planControls.currentFloor()) + step];
   if (!next) return;
-  planControls.showFloor(next.id);
+  if (!chooseFloor(next.id)) return;
   // A button that is disabled at the end of the stack cannot keep focus.
   const [used, other] = step < 0 ? [floorUp, floorDown] : [floorDown, floorUp];
   (used.disabled ? other : used).focus();
@@ -490,7 +512,7 @@ floorDown.onclick = () => stepFloor(1);
 function renderLocations() {
   const currentId = planControls.currentFloor();
   renderHouse(element('#house-floors'), directory, floorLabels(directory), currentId, id => {
-    planControls.showFloor(id);
+    if (!chooseFloor(id)) return;
     // Rendering replaced the button that was pressed.
     document.querySelector<HTMLButtonElement>('#house-floors [data-floor="' + CSS.escape(id) + '"]')?.focus();
   });

@@ -323,6 +323,9 @@ export function setupFloorPlans(
   return {
     sync,
     currentFloor: () => floors.value,
+    /** Work on the current floor that a floor change from outside the map would interrupt. */
+    floorInUse: (): 'reading' | 'saving' | 'editing' | null =>
+      reading ? 'reading' : floors.disabled ? 'saving' : get('placement-editor').hidden ? null : 'editing',
     showFloor(id: string) {
       if (floors.value !== id && current().floors.some(floor => floor.id === id)) {
         floors.value = id;

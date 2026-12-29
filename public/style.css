@@ -163,7 +163,8 @@ input, select {
 article summary { min-height: 44px; padding-block: .6rem; font-size: .92rem; font-weight: 650; cursor: pointer; }
 
 #home-overview, #locations { margin-block: 0 1.25rem; }
-#house-floors { list-style: none; margin: 0; padding: 3rem min(1.25rem, 20px); }
+/* Isolated so the slabs' own stacking order never competes with the sticky bars. */
+#house-floors { isolation: isolate; list-style: none; margin: 0; padding: 3rem min(1.25rem, 20px); }
 .house-floor {
   /* The current floor changes these, so focus reads from the slab and its label together. */
   --slab-top: #e3edf3;
@@ -171,7 +172,6 @@ article summary { min-height: 44px; padding-block: .6rem; font-size: .92rem; fon
   --slab-right: #9db7c6;
   --slab-line: #577285;
   --slab-room: #f6fafc;
-  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
   align-items: center;

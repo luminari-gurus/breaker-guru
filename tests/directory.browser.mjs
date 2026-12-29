@@ -3243,6 +3243,94 @@ test('local directory browser flows pass in parallel with zero unexpected networ
       }
     }),
 
+    // The overview shares the map's floor, so it must not interrupt unfinished map work.
+    runPhase('overview floor changes wait for map work', async () => {
+      const context = await observedContext();
+      try {
+        const page = await context.newPage();
+        const sketch = { width: 1000, height: 750, rooms: [] };
+        const upper = Array.from({ length: 11 }, (_, i) => ({ id: 'f' + (i + 1), name: 'Floor ' + (i + 1), level: i + 1 }));
+        await seedSnapshot(page, {
+          schemaVersion: 2, revision: 'busy-r', breakers: [],
+          floors: [{ id: 'f0', name: 'Floor 0', sketch }, ...upper],
+          rooms: [{ id: 'r-panel', floorId: 'f1', name: 'Utility' }],
+          panelSettings: { roomId: 'r-panel', slotCount: null },
+          points: [{ id: 'p', floorId: 'f0', roomId: null, name: 'Lamp', kind: 'Light', assignment: null }],
+        });
+        await page.locator('.house-floor').first().waitFor();
+        const current = () => combobox('View floor plan', page).inputValue();
+        const editorHidden = () => page.locator('#placement-editor').isHidden();
+
+        // An unsaved pin edit survives every overview route to another floor.
+        await button('Place pin: Lamp · Floor 0 · No room', page).click();
+        await page.locator('#pin-x').fill('30');
+        await page.locator('#pin-y').fill('40');
+        for (const control of ['#floor-up', '[data-floor="f2"] strong', '#view-panel-room']) {
+          await page.locator(control).click();
+          assert.equal(await current(), 'f0', control);
+          assert.equal(await editorHidden(), false, control);
+          assert.equal(await page.locator('#pin-x').inputValue(), '30');
+          assert.equal(await page.evaluate(() => document.activeElement.id), 'cancel-location');
+          await page.locator('#map-status').getByText('Finish or cancel the pin edit before changing floors.').waitFor();
+        }
+
+        // Both clicks land in one task, so the second always arrives during the save.
+        await page.evaluate(() => {
+          document.querySelector('#save-location').click();
+          document.querySelector('#floor-up').click();
+        });
+        assert.match(await page.locator('#status').textContent(), /Wait for the pin to finish saving/);
+        await page.locator('#map-status').getByText('Pin location saved in this browser.').waitFor();
+        assert.equal(await current(), 'f0');
+        await page.locator('#floor-up').click();
+        assert.equal(await current(), 'f1');
+
+        // An image import keeps its floor while the image is processed.
+        await page.evaluate(bytes => {
+          const files = new DataTransfer();
+          files.items.add(new File([new Uint8Array(bytes)], 'fictional.png', { type: 'image/png' }));
+          const input = document.querySelector('#plan-file');
+          input.files = files.files;
+          input.dispatchEvent(new Event('change'));
+          document.querySelector('#floor-up').click();
+        }, [...png]);
+        const preview = page.getByRole('dialog', { name: 'Add floor plan: Floor 1' });
+        await preview.waitFor();
+        await preview.getByRole('button', { name: 'Cancel' }).click();
+        assert.equal(await current(), 'f1');
+        await page.locator('#floor-up').click();
+        assert.equal(await current(), 'f2');
+
+        // Every exposed part of a slab selects its own floor, not the one above.
+        const wrong = await page.evaluate(() => {
+          scrollTo({ top: document.querySelector('[data-floor="f0"]').getBoundingClientRect().top + scrollY - innerHeight / 2, behavior: 'instant' });
+          const top = document.querySelector('[data-floor="f0"] .slab-top');
+          const box = top.getBoundingClientRect();
+          const inverse = top.getScreenCTM().inverse();
+          let own = 0;
+          let blank = 0;
+          for (let x = box.left + 2; x < box.right; x += 3) for (let y = box.top + 2; y < box.bottom; y += 3) {
+            if (!top.isPointInFill(new DOMPoint(x, y).matrixTransform(inverse))) continue;
+            const hit = document.elementFromPoint(x, y);
+            if (hit === top) own++;
+            else if (hit.tagName !== 'polygon') blank++;
+          }
+          return { sampled: own > 100, blank };
+        });
+        assert.deepEqual(wrong, { sampled: true, blank: 0 });
+
+        // A tall stack scrolls beneath the sticky navigation.
+        assert.equal(await page.evaluate(() => {
+          const label = document.querySelector('.house-label');
+          scrollTo({ top: label.getBoundingClientRect().top + scrollY - 15, behavior: 'instant' });
+          const { left, top } = label.getBoundingClientRect();
+          return Boolean(document.elementFromPoint(left + 5, top + 8).closest('.sticky-top'));
+        }), true);
+      } finally {
+        await context.close();
+      }
+    }),
+
     // 7. Mobile-width room lookup: recorded summaries, device filter, circuit
     // select, floor map, and main-panel room focus.
     runPhase('room circuit lookup, map, and panel-room focus', async () => {
