@@ -14,6 +14,7 @@ import { controlLinks, deleteSwitch, previewDeleteSwitch } from './switches.js';
 import { circuitView, resolveSelection, toggleCircuitSelection, type Selection } from './circuits.js';
 import { setupPins } from './pins-ui.js';
 import { setupSketchEditor } from './sketch-edit-ui.js';
+import { setupSketchScale } from './sketch-scale-ui.js';
 import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
 import { applyEdit, canBeControlled, deviceKinds, removeFloorPlan, type Breaker, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
@@ -77,6 +78,7 @@ const panelSettings = element<HTMLDialogElement>('#panel-settings');
 const panelOnMap = element<HTMLButtonElement>('#panel-on-map');
 const viewPanelRoom = element<HTMLButtonElement>('#view-panel-room');
 const sketchEditor = element<HTMLDialogElement>('#room-sketch-editor');
+const scaleEditor = element<HTMLDialogElement>('#sketch-scale-editor');
 const eraseDialog = element<HTMLDialogElement>('#erase-preview');
 const operationForm = element<HTMLFormElement>('#operation form');
 const confirm = element<HTMLButtonElement>('#operation-confirm');
@@ -1207,7 +1209,7 @@ const syncBackup = setupBackup(() => directory, next => {
   resetFilters();
   status.textContent = '';
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !verifyDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !element<HTMLDialogElement>('#plan-preview').open, revisions.isStale, noticeRevision);
+}, () => !editor.open && !operation.open && !switchDialog.open && !verifyDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !scaleEditor.open && !element<HTMLDialogElement>('#plan-preview').open, revisions.isStale, noticeRevision);
 
 const pinControls = setupPins(() => directory, next => {
   directory = next;
@@ -1232,10 +1234,16 @@ const openSketchEditor = setupSketchEditor(() => directory, next => {
   element('#plan-status').textContent = 'Room sketch saved in this browser.';
 });
 
+setupSketchScale(() => directory, next => {
+  directory = next;
+  render();
+  element('#plan-status').textContent = 'Floor scale saved in this browser.';
+});
+
 const planControls = setupFloorPlans(() => directory, next => {
   directory = next;
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !verifyDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins, openSketchEditor, reviewRemovePlan);
+}, () => !editor.open && !operation.open && !switchDialog.open && !verifyDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !scaleEditor.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins, openSketchEditor, reviewRemovePlan);
 
 try {
   directory = await load();

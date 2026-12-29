@@ -2,7 +2,9 @@ import { emptyDirectory, migrateLegacy, validate, type Directory } from './model
 import { applyPanelSettings } from './panel-config.js';
 import { type PanelSettings } from './panel-positions.js';
 import { announceRevision } from './revision-notice.js';
+import { type SketchScale } from './room-scale.js';
 import { editSketchRoom, type SketchRoomEdit } from './sketch-edit.js';
+import { setSketchScale } from './sketch-scale.js';
 
 import { replacementFromBackup } from './backup.js';
 import { replacementFromWorkspace, requireFullSupport, UnsupportedWorkspaceData, type PortableBackup } from './workspace-backup.js';
@@ -26,14 +28,14 @@ function editInventory(current: Directory, edit: InventoryEdit): Directory {
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('breaker-guru', 7);
+    const request = indexedDB.open('breaker-guru', 8);
     request.onupgradeneeded = event => {
       if (event.oldVersion === 0) {
         request.result.createObjectStore(storeName);
         return;
       }
-      // Versions 2–6 keep their snapshots without a rewrite. Opening v7
-      // fences out older apps that do not understand the panel pin.
+      // Versions 2–7 keep their snapshots without a rewrite. Opening v8
+      // fences out older apps that do not understand sketch scales.
       if (event.oldVersion !== 1) return;
       const tx = request.transaction!;
       const store = tx.objectStore(storeName);
@@ -66,6 +68,7 @@ type Write = { expected: string | null } &
   ({ kind: 'save'; next: Directory } | { kind: 'restore'; backup: PortableBackup } | { kind: 'delete' } |
     { kind: 'edit'; edit: InventoryEdit } |
     { kind: 'edit-sketch-room'; floorId: string; edit: SketchRoomEdit } |
+    { kind: 'scale-sketch'; floorId: string; scale: SketchScale | null } |
     { kind: 'configure-panel'; settings: Omit<PanelSettings, 'placement'> });
 
 async function transact(write?: Write, inspect?: (revision: Directory['revision']) => void): Promise<Directory> {
@@ -117,6 +120,7 @@ async function transact(write?: Write, inspect?: (revision: Directory['revision'
             const next = write.kind === 'save' ? write.next
               : write.kind === 'edit' ? editInventory(current, write.edit)
               : write.kind === 'edit-sketch-room' ? editSketchRoom(current, write.floorId, write.edit)
+              : write.kind === 'scale-sketch' ? setSketchScale(current, write.floorId, write.scale)
               : write.kind === 'configure-panel' ? applyPanelSettings(current, write.settings)
               : write.backup.kind === 'directory' ? replacementFromBackup(current, write.backup.backup)
                 : replacementFromWorkspace(current, write.backup);
@@ -153,6 +157,9 @@ export const saveEdit = (previous: Directory, edit: InventoryEdit) =>
 
 export const saveSketchRoom = (previous: Directory, floorId: string, edit: SketchRoomEdit) =>
   transact({ expected: previous.revision, kind: 'edit-sketch-room', floorId, edit });
+
+export const saveSketchScale = (previous: Directory, floorId: string, scale: SketchScale | null) =>
+  transact({ expected: previous.revision, kind: 'scale-sketch', floorId, scale });
 
 export const savePanelSettings = (previous: Directory, settings: Omit<PanelSettings, 'placement'>) =>
   transact({ expected: previous.revision, kind: 'configure-panel', settings });
