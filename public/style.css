@@ -162,7 +162,62 @@ input, select {
 .card-actions .pick { margin: 0; padding-inline: .5rem; }
 article summary { min-height: 44px; padding-block: .6rem; font-size: .92rem; font-weight: 650; cursor: pointer; }
 
-#locations { margin-block: 0 1.25rem; }
+#home-overview, #locations { margin-block: 0 1.25rem; }
+#house-floors { list-style: none; margin: 0; padding: 3rem min(1.25rem, 20px); }
+.house-floor {
+  /* The current floor changes these, so focus reads from the slab and its label together. */
+  --slab-top: #e3edf3;
+  --slab-left: #b9cdd9;
+  --slab-right: #9db7c6;
+  --slab-line: #577285;
+  --slab-room: #f6fafc;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+  align-items: center;
+  gap: min(1.25rem, 20px);
+  width: 100%;
+  min-height: 5rem;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font-weight: normal;
+}
+.house-floor:hover { --slab-top: #cfe3ee; background: transparent; }
+.house-floor[aria-pressed="true"] {
+  --slab-top: #ffc24d;
+  --slab-left: #e09000;
+  --slab-right: #b87300;
+  --slab-line: #6b4200;
+  --slab-room: #ffe2a8;
+}
+/* Taller than its row, so neighboring floors overlap into a stack. Only the drawn shape takes clicks. */
+.house-slab { width: 100%; height: auto; margin-block: -4rem; pointer-events: none; overflow: visible; }
+.house-slab polygon { pointer-events: auto; stroke: var(--slab-line); stroke-width: 7; stroke-linejoin: round; }
+.slab-top { fill: var(--slab-top); }
+.slab-left { fill: var(--slab-left); }
+.slab-right { fill: var(--slab-right); }
+.slab-room { fill: var(--slab-room); }
+.house-label {
+  justify-self: start;
+  max-width: 100%;
+  padding: .35rem min(.75rem, 12px);
+  border: 2px solid transparent;
+  border-radius: .55rem;
+}
+.house-label > * { display: block; font-size: .88rem; color: #476078; }
+.house-label > strong { font-size: 1.02rem; color: #102e47; }
+.house-floor:hover .house-label { background: #eef9fa; }
+.house-floor[aria-pressed="true"] .house-label { background: #fff3d9; border-color: #b87300; }
+.house-floor[aria-pressed="true"] .house-label > span { color: #6b4200; }
+.house-floor:focus-visible { outline: none; }
+.house-floor:focus-visible .house-label { outline: 3px solid #11718d; outline-offset: 3px; }
+@media (max-width: 34rem) {
+  #house-floors { padding-block: 1rem; }
+  .house-floor { grid-template-columns: minmax(0, 45%) minmax(0, 1fr); gap: min(.5rem, 8px); min-height: 4rem; }
+  .house-label { padding: .15rem 5px; line-height: 1.35; }
+}
 .inline { display: flex; gap: .5rem; flex-wrap: wrap; }
 .location-group { padding: .7rem min(1.25rem, 20px); border-top: 1px solid #dce6ee; }
 .location-group ul { padding: 0; margin-block: .5rem 0; list-style: none; }

@@ -1,15 +1,16 @@
 import { decodeBackup, hasNonDirectoryData, type Backup } from './backup.js';
 import { hasPanelPositions, panelSlotLimit, validPanelSettings, validPhysicalSlots, validRecordedEmptySlots } from './panel-positions.js';
 import { exactKeys, indexedArrayOnly } from './record-shape.js';
-import { validate, type Directory, type Floor } from './model.js';
+import { validate, validFloorLevel, type Directory, type Floor } from './model.js';
 import { validateRoomSketch } from './room-sketch.js';
 import { checkPlanDimensions, inspectPlanHeader, maxPlanStoredBytes, validateFloorPlan, type FloorPlan, type PlanMime } from './plan-format.js';
 
 const workspaceFormat = 'breaker-guru-workspace';
-const workspaceVersion = 5;
+const workspaceVersion = 6;
+const panelPinBackupVersion = 5;
 const panelBackupVersion = 4;
 const sketchBackupVersion = 3;
-type WorkspaceVersion = 1 | 2 | typeof sketchBackupVersion | typeof panelBackupVersion | typeof workspaceVersion;
+type WorkspaceVersion = 1 | 2 | typeof sketchBackupVersion | typeof panelBackupVersion | typeof panelPinBackupVersion | typeof workspaceVersion;
 const workspaceRecordKeys = ['floors', 'rooms', 'breakers', 'points'];
 const mib = 1024 * 1024;
 export const maxWorkspaceBackupBytes = 32 * mib;
@@ -27,12 +28,13 @@ export class UnsupportedWorkspaceData extends Error {
 }
 
 export class OlderWorkspaceBackupError extends Error {
-  constructor(data: 'recorded panel positions' | 'room sketches' | 'main panel settings' | 'the panel pin') {
+  constructor(data: 'recorded panel positions' | 'room sketches' | 'main panel settings' | 'the panel pin' | 'floor levels') {
     super('Restore is blocked because this older workspace backup cannot replace ' + data + '. Use a current full backup.');
   }
 }
 
 function hasUnsupportedFloor(floor: Floor) {
+  if (Object.hasOwn(floor, 'level') && !validFloorLevel(floor.level)) return true;
   if (floor.plan && !exactKeys(floor.plan, ['width', 'height', 'blob'])) return true;
   if (Object.hasOwn(floor, 'sketch')) {
     try { validateRoomSketch(floor.sketch); }
@@ -60,7 +62,7 @@ export function hasUnsupportedWorkspaceData(directory: Directory): boolean {
   return hasNonDirectoryData({
     ...base,
     rooms,
-    floors: floors.map(({ plan: _plan, sketch: _sketch, ...floor }) => floor),
+    floors: floors.map(({ level: _level, plan: _plan, sketch: _sketch, ...floor }) => floor),
     breakers: breakers.map(({ physicalSlots: _positions, ...breaker }) => breaker),
     points: points.map(({ placement: _placement, switchDetails: _controls, ...point }) => point),
   });
@@ -206,7 +208,8 @@ export async function decodePortableBackup(
   }
   if (!exactKeys(data, ['format', 'version', 'records']) || !('version' in data) ||
       (data.version !== 1 && data.version !== 2 && data.version !== sketchBackupVersion &&
-        data.version !== panelBackupVersion && data.version !== workspaceVersion)) {
+        data.version !== panelBackupVersion && data.version !== panelPinBackupVersion &&
+        data.version !== workspaceVersion)) {
     throw new Error('This workspace backup version or format is unsupported.');
   }
   const { version, records } = data as FileBackup;
@@ -215,7 +218,7 @@ export async function decodePortableBackup(
   if (records && version >= panelBackupVersion && Object.hasOwn(records, 'panelSettings')) recordKeys.push('panelSettings');
   if (!exactKeys(records, recordKeys) || !Array.isArray(records.floors) || !Array.isArray(records.breakers) ||
       (version === 1 && records.breakers.some(breaker => breaker && Object.hasOwn(breaker, 'physicalSlots'))) ||
-      (version < workspaceVersion && records.panelSettings && Object.hasOwn(records.panelSettings, 'placement'))) {
+      (version < panelPinBackupVersion && records.panelSettings && Object.hasOwn(records.panelSettings, 'placement'))) {
     throw new Error('Invalid workspace backup records.');
   }
 
@@ -223,6 +226,7 @@ export async function decodePortableBackup(
   // Check the complete byte budget up front, before allocating decoded images.
   for (const floor of records.floors) {
     if (!floor || typeof floor !== 'object' || Array.isArray(floor)) throw new Error('Invalid floor record.');
+    if (version < workspaceVersion && Object.hasOwn(floor, 'level')) throw new Error('Invalid floor level in this backup.');
     if (Object.hasOwn(floor, 'sketch')) {
       if (version < sketchBackupVersion || Object.hasOwn(floor, 'plan')) throw new Error('Invalid room sketch in this backup.');
       validateRoomSketch(floor.sketch);
@@ -268,7 +272,10 @@ export function workspaceRestoreBlocker(current: Directory, backup: WorkspaceBac
   if (backup.version < sketchBackupVersion && current.floors.some(floor => floor.sketch)) {
     return new OlderWorkspaceBackupError('room sketches');
   }
-  if (backup.version < workspaceVersion && current.panelSettings?.placement) return new OlderWorkspaceBackupError('the panel pin');
+  if (backup.version < panelPinBackupVersion && current.panelSettings?.placement) return new OlderWorkspaceBackupError('the panel pin');
+  if (backup.version < workspaceVersion && current.floors.some(floor => Object.hasOwn(floor, 'level'))) {
+    return new OlderWorkspaceBackupError('floor levels');
+  }
   return backup.version === 1 && hasPanelPositions(current) ? new OlderWorkspaceBackupError('recorded panel positions') : null;
 }
 

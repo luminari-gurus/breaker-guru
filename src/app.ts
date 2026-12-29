@@ -16,7 +16,8 @@ import { setupPins } from './pins-ui.js';
 import { setupSketchEditor } from './sketch-edit-ui.js';
 import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
-import { applyEdit, canBeControlled, deviceKinds, removeFloorPlan, type Breaker, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
+import { floorsFromTop, nextLevel, renderHouse } from './house-overview.js';
+import { applyEdit, canBeControlled, deviceKinds, floorLevel, removeFloorPlan, type Breaker, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
 import { breakerName, byBreakerPosition, confidenceOf, query, textOrder, type Filters, type Sort } from './query.js';
 import { roomSummaries, roomSummaryText } from './room-summary.js';
 import { onRevision, staleTracker } from './revision-notice.js';
@@ -34,6 +35,7 @@ const editor = element<HTMLDialogElement>('#editor');
 const form = element<HTMLFormElement>('#editor form');
 const fields = form.querySelector('fieldset')!;
 const nameInput = element<HTMLInputElement>('#name');
+const levelInput = element<HTMLInputElement>('#floor-level');
 const positions = element<HTMLTextAreaElement>('#positions');
 const panelLabel = element<HTMLInputElement>('#panel-label');
 const amps = element<HTMLInputElement>('#amps');
@@ -66,6 +68,8 @@ const filterConfidence = element<HTMLSelectElement>('#filter-confidence');
 const sort = element<HTMLSelectElement>('#sort');
 const editButtons = ['floor', 'room', 'breaker', 'point'].map(type =>
   element<HTMLButtonElement>('#add-' + type));
+const floorUp = element<HTMLButtonElement>('#floor-up');
+const floorDown = element<HTMLButtonElement>('#floor-down');
 const reviewBulk = element<HTMLButtonElement>('#review-bulk');
 const clearSelection = element<HTMLButtonElement>('#clear-selection');
 const operation = element<HTMLDialogElement>('#operation');
@@ -196,6 +200,8 @@ function edit(type: Edit['type'], id?: string, initialFloor?: string) {
   submitAnother.hidden = type !== 'point' || Boolean(id);
   element('#editor-title').textContent = (id ? 'Edit ' : 'Add ') + editNames[type];
   element('#breaker-fields').hidden = type !== 'breaker';
+  element('#floor-fields').hidden = type !== 'floor';
+  levelInput.disabled = type !== 'floor';
   element('#location-fields').hidden = type !== 'room' && type !== 'point';
   element('#point-fields').hidden = type !== 'point';
   element('#moving-floor-note').hidden = true;
@@ -210,16 +216,18 @@ function edit(type: Edit['type'], id?: string, initialFloor?: string) {
     amps.value = item?.amps?.toString() ?? '';
     poles.value = item?.poles?.toString() ?? '';
   } else if (type === 'floor') {
-    nameInput.value = directory.floors.find(f => f.id === id)?.name ?? '';
+    const item = directory.floors.find(f => f.id === id);
+    nameInput.value = item?.name ?? '';
+    levelInput.value = String(item ? floorLevel(item) : nextLevel(directory.floors));
   } else if (type === 'room') {
     const item = directory.rooms.find(r => r.id === id);
     nameInput.value = item?.name ?? '';
-    options(floor, floorOptionPairs(), item?.floorId ?? filterFloor.value);
+    options(floor, floorOptionPairs(), item?.floorId ?? planControls.currentFloor());
     floor.disabled = Boolean(item);
   } else {
     const item = currentPoint();
     nameInput.value = item?.name ?? '';
-    options(floor, floorOptionPairs(), item?.floorId ?? initialFloor ?? lastLocation?.floorId ?? filterFloor.value);
+    options(floor, floorOptionPairs(), item?.floorId ?? initialFloor ?? lastLocation?.floorId ?? (filterFloor.value || planControls.currentFloor()));
     element('#moving-floor-note').hidden = !item?.placement;
     roomOptions(item ? item.roomId ?? '' : lastLocation?.roomId ?? '');
     options(kind, deviceKinds.map(k => [k, k]), item?.kind ?? 'Outlet');
@@ -263,6 +271,9 @@ function row(
 }
 
 const focusRecord = (id: string) => {
+  // Only the current floor's details are on the page, so bring a floor or room into view first.
+  const floorId = directory.floors.some(item => item.id === id) ? id : directory.rooms.find(item => item.id === id)?.floorId;
+  if (floorId) planControls.showFloor(floorId);
   const target = document.getElementById('record-' + id);
   target?.focus();
   return Boolean(target);
@@ -463,7 +474,29 @@ function viewRoomMap(floorId: string) {
   else element<HTMLSelectElement>('#plan-floor').focus();
 }
 
+/** Moves the current floor one place in the stack. Floors sharing a level still take one step each. */
+function stepFloor(step: 1 | -1) {
+  const order = floorsFromTop(directory.floors);
+  const next = order[order.findIndex(item => item.id === planControls.currentFloor()) + step];
+  if (!next) return;
+  planControls.showFloor(next.id);
+  // A button that is disabled at the end of the stack cannot keep focus.
+  const [used, other] = step < 0 ? [floorUp, floorDown] : [floorDown, floorUp];
+  (used.disabled ? other : used).focus();
+}
+floorUp.onclick = () => stepFloor(-1);
+floorDown.onclick = () => stepFloor(1);
+
 function renderLocations() {
+  const currentId = planControls.currentFloor();
+  renderHouse(element('#house-floors'), directory, floorLabels(directory), currentId, id => {
+    planControls.showFloor(id);
+    // Rendering replaced the button that was pressed.
+    document.querySelector<HTMLButtonElement>('#house-floors [data-floor="' + CSS.escape(id) + '"]')?.focus();
+  });
+  const order = floorsFromTop(directory.floors);
+  floorUp.disabled = order[0]?.id === currentId;
+  floorDown.disabled = order.at(-1)?.id === currentId;
   const list = element('#location-list');
   list.replaceChildren();
   const canDeleteFloor = directory.floors.length > 1;
@@ -472,7 +505,7 @@ function renderLocations() {
   const roomActionsById = roomActionLabels(directory);
   const summaries = roomSummaries(directory);
   const breakersById = new Map(directory.breakers.map(breaker => [breaker.id, breaker]));
-  for (const item of [...directory.floors].sort(stableByName)) {
+  for (const item of directory.floors.filter(record => record.id === currentId)) {
     const floorLabel = floorsById.get(item.id) ?? item.name;
     const group = row('floor', item.id, floorLabel, {
       label: 'Delete floor: ' + floorLabel,
@@ -480,6 +513,7 @@ function renderLocations() {
       run: () => reviewFloorDelete(item.id),
     });
     group.classList.add('location-group');
+    group.append(text('p', 'Level ' + floorLevel(item)));
     const rooms = directory.rooms.filter(r => r.floorId === item.id).sort(stableByName);
     if (!rooms.length) group.append(text('p', 'No rooms recorded'));
     else {
@@ -1026,7 +1060,6 @@ function render() {
   options(filterFloor, [['', 'Any floor'], ...floorOptionPairs(['Any floor'])]);
   populateFilterRooms();
   options(filterCircuit, [['', 'Any circuit'], ['none', 'Unassigned'], ...breakerOptions()]);
-  renderLocations();
   renderBreakers();
   renderPoints();
   renderDetails();
@@ -1114,7 +1147,7 @@ form.onsubmit = async event => {
   const name = nameInput.value;
   let command: Edit;
   switch (type) {
-    case 'floor': command = { type, id, name }; break;
+    case 'floor': command = { type, id, name, level: levelInput.valueAsNumber }; break;
     case 'room': command = { type, id, name, floorId: floor.value }; break;
     case 'breaker': command = {
       type, id, name, positions: positions.value.split('\n').map(value => value.trim()).filter(Boolean),
@@ -1235,7 +1268,7 @@ const openSketchEditor = setupSketchEditor(() => directory, next => {
 const planControls = setupFloorPlans(() => directory, next => {
   directory = next;
   render();
-}, () => !editor.open && !operation.open && !switchDialog.open && !verifyDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, syncPins, openSketchEditor, reviewRemovePlan);
+}, () => !editor.open && !operation.open && !switchDialog.open && !verifyDialog.open && !printDialog.open && !panelEditor.open && !panelSettings.open && !sketchEditor.open && !eraseDialog.open && !element<HTMLDialogElement>('#restore-preview').open, () => { renderLocations(); syncPins(); }, openSketchEditor, reviewRemovePlan);
 
 try {
   directory = await load();

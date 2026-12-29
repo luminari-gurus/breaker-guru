@@ -1,4 +1,5 @@
 import { floorChoices, floorLabels } from './labels.js';
+import { startingFloor } from './house-overview.js';
 import { floorSurface, hasPins, setBlankSketch, setFloorPlan, type Directory, type Floor, type ReplacementPolicy } from './model.js';
 import { type FloorPlan } from './plan-format.js';
 import { normalizePlan } from './plan-image.js';
@@ -29,7 +30,7 @@ export function setupFloorPlans(
   current: () => Directory,
   committed: (next: Directory) => void,
   mayOpenPreview: () => boolean,
-  syncPins: () => void,
+  floorChanged: () => void,
   openSketchEditor: (roomId?: string) => void,
   onRemovePlan: (floorId: string) => void,
 ) {
@@ -123,10 +124,11 @@ export function setupFloorPlans(
   function sync() {
     const selected = floors.value;
     floors.replaceChildren(...floorChoices(current()).map(floor => new Option(floor.label, floor.id)));
-    if (current().floors.some(floor => floor.id === selected)) floors.value = selected;
+    const known = current().floors.some(floor => floor.id === selected);
+    floors.value = known ? selected : startingFloor(current().floors)?.id ?? '';
     floors.disabled = false;
     refreshFloor();
-    syncPins();
+    floorChanged();
   }
 
   function choice(): ReplacementPolicy | null {
@@ -180,7 +182,7 @@ export function setupFloorPlans(
     }
   }
 
-  floors.onchange = () => { status.textContent = ''; refreshFloor(); syncPins(); };
+  floors.onchange = () => { status.textContent = ''; refreshFloor(); floorChanged(); };
   choose.onclick = () => { file.value = ''; file.click(); };
   removePlan.onclick = () => {
     if (reading || sketchSaving || preview.open || !mayOpenPreview()) return;
@@ -320,11 +322,12 @@ export function setupFloorPlans(
   };
   return {
     sync,
+    currentFloor: () => floors.value,
     showFloor(id: string) {
       if (floors.value !== id && current().floors.some(floor => floor.id === id)) {
         floors.value = id;
         refreshFloor();
-        syncPins();
+        floorChanged();
       }
     },
   };
