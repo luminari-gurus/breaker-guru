@@ -1,9 +1,9 @@
-import { requireDeviceList, validate, type Directory, type Point } from './model.js';
+import { requireDeviceList, validate, type Directory, type Point, type Room } from './model.js';
 import { panelRoom } from './panel-positions.js';
 import { byName } from './query.js';
 import { exactKeys, indexedArrayOnly } from './record-shape.js';
 import { validateRoomSketch } from './room-sketch.js';
-import { controlLinks, requireEditableControls } from './switches.js';
+import { controlLinks, requireEditableControls, requireRemovableDevice } from './switches.js';
 
 export function previewBulk(directory: Directory, ids: readonly string[]) {
   const selected = new Set(ids);
@@ -126,8 +126,9 @@ export function previewDeleteDevice(directory: Directory, id: string) {
 }
 
 export function deleteDevice(directory: Directory, id: string): Directory {
-  previewDeleteDevice(directory, id);
+  const { point } = previewDeleteDevice(directory, id);
   requireDeviceList(directory);
+  requireRemovableDevice(point);
   const removedIds = new Set([id]);
   const next: Directory = {
     ...directory,
@@ -138,6 +139,12 @@ export function deleteDevice(directory: Directory, id: string): Directory {
   };
   validate(next);
   return next;
+}
+
+function requireRemovableRoom(room: Room) {
+  if (!exactKeys(room, ['id', 'floorId', 'name'])) {
+    throw new Error('This version cannot safely delete ' + room.name + '. Open a version that supports it.');
+  }
 }
 
 export function previewDeleteRoom(directory: Directory, roomId: string) {
@@ -152,13 +159,14 @@ export function previewDeleteRoom(directory: Directory, roomId: string) {
 }
 
 export function deleteRoom(directory: Directory, roomId: string): Directory {
-  const { floor, points, hasSketchRect, blocksPanel } = previewDeleteRoom(directory, roomId);
+  const { room, floor, points, hasSketchRect, blocksPanel } = previewDeleteRoom(directory, roomId);
   if (blocksPanel) {
     throw new Error('The main panel is assigned to this room. Unassign or move the main panel before deleting this room.');
   }
   if (!indexedArrayOnly(directory.rooms)) {
     throw new Error('This workspace contains room data this version cannot safely edit. Open a version that supports it.');
   }
+  requireRemovableRoom(room);
   if (points.length) requireDeviceList(directory);
   if (hasSketchRect) {
     if (!indexedArrayOnly(directory.floors)) {
@@ -223,6 +231,13 @@ export function deleteFloor(directory: Directory, floorId: string): Directory {
     throw new Error('This workspace contains room data this version cannot safely edit. Open a version that supports it.');
   }
   if (points.length) requireDeviceList(directory);
+  const { level: _level, plan: _plan, sketch: _sketch, ...record } = floor;
+  if (!exactKeys(record, ['id', 'name'])) {
+    throw new Error('This version cannot safely delete ' + floor.name + '. Open a version that supports it.');
+  }
+  // Deleting a floor also discards every room and device on it.
+  rooms.forEach(requireRemovableRoom);
+  points.forEach(requireRemovableDevice);
   const removedPointIds = new Set(points.map(point => point.id));
   const next: Directory = {
     ...directory,

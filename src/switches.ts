@@ -60,6 +60,17 @@ export function requireEditableControls(point: Point) {
   }
 }
 
+/** Deleting a device discards its whole record, so refuse when any part of it is unknown. */
+export function requireRemovableDevice(point: Point) {
+  requireEditableControls(point);
+  const { placement, switchDetails: _controls, ...record } = point;
+  if (!exactKeys(record, ['id', 'floorId', 'roomId', 'name', 'kind', 'assignment']) ||
+      (placement && !exactKeys(placement, ['x', 'y'])) ||
+      (point.assignment && !exactKeys(point.assignment, ['breakerId', 'confidence', 'evidence']))) {
+    throw new Error('This version cannot safely delete ' + point.name + '. Open a version that supports it.');
+  }
+}
+
 function withControls(point: Point, details: SwitchDetails): Point {
   requireEditableControls(point);
   const { switchDetails: _old, ...base } = point;
@@ -104,7 +115,7 @@ export function previewDeleteSwitch(directory: Directory, id: string) {
 }
 
 export function deleteSwitch(directory: Directory, id: string): Directory {
-  requireEditableControls(requireSwitch(directory, id));
+  requireRemovableDevice(requireSwitch(directory, id));
   requireDeviceList(directory);
   // A switch can be a source, never a target. Removing that source removes
   // only its own outgoing links, not its controlled records or other sources.

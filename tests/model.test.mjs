@@ -1755,6 +1755,43 @@ test('deleting a floor keeps at least one floor, guards the panel room, and clea
   assert.throws(() => deleteFloor(structuredClone(foreignPlan), 'ground'), /floor-plan data this version cannot safely edit/);
 });
 
+test('deleting a device, switch, room or floor refuses to discard unknown fields on any removed record', async () => {
+  const { directory, floorId, roomId, pointId } = await mixedSketchFixture();
+  const switchId = directory.points.find(item => item.kind === 'Switch' && item.floorId === 'ground').id;
+  let base = applyEdit(directory, { type: 'floor', id: floorId, name: 'Sketch floor', level: 1 });
+  base = setPlacement(setBlankSketch(base, floorId, true), pointId, { x: 0.4, y: 0.4 });
+  base.points.find(item => item.id === pointId).assignment =
+    { breakerId: base.breakers[0].id, confidence: 'inferred', evidence: null };
+  const device = data => data.points.find(item => item.id === pointId);
+  const control = data => data.points.find(item => item.id === switchId);
+  const place = data => data.rooms.find(item => item.id === roomId);
+  const removals = {
+    device: data => deleteDevice(data, pointId), switch: data => deleteSwitch(data, switchId),
+    room: data => deleteRoom(data, roomId), floor: data => deleteFloor(data, floorId),
+  };
+  // Every supported optional field, including level, sketch and pin, still allows deletion.
+  for (const remove of Object.values(removals)) remove(structuredClone(base));
+
+  for (const [target, refused] of [
+    [device, ['device', 'floor']],
+    [data => device(data).assignment, ['device', 'floor']],
+    [data => device(data).placement, ['device', 'floor']],
+    [control, ['switch']],
+    [place, ['room', 'floor']],
+    [data => data.floors.find(item => item.id === floorId), ['floor']],
+  ]) {
+    const data = structuredClone(base);
+    target(data).future = { keep: true };
+    const before = structuredClone(data);
+    for (const [name, remove] of Object.entries(removals)) {
+      if (refused.includes(name)) assert.throws(() => remove(data), /cannot safely delete .*Open a version/, name);
+      // Records that survive the deletion keep their unknown fields.
+      else assert.deepEqual(target(remove(data)).future, { keep: true }, name);
+      assert.deepEqual(data, before);
+    }
+  }
+});
+
 test('clearing a pin and removing a floor-plan image keep directory records and fail closed on unknown fields', async () => {
   const { directory, floorId, pointId } = await mixedSketchFixture();
   const sketched = setPlacement(setBlankSketch(directory, floorId, true), pointId, { x: 0.45, y: 0.65 });
