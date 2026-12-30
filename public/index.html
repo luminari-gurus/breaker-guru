@@ -254,6 +254,10 @@
           </div>
           <div id="point-fields">
             <label>Room (optional) <select id="room"></select></label>
+            <div id="new-room-fields" hidden>
+              <label>New room name <input id="new-room-name" required maxlength="80" disabled aria-describedby="new-room-note"></label>
+              <p id="new-room-note">Saving this device also adds the room to the selected floor.</p>
+            </div>
             <label>Device type <select id="kind"></select></label>
             <p id="moving-floor-note" hidden>Moving this device to a different floor clears its pin.</p>
             <label>Breaker <select id="assignment"></select></label>

@@ -2492,13 +2492,14 @@ test('local directory browser flows pass in parallel with zero unexpected networ
             'Bath · Ground floor',
             'Closet · Ground floor (room 1)',
             'Closet · Ground floor (room 2)',
+            'New room…',
           ],
         );
         assert.equal(await page.locator('#room').inputValue(), 'r-g-closet-b');
         await combobox('Floor', page).selectOption({ label: 'Upstairs' });
         assert.deepEqual(
           await page.locator('#room option').allTextContents(),
-          ['No room', 'Bath · Upstairs'],
+          ['No room', 'Bath · Upstairs', 'New room…'],
         );
         await button('Cancel', page).click();
 
@@ -3819,6 +3820,103 @@ test('local directory browser flows pass in parallel with zero unexpected networ
         assert.ok(sketchAt200.maxRegionRight <= sketchAt200.clientWidth + 0.5);
         assert.ok(sketchAt200.maxControlRight <= sketchAt200.clientWidth + 0.5);
         await button('Cancel pin edit', page).tap();
+      } finally {
+        await context.close();
+      }
+    }),
+    // Adding a room without leaving the device editor.
+    runPhase('new room from the device editor', async () => {
+      const context = await observedContext({ viewport: { width: 320, height: 640 }, hasTouch: true, isMobile: true });
+      try {
+        const page = await context.newPage();
+        await seedSnapshot(page, {
+          schemaVersion: 2, revision: 'new-room',
+          floors: [{ id: 'ground', name: 'Ground floor' }, { id: 'up', name: 'Upstairs' }],
+          rooms: [], breakers: [], points: [],
+        });
+        const stored = () => page.evaluate(() => new Promise((resolve, reject) => {
+          const open = indexedDB.open('breaker-guru');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const read = open.result.transaction('workspaces').objectStore('workspaces').get('sample');
+            read.onsuccess = () => { open.result.close(); resolve(read.result); };
+            read.onerror = () => reject(read.error);
+          };
+        }));
+        const editor = page.locator('#editor');
+        const name = editor.getByLabel('Name', { exact: true });
+        const newRoom = editor.getByLabel('New room name', { exact: true });
+        const room = combobox('Room (optional)', page);
+        const roomText = () => room.evaluate(select => select.selectedOptions[0].text);
+
+        // Canceling records neither the room nor the device.
+        await button('Add device', page).click();
+        assert.equal(await newRoom.isVisible(), false);
+        await name.fill('Fictional lamp');
+        await room.selectOption({ label: 'New room…' });
+        await newRoom.fill('Abandoned');
+        await button('Cancel', page).click();
+        assert.deepEqual((await stored()).rooms, []);
+
+        // Other record types still save after an abandoned new room.
+        await button('Add breaker', page).click();
+        await name.fill('Fictional circuit');
+        await page.getByLabel('Panel positions (one per line)').fill('2');
+        await submit(page);
+
+        // The draft room follows a floor change, and a missing name saves nothing.
+        await button('Add device', page).click();
+        await name.fill('Fictional lamp');
+        await room.selectOption({ label: 'New room…' });
+        assert.equal(await newRoom.inputValue(), '');
+        await button('Save', page).click();
+        assert.equal(await editor.isVisible(), true);
+        await newRoom.fill('   ');
+        await button('Save', page).click();
+        await editor.getByText('Enter a name for the new room.', { exact: true }).waitFor();
+        assert.deepEqual((await stored()).points, []);
+        await newRoom.fill('Studio');
+        await combobox('Floor', page).selectOption({ label: 'Upstairs' });
+        assert.equal(await newRoom.inputValue(), 'Studio');
+        assert.ok((await newRoom.boundingBox()).height >= 44);
+        assert.ok(await editor.evaluate(el => el.scrollWidth <= el.clientWidth));
+
+        // The next device starts in the room just added, rather than adding it again.
+        await button('Save & add another', page).click();
+        await editor.getByText('Saved Fictional lamp · Upstairs · Studio. Add the next device.').waitFor();
+        assert.equal(await roomText(), 'Studio · Upstairs');
+        assert.equal(await newRoom.isVisible(), false);
+        await name.fill('Fictional outlet');
+        await submit(page);
+        let data = await stored();
+        assert.deepEqual(data.rooms.map(item => [item.name, item.floorId]), [['Studio', 'up']]);
+        assert.deepEqual(data.points.map(item => item.roomId), [data.rooms[0].id, data.rooms[0].id]);
+
+        // An existing device can move into a new room.
+        await button('Edit device: Fictional outlet · Upstairs · Studio', page).click();
+        await room.selectOption({ label: 'New room…' });
+        await newRoom.fill('Den');
+        await submit(page);
+        await button('Edit device: Fictional outlet · Upstairs · Den', page).waitFor();
+        data = await stored();
+        assert.deepEqual(data.rooms.map(item => item.name), ['Studio', 'Den']);
+        assert.equal(data.points.length, 2);
+
+        // A save refused because another tab saved first adds no room.
+        await button('Add device', page).click();
+        await name.fill('Late lamp');
+        await room.selectOption({ label: 'New room…' });
+        await newRoom.fill('Late room');
+        const other = await context.newPage();
+        await other.goto(url);
+        await button('Add floor', other).click();
+        await other.locator('#name').fill('Attic');
+        await submit(other);
+        await button('Save', page).click();
+        await editor.getByText(/^Not saved. The directory changed in another tab/).waitFor();
+        assert.equal(await newRoom.inputValue(), 'Late room');
+        data = await stored();
+        assert.deepEqual([data.rooms.length, data.points.length, data.floors.length], [2, 2, 3]);
       } finally {
         await context.close();
       }

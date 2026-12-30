@@ -18,7 +18,7 @@ import { setupSketchScale } from './sketch-scale-ui.js';
 import { setupFloorPlans } from './plan-ui.js';
 import { setupBackup } from './backup-ui.js';
 import { floorsFromTop, nextLevel, renderHouse } from './house-overview.js';
-import { applyEdit, canBeControlled, deviceKinds, floorLevel, removeFloorPlan, type Breaker, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
+import { applyEdit, applyPointInNewRoom, canBeControlled, deviceKinds, floorLevel, removeFloorPlan, type Breaker, type Confidence, type DeviceKind, type Directory, type Edit } from './model.js';
 import { breakerName, byBreakerPosition, confidenceOf, query, textOrder, type Filters, type Sort } from './query.js';
 import { roomSummaries, roomSummaryText } from './room-summary.js';
 import { onRevision, staleTracker } from './revision-notice.js';
@@ -52,6 +52,9 @@ const cancel = element<HTMLButtonElement>('#cancel');
 const submit = element<HTMLButtonElement>('#save');
 const submitAnother = element<HTMLButtonElement>('#save-another');
 const editorStatus = element('#editor-status');
+const newRoomName = element<HTMLInputElement>('#new-room-name');
+// Record IDs are always trimmed, so this can never match a real room.
+const newRoomChoice = ' new';
 const filters = element<HTMLFieldSetElement>('#filters');
 const filterOptions = element<HTMLDetailsElement>('#filter-options');
 const filterSummary = element('#filter-summary');
@@ -169,7 +172,16 @@ function roomOptions(value: string) {
     ['', unassignedRoomLabel],
     ...roomChoices(directory, { floorId: floor.value, reserved: [unassignedRoomLabel] })
       .map(choice => [choice.id, choice.label] as const),
+    [newRoomChoice, 'New room…'],
   ], value);
+  syncNewRoom();
+}
+
+function syncNewRoom() {
+  const adding = editing.type === 'point' && room.value === newRoomChoice;
+  element('#new-room-fields').hidden = !adding;
+  // A hidden required field would block saving.
+  newRoomName.disabled = !adding;
 }
 
 function syncAssignment() {
@@ -207,6 +219,7 @@ function edit(type: Edit['type'], id?: string, initialFloor?: string) {
   element('#location-fields').hidden = type !== 'room' && type !== 'point';
   element('#point-fields').hidden = type !== 'point';
   element('#moving-floor-note').hidden = true;
+  newRoomName.disabled = true;
   positions.required = type === 'breaker';
   floor.disabled = false;
 
@@ -241,7 +254,11 @@ function edit(type: Edit['type'], id?: string, initialFloor?: string) {
   if (!editor.open) editor.showModal();
 }
 
-floor.onchange = () => { if (editing.type === 'point') roomOptions(''); };
+floor.onchange = () => {
+  // A new room is not on any floor yet, so it follows the chosen floor.
+  if (editing.type === 'point') roomOptions(room.value === newRoomChoice ? newRoomChoice : '');
+};
+room.onchange = syncNewRoom;
 assignment.onchange = syncAssignment;
 
 function row(
@@ -1182,11 +1199,13 @@ form.onsubmit = async event => {
       kind: kind.value as DeviceKind, breakerId: assignment.value || null,
       confidence: confidence.value as Confidence, evidence: evidence.value }; break;
   }
+  const roomName = type === 'point' && room.value === newRoomChoice ? newRoomName.value : null;
   busy(true);
   error.textContent = editorStatus.textContent = '';
   status.textContent = '';
   try {
-    directory = await saveEdit(directory, current => applyEdit(current, command));
+    directory = await saveEdit(directory, current => command.type === 'point' && roomName !== null
+      ? applyPointInNewRoom(current, command, roomName) : applyEdit(current, command));
   } catch (reason) {
     error.textContent = reason instanceof StaleEdit
       ? 'Not saved. The directory changed in another tab. Reload before editing again.'
@@ -1196,9 +1215,10 @@ form.onsubmit = async event => {
   } finally {
     busy(false);
   }
-  if (type === 'point' && !id) lastLocation = { floorId: floor.value, roomId: room.value };
   const savedFloorId = floor.value;
-  const savedRoomId = room.value || null;
+  // applyEdit appends new records, so a room added with this device is the last one.
+  const savedRoomId = roomName !== null ? directory.rooms.at(-1)!.id : room.value || null;
+  if (type === 'point' && !id) lastLocation = { floorId: savedFloorId, roomId: savedRoomId ?? '' };
   // Replace old openers while the dialog is still modal.
   render();
   if (addAnother) {

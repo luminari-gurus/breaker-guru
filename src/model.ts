@@ -267,6 +267,15 @@ export function applyEdit(directory: Directory, edit: Edit): Directory {
   return next;
 }
 
+/** Adds a room and saves the device in it as one edit, so neither is recorded without the other. */
+export function applyPointInNewRoom(
+  directory: Directory, edit: Extract<Edit, { type: 'point' }>, roomName: string,
+): Directory {
+  if (!roomName.trim()) throw new Error('Enter a name for the new room.');
+  const withRoom = applyEdit(directory, { type: 'room', name: roomName, floorId: edit.floorId });
+  return applyEdit(withRoom, { ...edit, roomId: withRoom.rooms.at(-1)!.id });
+}
+
 export type ReplacementPolicy = 'keep' | 'clear';
 
 export function setFloorPlan(
