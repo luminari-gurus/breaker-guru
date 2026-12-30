@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyEdit, clearPlacement, emptyDirectory, floorLevel, migrateLegacy, removeFloorPlan, setBlankSketch, setFloorPlan, setPlacement, validate } from '../dist/model.js';
+import { applyEdit, applyPointInNewRoom, clearPlacement, emptyDirectory, floorLevel, migrateLegacy, removeFloorPlan, setBlankSketch, setFloorPlan, setPlacement, validate } from '../dist/model.js';
 import { checkPlanDimensions, inspectPlanHeader, maxPlanFileBytes } from '../dist/plan-format.js';
 import {
   formatPercent, percentPosition, placementPercentFields, pointOnImage, resolvePointerPinTarget,
@@ -117,6 +117,30 @@ test('ordinary edits refuse lossy position, assignment and pin replacements', ()
   assert.throws(() => applyEdit(placed, rename), /cannot safely edit this device assignment/);
   assert.throws(() => applyEdit(placed, { ...rename, breakerId: null }), /cannot safely edit this device assignment/);
   assert.deepEqual(placed, before);
+});
+
+test('a device and its new room are saved as one edit on the chosen floor, or not at all', () => {
+  let directory = applyEdit(emptyDirectory(), { type: 'floor', name: 'Second floor' });
+  const floorId = directory.floors[1].id;
+  directory = applyEdit(directory, { type: 'room', name: 'Loft', floorId: 'ground' });
+  directory = applyEdit(directory, breaker);
+  directory = applyEdit(directory, { ...point, breakerId: directory.breakers[0].id });
+  const { id } = directory.points[0];
+  const edit = { ...point, id, floorId, breakerId: directory.breakers[0].id, confidence: 'verified', evidence: 'Fictional note' };
+  const before = structuredClone(directory);
+
+  const next = applyPointInNewRoom(directory, edit, '  Studio ');
+  assert.deepEqual(next.rooms.map(room => [room.name, room.floorId]), [['Loft', 'ground'], ['Studio', floorId]]);
+  assert.equal(next.points.length, 1);
+  assert.equal(next.points[0].roomId, next.rooms[1].id);
+  assert.deepEqual(next.points[0].assignment, { breakerId: edit.breakerId, confidence: 'verified', evidence: 'Fictional note' });
+  const added = applyPointInNewRoom(next, { ...point, floorId }, 'Den');
+  assert.equal(added.points[1].roomId, added.rooms[2].id);
+
+  assert.throws(() => applyPointInNewRoom(directory, edit, '  '), /name for the new room/);
+  assert.throws(() => applyPointInNewRoom(directory, { ...edit, name: ' ' }, 'Studio'), /Enter a name/);
+  assert.throws(() => applyPointInNewRoom(directory, { ...edit, floorId: 'missing' }, 'Studio'), /Unknown floor/);
+  assert.deepEqual(directory, before, 'Refused edits leave no room behind.');
 });
 
 test('multiple positions, optional ratings and poles, and case-insensitive uniqueness', () => {
